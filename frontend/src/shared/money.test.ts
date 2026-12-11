@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ago, exampleMinutes, settlement } from "./money";
+import { ago, cheapestPerMinute, exampleMinutes, settlement } from "./money";
 
 describe("what a settled session paid", () => {
   it("splits the played minutes between the seller and the platform fee", () => {
@@ -66,5 +66,21 @@ describe("how long ago a machine was last seen", () => {
 
   it("says so when the machine was never seen", () => {
     expect(ago(null, now)).toBe("never");
+  });
+});
+
+describe("the lowest price among machines", () => {
+  it("is the smallest price per minute", () => {
+    expect(
+      cheapestPerMinute([{ pricePerMinute: 500_000 }, { pricePerMinute: 200_000 }, { pricePerMinute: 350_000 }]),
+    ).toBe(200_000);
+  });
+
+  it("is the only price when one machine is listed", () => {
+    expect(cheapestPerMinute([{ pricePerMinute: 200_000 }])).toBe(200_000);
+  });
+
+  it("is nothing when no machine is listed, never zero", () => {
+    expect(cheapestPerMinute([])).toBeUndefined();
   });
 });

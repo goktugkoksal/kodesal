@@ -44,12 +44,15 @@ export function WalletButton({ network }: { network: string }) {
           <>
             <span className="dot on" aria-hidden="true" />
             <span className="visually-hidden">Wallet connected: </span>
-            {shorten(address, 9, 4)}
+            <span className="wide-only">{shorten(address, 9, 4)}</span>
+            <span className="narrow-only">…{address.slice(-4)}</span>
           </>
         ) : connecting ? (
           "Connecting"
         ) : (
-          "Connect wallet"
+          <span>
+            Connect<span className="wide-only"> wallet</span>
+          </span>
         )}
       </button>
       {open && (

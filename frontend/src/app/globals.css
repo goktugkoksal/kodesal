@@ -208,6 +208,10 @@ code {
   font-size: 0.9em;
 }
 
+.narrow-only {
+  display: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -957,28 +961,36 @@ legend {
 
 /* --- Marketplace --------------------------------------------------------- */
 
-/* The marketplace's opening: the picture runs the full width of the window
-   behind the text, which sits over its dark left side. A gradient from the
-   page's own colour keeps the text readable wherever the picture is bright. */
+/* The marketplace's opening. The text has the left of the content column to
+   itself, on the plain page. The picture keeps to the right of the same
+   column and ends where the filter box ends, a little past it at most, so the
+   whole PC shows at any width. Its left and bottom edges fade into the page;
+   the right one barely, so that the case is not eaten. */
 .hero {
+  --split: 46%;
   position: relative;
   isolation: isolate;
   display: flex;
   align-items: center;
-  min-height: clamp(460px, 40vw, 680px);
+  min-height: clamp(440px, 36vw, 600px);
   margin-top: -48px;
-  padding: 56px 0;
+  padding: 48px 0 28px;
 }
 
-.hero picture,
-.hero::after {
+.hero picture {
+  --fade:
+    linear-gradient(90deg, transparent 0%, #000 18%, #000 95%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 10%, #000 68%, transparent 100%);
   position: absolute;
   z-index: -1;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 100vw;
-  transform: translateX(-50%);
+  top: 46px;
+  bottom: 54px;
+  left: var(--split);
+  right: max(-40px, calc(50% - 50vw));
+  -webkit-mask-image: var(--fade);
+  -webkit-mask-composite: source-in;
+  mask-image: var(--fade);
+  mask-composite: intersect;
 }
 
 .hero-art {
@@ -986,35 +998,46 @@ legend {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: right 55%;
-}
-
-.hero::after {
-  content: "";
-  background:
-    linear-gradient(90deg, var(--bg) 0%, var(--bg) 30%, rgba(7, 8, 11, 0.86) 46%, rgba(7, 8, 11, 0.35) 62%, rgba(7, 8, 11, 0) 78%),
-    linear-gradient(0deg, var(--bg) 0%, rgba(7, 8, 11, 0) 22%);
+  object-position: right center;
 }
 
 .hero-text {
-  max-width: min(560px, 46%);
+  width: calc(var(--split) - 24px);
 }
 
 .hero h1 {
-  font-size: clamp(38px, 6vw, 56px);
+  font-size: clamp(34px, 4.4vw, 56px);
   line-height: 1;
+}
+
+.hero-actions {
+  margin-top: 28px;
+}
+
+.hero-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 36px;
+  margin-top: 32px;
 }
 
 .hero-stats {
   display: flex;
-  gap: 40px;
-  margin: 32px 0 0;
+  gap: 36px;
+  margin: 0;
 }
 
 .hero-stats dd {
   margin: 0;
-  font: 700 40px/1 var(--digits);
+  font: 700 32px/1 var(--digits);
   color: var(--text);
+  white-space: nowrap;
+}
+
+.hero-stats dd small {
+  font: 500 13px/1 var(--digits);
+  color: var(--text-muted);
 }
 
 .hero-stats dt {
@@ -1034,12 +1057,21 @@ legend {
   color: var(--positive);
 }
 
+.tag.quiet {
+  border-color: var(--line-strong);
+  color: var(--text-muted);
+}
+
+#listings {
+  scroll-margin-top: 16px;
+}
+
 .filters {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
   align-items: end;
   gap: 16px;
-  margin-top: 40px;
+  margin-top: 16px;
   padding: 18px 20px;
   background: #0d1016;
   border: 1px solid var(--line);
@@ -1893,27 +1925,102 @@ fieldset:disabled .choices label {
   .filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
 
-@media (max-width: 720px) {
-  main {
-    padding: 32px 16px 72px;
+  .hero {
+    --split: 56%;
   }
 
+  /* The pages get a row of their own under the logo and the wallet. */
   .top-in {
-    padding: 10px 16px;
-    gap: 4px 16px;
+    padding-bottom: 0;
+    gap: 0 16px;
+  }
+
+  .wallet {
+    margin-left: auto;
   }
 
   .nav {
     order: 3;
     width: 100%;
     margin-left: 0;
-    gap: 0 20px;
+    flex-wrap: nowrap;
+  }
+}
+
+@media (max-width: 767px) {
+  main {
+    padding: 32px 16px 72px;
   }
 
-  .wallet {
-    margin-left: auto;
+  /* One row for the logo, the network and the wallet; the pages are a row
+     of their own under it that scrolls sideways and never wraps. */
+  .top-in {
+    padding: 6px 16px 0;
+    gap: 0 10px;
+  }
+
+  .brand {
+    gap: 8px;
+  }
+
+  .logo {
+    width: 26px;
+    height: 31px;
+  }
+
+  .wordmark {
+    font-size: 19px;
+    letter-spacing: 2px;
+  }
+
+  .top .tag {
+    font-size: 9px;
+    letter-spacing: 1px;
+    padding: 4px 5px;
+  }
+
+  .top .tag.seller {
+    display: none;
+  }
+
+  .wallet-button {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .wallet-button.connect {
+    font-size: 14px;
+    letter-spacing: 1.5px;
+  }
+
+  .wide-only {
+    display: none;
+  }
+
+  .narrow-only {
+    display: inline;
+  }
+
+  .nav {
+    order: 3;
+    width: calc(100% + 32px);
+    margin: 0 -16px;
+    padding: 0 16px;
+    gap: 0 24px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav a {
+    flex: none;
+    white-space: nowrap;
+    font-size: 14px;
   }
 
   .pair,
@@ -1930,34 +2037,38 @@ fieldset:disabled .choices label {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* On a phone the picture, cropped to the PC, stands above the text, and
-     the text is on the plain page. */
+  /* On a phone the text comes first, on the plain page; the picture, cropped
+     to the PC, follows it as a low band. */
   .hero {
     display: block;
     min-height: 0;
-    margin-top: -32px;
+    margin-top: 0;
     padding: 0;
   }
 
-  .hero picture {
-    position: static;
-    display: block;
-    width: auto;
-    margin: 0 -16px 28px;
-    transform: none;
-  }
-
-  .hero-art {
-    height: auto;
-    object-position: center;
-  }
-
-  .hero::after {
-    display: none;
-  }
-
   .hero-text {
-    max-width: none;
+    width: auto;
+  }
+
+  .hero h1 {
+    font-size: 34px;
+  }
+
+  .hero-actions {
+    flex-direction: column;
+    margin-top: 24px;
+  }
+
+  .hero-actions .glow {
+    display: block;
+  }
+
+  .hero-actions .btn {
+    width: 100%;
+  }
+
+  .hero-facts {
+    margin-top: 24px;
   }
 
   .hero-stats {
@@ -1965,7 +2076,21 @@ fieldset:disabled .choices label {
   }
 
   .hero-stats dd {
-    font-size: 32px;
+    font-size: 26px;
+  }
+
+  .hero picture {
+    position: static;
+    display: block;
+    --fade:
+      linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%),
+      linear-gradient(180deg, transparent 0%, #000 22%, #000 72%, transparent 100%);
+    height: min(220px, 56vw);
+    margin: 12px -16px 0;
+  }
+
+  .hero-art {
+    object-position: center 60%;
   }
 
   .panel,
@@ -1999,19 +2124,23 @@ fieldset:disabled .choices label {
   }
 
   .how,
-  .filters,
   .stats.two {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filters {
+    gap: 12px;
+    padding: 14px;
+  }
+
+  .filters > :last-child {
+    grid-column: 1 / -1;
   }
 
   .choices {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .wordmark {
-    font-size: 19px;
-    letter-spacing: 2px;
-  }
 }
 
 .wallet-button {

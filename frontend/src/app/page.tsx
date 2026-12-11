@@ -7,8 +7,8 @@ import { filterOptions, listListings, type Listing } from "@/server/listings";
 import { store } from "@/server/store";
 import { filtersFrom, onlineOnly } from "@/shared/filters";
 import { cpuLabel } from "@/shared/hardware";
-import { ago } from "@/shared/money";
-import { duration, presence, timeOfDay } from "@/shared/units";
+import { ago, cheapestPerMinute } from "@/shared/money";
+import { ada, duration, presence, timeOfDay } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
@@ -143,7 +143,8 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
   const { db, config } = store();
   const now = Date.now();
   const options = filterOptions(db);
-  const online = listListings(db, {}, now).filter((listing) => presence(listing) === "Online").length;
+  const online = listListings(db, {}, now).filter((listing) => presence(listing) === "Online");
+  const cheapest = cheapestPerMinute(online);
   const matching = listListings(db, filtersFrom(params), now);
   const listings = onlineOnly(params) ? matching.filter((listing) => presence(listing) === "Online") : matching;
   const filtered = params.size > 0;
@@ -151,11 +152,6 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
   return (
     <>
       <section className="hero">
-        {/* Decorative: the wide picture lies behind the text, the phone's crop above it. */}
-        <picture>
-          <source media="(max-width: 720px)" srcSet="/hero-phone.webp" width={960} height={746} />
-          <img className="hero-art" src="/hero.webp" width={1920} height={1080} alt="" fetchPriority="high" />
-        </picture>
         <div className="hero-text">
           <p className="eyebrow">Pay per minute · on Cardano</p>
           <h1>
@@ -167,17 +163,39 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
             Lock ADA, play, end anytime. You pay only for the minutes you use; the rest comes
             straight back to your wallet.
           </p>
-          <dl className="hero-stats">
-          <div className="online">
-            <dt>{online === 1 ? "Machine online" : "Machines online"}</dt>
-            <dd>{online}</dd>
+          <div className="actions hero-actions">
+            <span className="glow">
+              <a className="btn primary big" href="#listings">
+                Find a machine
+              </a>
+            </span>
+            <Link className="btn big" href="/sell">
+              Earn with your GPU
+            </Link>
           </div>
-          <div>
-            <dt>Installs for buyers</dt>
-            <dd>0</dd>
+          <div className="hero-facts">
+            <dl className="hero-stats">
+              <div className="online">
+                <dt>{online.length === 1 ? "Machine online" : "Machines online"}</dt>
+                <dd>{online.length}</dd>
+              </div>
+              {cheapest !== undefined && (
+                <div>
+                  <dt>Lowest price</dt>
+                  <dd>
+                    <small>from</small> {ada(cheapest)} <small>ADA/min</small>
+                  </dd>
+                </div>
+              )}
+            </dl>
+            <span className="tag quiet">Nothing to install</span>
           </div>
-          </dl>
         </div>
+        {/* Decorative. After the text, so that a phone shows the text first. */}
+        <picture>
+          <source media="(max-width: 767px)" srcSet="/hero-phone.webp" width={960} height={746} />
+          <img className="hero-art" src="/hero.webp" width={1920} height={1080} alt="" fetchPriority="high" />
+        </picture>
       </section>
 
       {config.deployment === undefined && (
@@ -198,7 +216,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
         </div>
       )}
 
-      <section aria-labelledby="machines">
+      <section id="listings" aria-labelledby="machines">
         <h2 id="machines" className="visually-hidden">
           Machines
         </h2>

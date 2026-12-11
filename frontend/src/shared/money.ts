@@ -34,3 +34,9 @@ export function ago(at: number | null, now: number): string {
   const days = Math.floor(minutes / 1440);
   return `${days} ${days === 1 ? "day" : "days"} ago`;
 }
+
+/** The lowest price per minute among machines, in lovelace; nothing for none. */
+export function cheapestPerMinute(listings: readonly { pricePerMinute: number }[]): number | undefined {
+  if (listings.length === 0) return undefined;
+  return Math.min(...listings.map((listing) => listing.pricePerMinute));
+}
