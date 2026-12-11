@@ -10,7 +10,7 @@ import { Pairing } from "@/components/Pairing";
 import { PlayInBrowser } from "@/components/PlayInBrowser";
 import type { AgentEvent } from "@/server/relay";
 import type { Session } from "@/server/sessions";
-import { ada, clock, duration, explorerTx, shorten } from "@/shared/units";
+import { ada, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
 
 type Props = {
   lockTxHash: string;
@@ -221,11 +221,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   const billed = active && typeof key === "object" ? Math.max(due, session.minutes) : session.minutes;
   const spent = billed * session.pricePerMinute;
   const back = session.lockedLovelace - spent;
-  const shownElapsed = active
-    ? Math.min(elapsed, session.maxMinutes * minuteMs)
-    : pairedAt === null
-      ? 0
-      : Math.max(0, (session.endedAt ?? pairedAt) - pairedAt);
+  const shownElapsed = shownTime(session, Date.now() + skew.current, minuteMs);
   const intoMinute = active && due < session.maxMinutes ? minuteMs - (elapsed % minuteMs) : 0;
 
   const refusal = events.find((event) => event.kind === "refused");
@@ -357,8 +353,17 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
       )}
       {session.status === "settled" && (
         <p className="outcome">
-          The escrow has been spent on-chain. Check your wallet for the {ada(back)} ADA that was
-          not used.
+          {session.settledBy === claim?.detail ? "The claim is" : "The escrow was claimed or refunded"}{" "}
+          on-chain
+          {session.settledBy && (
+            <>
+              {" "}in transaction{" "}
+              <a href={explorerTx(network, session.settledBy)} target="_blank" rel="noreferrer" className="mono">
+                {shorten(session.settledBy)}
+              </a>
+            </>
+          )}
+          . Check your wallet for the {ada(back)} ADA that was not used.
         </p>
       )}
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ada, clock, duration, explorerTx, shorten } from "./units";
+import { ada, clock, duration, explorerTx, shorten, shownTime } from "./units";
 
 describe("units", () => {
   it("writes lovelace as ADA with two to six decimals", () => {
@@ -32,5 +32,36 @@ describe("units", () => {
   it("links a transaction to the explorer of its network", () => {
     expect(explorerTx("preprod", "ab")).toBe("https://preprod.cardanoscan.io/transaction/ab");
     expect(explorerTx("mainnet", "ab")).toBe("https://cardanoscan.io/transaction/ab");
+  });
+});
+
+describe("the time a session's clock shows", () => {
+  const session = { status: "ended", pairedAt: 1_000_000, endedAt: 1_000_000 + 200_000, minutes: 3, maxMinutes: 15 };
+  const MINUTE = 60_000;
+
+  it("runs from the pairing while the session is active, up to the rented time", () => {
+    const active = { ...session, status: "active", endedAt: null };
+    expect(shownTime(active, 1_000_000 + 90_000, MINUTE)).toBe(90_000);
+    expect(shownTime(active, 1_000_000 + 20 * MINUTE, MINUTE)).toBe(15 * MINUTE);
+  });
+
+  it("is zero for a session nobody was paired in", () => {
+    expect(shownTime({ ...session, pairedAt: null }, 2_000_000, MINUTE)).toBe(0);
+  });
+
+  it("stops at the end of an ended session", () => {
+    expect(shownTime(session, 9_000_000, MINUTE)).toBe(200_000);
+  });
+
+  it("is at most the minutes billed once the session is settled", () => {
+    // Marked ended only when the claim confirmed, 17:44 after pairing.
+    const settled = { ...session, status: "settled", endedAt: 1_000_000 + 1_064_000, minutes: 15 };
+    expect(shownTime(settled, 9_000_000, MINUTE)).toBe(15 * MINUTE);
+    expect(shownTime({ ...settled, minutes: 0 }, 9_000_000, MINUTE)).toBe(0);
+  });
+
+  it("is the time played when a settled session ended inside its last billed minute", () => {
+    const settled = { ...session, status: "settled", endedAt: 1_000_000 + 170_000, minutes: 3 };
+    expect(shownTime(settled, 9_000_000, MINUTE)).toBe(170_000);
   });
 });

@@ -14,6 +14,7 @@ import { getListing } from "./listings";
 import {
   closeSession,
   END_SIGNAL,
+  SETTLED_BY,
   getSession,
   latestReceipt,
   requireSession,
@@ -70,7 +71,7 @@ function agentEvents(db: Db, lockTxHash: string): AgentEvent[] {
   return db
     .prepare(
       `SELECT kind, detail, at FROM session_events
-       WHERE lock_tx_hash = ? AND kind != '${END_SIGNAL}' ORDER BY at, rowid`,
+       WHERE lock_tx_hash = ? AND kind NOT IN ('${END_SIGNAL}', '${SETTLED_BY}') ORDER BY at, rowid`,
     )
     .all(lockTxHash) as AgentEvent[];
 }

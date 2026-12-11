@@ -38,9 +38,21 @@ const onChain = (over: Partial<EscrowOnChain> = {}): EscrowOnChain => ({
   ...over,
 });
 
-/** A chain that holds the given escrows, by lock transaction. */
-const chainWith = (escrows: Record<string, EscrowOnChain>): ChainReader => ({
+const CLAIM_TX = "c1".repeat(32);
+
+/**
+ * A chain that holds the given escrows, by lock transaction, and knows the
+ * transactions that spent some. "down": it cannot say what was spent.
+ */
+const chainWith = (
+  escrows: Record<string, EscrowOnChain>,
+  spends: Record<string, string> | "down" = {},
+): ChainReader => ({
   findEscrow: async (lockTxHash) => escrows[lockTxHash],
+  findSpend: async (lockTxHash) => {
+    if (spends === "down") throw new Error("The chain provider did not answer");
+    return spends[lockTxHash];
+  },
 });
 
 const receipt = (minutes: number, secretKey = key.secretKey, txHash = LOCK) => ({
@@ -282,16 +294,65 @@ describe("ending a session", () => {
     expect(latestReceipt(db, LOCK)).toEqual(receipt(2));
   });
 
-  it("becomes settled once the escrow is spent", async () => {
+  it("becomes settled once a transaction has spent the escrow, and names it", async () => {
     endSession(db, LOCK, NOW + 150_000);
     const stillThere = await refreshSettlement(db, chainWith({ [LOCK]: onChain() }), LOCK);
-    expect(stillThere?.status).toBe("ended");
-    const spent = await refreshSettlement(db, chainWith({}), LOCK);
-    expect(spent?.status).toBe("settled");
+    expect(stillThere).toMatchObject({ status: "ended", settledBy: null });
+    const spent = await refreshSettlement(db, chainWith({}, { [LOCK]: CLAIM_TX }), LOCK);
+    expect(spent).toMatchObject({ status: "settled", settledBy: CLAIM_TX, endedAt: NOW + 150_000 });
   });
 
   it("a running session whose escrow is spent is settled too", async () => {
-    const spent = await refreshSettlement(db, chainWith({}), LOCK);
-    expect(spent?.status).toBe("settled");
+    const spent = await refreshSettlement(db, chainWith({}, { [LOCK]: CLAIM_TX }), LOCK);
+    expect(spent).toMatchObject({ status: "settled", settledBy: CLAIM_TX });
+  });
+
+  it("is not settled because the escrow is missing from a list of unspent outputs", async () => {
+    endSession(db, LOCK, NOW + 150_000);
+    const session = await refreshSettlement(db, chainWith({}), LOCK);
+    expect(session).toMatchObject({ status: "ended", settledBy: null });
+  });
+
+  it("is not settled when the chain cannot be asked, and the lookup failing breaks nothing", async () => {
+    endSession(db, LOCK, NOW + 150_000);
+    const session = await refreshSettlement(db, chainWith({}, "down"), LOCK);
+    expect(session).toMatchObject({ status: "ended", settledBy: null });
+  });
+
+  it("is not settled by an answer that is no transaction hash", async () => {
+    endSession(db, LOCK, NOW + 150_000);
+    const session = await refreshSettlement(db, chainWith({}, { [LOCK]: "yes" }), LOCK);
+    expect(session?.status).toBe("ended");
+  });
+
+  it("keeps the invite until a transaction has spent the escrow", async () => {
+    db.prepare("INSERT INTO invites VALUES (?, 'https://play.example/p/x', '123456', ?)").run(LOCK, NOW);
+    await refreshSettlement(db, chainWith({}), LOCK);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM invites").get()).toEqual({ n: 1 });
+    await refreshSettlement(db, chainWith({}, { [LOCK]: CLAIM_TX }), LOCK);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM invites").get()).toEqual({ n: 0 });
+  });
+
+  it("takes back a settlement nobody saw a transaction for, when the escrow is in fact unspent", async () => {
+    endSession(db, LOCK, NOW + 150_000);
+    db.prepare("UPDATE sessions SET status = 'settled' WHERE lock_tx_hash = ?").run(LOCK);
+
+    const unknown = await refreshSettlement(db, chainWith({}, "down"), LOCK);
+    expect(unknown?.status).toBe("settled");
+    const unspent = await refreshSettlement(db, chainWith({ [LOCK]: onChain() }), LOCK);
+    expect(unspent).toMatchObject({ status: "ended", settledBy: null, endedAt: NOW + 150_000 });
+    const spent = await refreshSettlement(db, chainWith({}, { [LOCK]: CLAIM_TX }), LOCK);
+    expect(spent).toMatchObject({ status: "settled", settledBy: CLAIM_TX });
+  });
+
+  it("does not ask the chain again about a settlement it has the transaction of", async () => {
+    await refreshSettlement(db, chainWith({}, { [LOCK]: CLAIM_TX }), LOCK);
+    const asked: string[] = [];
+    const chain: ChainReader = {
+      findEscrow: async () => undefined,
+      findSpend: async (lockTxHash) => (asked.push(lockTxHash), undefined),
+    };
+    expect((await refreshSettlement(db, chain, LOCK))?.status).toBe("settled");
+    expect(asked).toEqual([]);
   });
 });

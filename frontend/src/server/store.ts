@@ -28,6 +28,7 @@ export function store(): Store {
         deployment !== undefined && upstream !== undefined
           ? chainReader({
               provider: upstream.provider,
+              upstream,
               network,
               settingsPolicyId: deployment.settings.policyId,
             })

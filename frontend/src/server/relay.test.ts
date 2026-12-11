@@ -15,7 +15,7 @@ import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
 import { getListing, listListings, seedListings } from "./listings";
 import { addAgentReport, agentView, readInvite, sessionAnswer, submitPin } from "./relay";
-import { addReceipt, endSession, getSession, registerSession } from "./sessions";
+import { addReceipt, endSession, getSession, refreshSettlement, registerSession } from "./sessions";
 
 const LOCK = "5b".repeat(32);
 const NOW = 1_800_000_000_000;
@@ -35,6 +35,7 @@ const datum: EscrowDatum = {
 const chain: ChainReader = {
   findEscrow: async (lockTxHash) =>
     lockTxHash === LOCK ? { outputIndex: 0, lovelace: 12_000_000n, datum } : undefined,
+  findSpend: async () => undefined,
 };
 
 async function refusal(run: () => unknown): Promise<number> {
@@ -157,6 +158,13 @@ describe("an agent's reports", () => {
     expect(await refusal(() => deliver(made, made.at, changed))).toBe(403);
     expect(getSession(db, LOCK)?.status).toBe("active");
     expect(sessionAnswer(db, LOCK, NOW)?.events).toEqual([]);
+  });
+
+  it("do not include the backend's own note of the transaction that settled the session", async () => {
+    const spent: ChainReader = { ...chain, findSpend: async () => "c1".repeat(32) };
+    expect((await refreshSettlement(db, spent, LOCK, NOW + 5_000))?.settledBy).toBe("c1".repeat(32));
+    expect(sessionAnswer(db, LOCK, NOW + 6_000)?.events).toEqual([]);
+    expect(agentView(db, LOCK, NOW + 6_000).events).toEqual([]);
   });
 
   it("are refused when signed for another lock than the one they are posted to", async () => {

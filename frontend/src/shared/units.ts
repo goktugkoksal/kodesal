@@ -18,6 +18,24 @@ export function ada(lovelace: number): string {
 }
 
 /** h:mm:ss, or mm:ss under an hour. */
+/**
+ * The time a session's clock shows: running from the pairing while it is
+ * active, stopped at its end afterwards. Once settled it is at most the
+ * minutes billed: a session that nobody ended is marked over only when its
+ * claim confirms, and that wait was not play.
+ */
+export function shownTime(
+  session: { status: string; pairedAt: number | null; endedAt: number | null; minutes: number; maxMinutes: number },
+  now: number,
+  minute: number,
+): number {
+  const { pairedAt } = session;
+  if (pairedAt === null) return 0;
+  if (session.status === "active") return Math.min(Math.max(0, now - pairedAt), session.maxMinutes * minute);
+  const played = Math.max(0, (session.endedAt ?? pairedAt) - pairedAt);
+  return session.status === "settled" ? Math.min(played, session.minutes * minute) : played;
+}
+
 export function clock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const two = (n: number) => String(n).padStart(2, "0");

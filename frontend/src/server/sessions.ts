@@ -8,7 +8,8 @@ import { getListing } from "./listings";
 /**
  * active   the buyer is playing and sending receipts
  * ended    no more receipts are taken; the escrow waits to be claimed
- * settled  the escrow is spent: claimed, or refunded after its deadline
+ * settled  a transaction has spent the escrow: a claim, or a refund after
+ *          its deadline
  */
 export type SessionStatus = "active" | "ended" | "settled";
 
@@ -32,6 +33,8 @@ export type Session = {
    */
   pairedAt: number | null;
   endedAt: number | null;
+  /** The transaction that spent the escrow; null until one is seen on-chain. */
+  settledBy: string | null;
   /** The minutes of the latest receipt; 0 before the first. */
   minutes: number;
 };
@@ -49,6 +52,9 @@ const SELECT_SESSION = `
     started_at AS startedAt, ended_at AS endedAt,
     (SELECT MIN(at) FROM session_events
       WHERE session_events.lock_tx_hash = sessions.lock_tx_hash AND kind = 'paired') AS pairedAt,
+    (SELECT detail FROM session_events
+      WHERE session_events.lock_tx_hash = sessions.lock_tx_hash AND kind = 'settled-by'
+      ORDER BY at LIMIT 1) AS settledBy,
     (SELECT COALESCE(MAX(minutes), 0) FROM receipts
       WHERE receipts.lock_tx_hash = sessions.lock_tx_hash) AS minutes
   FROM sessions WHERE lock_tx_hash = ?
@@ -168,6 +174,8 @@ export function latestReceipt(db: Db, lockTxHash: string): SignedReceipt | undef
 
 /** The kind the buyer's end signal is filed under among a session's events. */
 export const END_SIGNAL = "end-signal";
+/** The kind the transaction that spent the escrow is filed under; detail: its hash. */
+export const SETTLED_BY = "settled-by";
 
 /**
  * The buyer ends the session: no more receipts are taken. The request has to
@@ -205,23 +213,45 @@ export function closeSession(db: Db, lockTxHash: string, at: number): Session {
 }
 
 /**
- * Look on-chain whether the escrow of a session is still there, and mark the
- * session settled when it is not: it was unspent when the session was
- * registered, so it has been claimed or refunded since.
+ * Look on-chain for the transaction that spent the escrow of a session, and
+ * mark the session settled when there is one. Nothing else settles a
+ * session: a lookup that fails, is slow or comes back empty says nothing
+ * about the escrow, and leaves the session as it is.
+ *
+ * A session marked settled with no such transaction on record is looked up
+ * again, and goes back to ended when the chain says its escrow is unspent.
  */
 export async function refreshSettlement(
   db: Db,
   chain: ChainReader,
   lockTxHash: string,
+  now = Date.now(),
 ): Promise<Session | undefined> {
   const session = getSession(db, lockTxHash);
-  if (session === undefined || session.status === "settled") return session;
-  if ((await chain.findEscrow(lockTxHash)) === undefined) {
-    db.prepare(
-      `UPDATE sessions SET status = 'settled', ended_at = COALESCE(ended_at, ?)
-       WHERE lock_tx_hash = ?`,
-    ).run(Date.now(), lockTxHash);
-    db.prepare("DELETE FROM invites WHERE lock_tx_hash = ?").run(lockTxHash);
+  if (session === undefined || session.settledBy !== null) return session;
+  let spender: string | undefined;
+  try {
+    spender = await chain.findSpend(lockTxHash, session.outputIndex);
+  } catch {
+    return session;
   }
+  if (spender === undefined) {
+    db.prepare(
+      `UPDATE sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?)
+       WHERE lock_tx_hash = ? AND status = 'settled'`,
+    ).run(now, lockTxHash);
+    return getSession(db, lockTxHash);
+  }
+  if (!TX_HASH.test(spender)) return session;
+  db.prepare(
+    `INSERT INTO session_events VALUES (?, '${SETTLED_BY}', ?, ?)
+     ON CONFLICT (lock_tx_hash, kind, at) DO NOTHING`,
+  ).run(lockTxHash, spender, now);
+  db.prepare(
+    `UPDATE sessions SET status = 'settled', ended_at = COALESCE(ended_at, ?)
+     WHERE lock_tx_hash = ?`,
+  ).run(now, lockTxHash);
+  // The buyer's invite to the stream is of no use from here on.
+  db.prepare("DELETE FROM invites WHERE lock_tx_hash = ?").run(lockTxHash);
   return getSession(db, lockTxHash);
 }

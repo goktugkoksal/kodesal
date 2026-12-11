@@ -211,7 +211,7 @@ just test-frontend
 | `GET /api/listings?gpu=&location=&maxPrice=&game=` | Listings and the available filter values (`maxPrice` in ADA per hour) |
 | `GET /api/listings/<id>` | One listing |
 | `POST /api/sessions` `{lockTxHash, listingId}` | Register the session of a lock transaction; 404 until the lock is in a block |
-| `GET /api/sessions/<lockTxHash>` | The session and the agent's reports about it; `?settlement=check` also looks whether the escrow has been spent |
+| `GET /api/sessions/<lockTxHash>` | The session and the agent's reports about it; `?settlement=check` also looks up the transaction that spent the escrow; only one found on-chain marks the session settled (`settledBy`), a lookup that fails or comes back empty changes nothing |
 | `POST /api/sessions/<lockTxHash>/receipts` `{minutes, signature}` | A signed receipt from the buyer's browser |
 | `GET /api/sessions/<lockTxHash>/receipts/latest` | The receipt a claim should use |
 | `POST /api/sessions/<lockTxHash>/pin` `{pin, signature}` | The Moonlight PIN, signed with the session key, held for the agent |
