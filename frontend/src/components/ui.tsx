@@ -2,9 +2,25 @@ import type { ReactNode } from "react";
 
 import { presence } from "@/shared/units";
 
-/** The hexagon of the PlayMeter mark. */
-export function Hex() {
-  return <span className="hex chroma" aria-hidden="true" />;
+/** The PlayMeter mark: a play triangle made of four meter bars. */
+export function Logo() {
+  return (
+    <svg className="logo" viewBox="14 10 68 80" aria-hidden="true">
+      <defs>
+        <linearGradient id="playmeter-mark" x1="0" y1="0" x2="1" y2="0" gradientUnits="objectBoundingBox">
+          <stop offset="0" stopColor="#00E5FF" />
+          <stop offset="0.55" stopColor="#7C4DFF" />
+          <stop offset="1" stopColor="#FF2BD6" />
+        </linearGradient>
+      </defs>
+      <g fill="url(#playmeter-mark)">
+        <rect x="22" y="14" width="10" height="72" />
+        <rect x="36" y="22" width="10" height="56" />
+        <rect x="50" y="30" width="10" height="40" />
+        <rect x="64" y="38" width="10" height="24" />
+      </g>
+    </svg>
+  );
 }
 
 export function Tick() {

@@ -369,14 +369,14 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                         type="button"
                         className="btn primary big wide"
                         onClick={save}
-                        disabled={busy !== "idle" || !mayEdit || !termsOk}
+                        disabled={busy !== "idle" || (wallet !== undefined && (!mayEdit || !termsOk))}
                       >
                         {busy === "signing"
                           ? "Approve in your wallet"
                           : busy === "saving"
                             ? "Saving"
                             : wallet === undefined
-                              ? "Connect wallet to continue"
+                              ? "Connect wallet"
                               : unbound
                                 ? "Sign & list my PC"
                                 : "Sign & save"}
@@ -436,7 +436,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                         : busy === "submitting"
                           ? "Sending"
                           : wallet === undefined
-                            ? "Connect wallet to fund"
+                            ? "Connect wallet"
                             : "Send ADA to agent"}
                   </button>
                 </div>

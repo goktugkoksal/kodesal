@@ -201,7 +201,7 @@ export function RentPanel(props: {
               : !listing.open
                 ? "Closed right now"
                 : wallet === undefined
-                  ? "Connect wallet to rent"
+                  ? "Connect wallet"
                   : "Rent & play"}
         </button>
       </span>

@@ -15,7 +15,7 @@ import type { Session } from "@/server/sessions";
 import { settlement } from "@/shared/money";
 import { ada, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
 
-import { Hex, OnChain, StateCard, Tick } from "./ui";
+import { OnChain, StateCard, Tick } from "./ui";
 import { chooseWallet } from "./WalletButton";
 
 type Props = {
@@ -456,7 +456,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
                   : refunding === "submitting"
                     ? "Sending"
                     : open && wallet === undefined
-                      ? "Connect wallet to get it back"
+                      ? "Connect wallet"
                       : "Get my ADA back"}
           </button>
           <Link className="btn" href="/">

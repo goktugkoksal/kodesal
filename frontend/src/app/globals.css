@@ -27,22 +27,45 @@
   --digits: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
 
   --cut: 14px;
-  --cut-shape: polygon(
-    0 0,
-    calc(100% - var(--cut)) 0,
-    100% var(--cut),
-    100% 100%,
-    var(--cut) 100%,
-    0 calc(100% - var(--cut))
-  );
   --hex-shape: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
   --page: 1240px;
+  /* The colour of the surface something sits on; outline buttons fill with it. */
+  --fill: var(--bg);
+}
+
+.panel,
+.state,
+.machine,
+.receipt-card,
+.wallet-menu {
+  --fill: var(--surface);
+}
+
+.frame > .frame-in {
+  --fill: var(--frame-inner);
+}
+
+.state.slow {
+  --fill: #14110a;
+}
+
+.state.lost {
+  --fill: #140a12;
+}
+
+.state.done,
+.banner {
+  --fill: #0b1410;
+}
+
+.state.empty {
+  --fill: var(--bg);
 }
 
 /* --- Utilities: cut corners and the moving gradient ---------------------- */
 
 .cut {
-  clip-path: var(--cut-shape);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
 }
 
 .chroma {
@@ -87,11 +110,11 @@
 /* A panel in a two-pixel chroma frame. */
 .frame {
   padding: 2px;
-  clip-path: var(--cut-shape);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
 }
 
 .frame > .frame-in {
-  clip-path: var(--cut-shape);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
   background: var(--frame-inner);
   padding: 28px;
   height: 100%;
@@ -283,10 +306,14 @@ legend,
   color: var(--text);
 }
 
+.logo {
+  width: 32px;
+  height: 38px;
+  flex: none;
+}
+
 .hex {
   display: inline-block;
-  width: 28px;
-  height: 32px;
   clip-path: var(--hex-shape);
   flex: none;
 }
@@ -444,68 +471,92 @@ main {
 
 /* --- Buttons ------------------------------------------------------------- */
 
+/* A cut-corner button is its edge colour all over, with the fill laid one
+   pixel inside it in the same cut shape: that draws the line along the two
+   diagonals as well, which a border under a clip-path would lose. */
 .btn {
+  --cut: 10px;
+  --edge: var(--line-strong);
+  --inside: var(--fill);
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
   min-height: 48px;
   padding: 0 24px;
-  border: 1px solid var(--line-strong);
-  background: transparent;
+  border: 0;
+  background: var(--edge);
   color: var(--text);
   font: 700 16px/1.1 var(--display);
   letter-spacing: 2.5px;
   text-transform: uppercase;
   text-decoration: none;
   text-align: center;
+  white-space: nowrap;
   cursor: pointer;
-  clip-path: var(--cut-shape);
-  --cut: 10px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+
+.btn::before {
+  --in: calc(var(--cut) - 0.6px);
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background: var(--inside);
+  clip-path: polygon(0 0, calc(100% - var(--in)) 0, 100% var(--in), 100% 100%, var(--in) 100%, 0 calc(100% - var(--in)));
 }
 
 .btn:hover:not(:disabled) {
-  border-color: var(--text-faint);
+  --edge: var(--text-faint);
   color: var(--text);
 }
 
 .btn.primary {
-  background: var(--primary);
-  border-color: var(--primary);
+  --edge: var(--primary);
+  --inside: var(--primary);
   color: var(--on-primary);
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: #6ff0ff;
-  border-color: #6ff0ff;
+  --edge: #6ff0ff;
+  --inside: #6ff0ff;
   color: var(--on-primary);
 }
 
 .btn.green {
-  background: var(--positive);
-  border-color: var(--positive);
+  --edge: var(--positive);
+  --inside: var(--positive);
+  color: var(--on-primary);
+}
+
+.btn.green:hover:not(:disabled) {
+  --edge: #7dffb5;
+  --inside: #7dffb5;
   color: var(--on-primary);
 }
 
 .btn.pink {
-  border-color: var(--live);
+  --edge: var(--live);
   color: #ff8fe8;
 }
 
 .btn.pink:hover:not(:disabled) {
-  background: #ff2bd61f;
-  border-color: var(--live);
+  --edge: var(--live);
+  --inside: color-mix(in srgb, var(--live) 14%, var(--fill));
   color: #ffc4f1;
 }
 
 .btn.orange {
-  border-color: var(--orange);
+  --edge: var(--orange);
   color: var(--orange-text);
 }
 
 .btn.orange:hover:not(:disabled) {
-  background: #ff8a001f;
-  border-color: var(--orange);
+  --edge: var(--orange);
+  --inside: color-mix(in srgb, var(--orange) 14%, var(--fill));
 }
 
 .btn.big {
@@ -520,8 +571,8 @@ main {
 
 .btn:disabled,
 .btn[aria-disabled="true"] {
-  background: var(--surface-2);
-  border-color: var(--line);
+  --edge: var(--line);
+  --inside: var(--surface-2);
   color: var(--text-faint);
   cursor: not-allowed;
 }
@@ -1870,6 +1921,16 @@ fieldset:disabled .choices label {
 }
 
 @media (max-width: 520px) {
+  .btn {
+    padding: 0 16px;
+    letter-spacing: 2px;
+  }
+
+  .btn.big {
+    font-size: 16px;
+    letter-spacing: 2px;
+  }
+
   .how,
   .filters,
   .stats.two {

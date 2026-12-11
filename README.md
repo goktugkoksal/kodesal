@@ -31,11 +31,13 @@ just frontend                                  # http://localhost:3000, on prepr
 
 What you can do there:
 
-1. Browse the stations and filter them by GPU, location, price and installed game.
-2. Open a station, pick the longest you might play, and lock that much ADA in the escrow with your wallet. The browser makes a session key pair for the rental; only the public half goes on-chain, and the secret half stays in the browser's storage.
-3. Once the seller's agent has accepted the lock, the page shows a "Play in browser" button and a PIN. The button opens the machine's stream page in a new tab; type the PIN there and press Join. Nothing has to be installed. (A seller can instead have buyers use the [Moonlight](https://moonlight-stream.org) app: the page then names the host to add, Moonlight shows a four-digit PIN, and you type it into the page.)
+1. Browse the machines and filter them by game, region, GPU and price, or tick "Online only". Each card says whether the machine is online, offline, in use or closed for the day.
+2. Open a machine, pick the longest you might play, and press "Rent & play": one approval in your wallet locks that much ADA in the escrow. The card shows what is locked and what comes back if you stop early. The browser makes a session key pair for the rental; only the public half goes on-chain, and the secret half stays in the browser's storage.
+3. The page follows the lock onto the chain and waits while the seller's agent prepares your stream. Then "Your stream" shows a PIN and an "Open stream" button, which opens the machine's stream page in a new tab; type the PIN there and press Join. Nothing has to be installed. (A seller can instead have buyers use the [Moonlight](https://moonlight-stream.org) app: the page then names the host to add, Moonlight shows a four-digit PIN, and you type it into the page.)
 4. Watch the meter. It starts when your stream does (or your Moonlight device is paired), so the time spent connecting is not billed. For every full minute after that the browser signs a receipt with the session key and posts it to the backend. Keep the session page open while you play; it can sit in a background tab. Receipts are signed and sent by a Web Worker, whose timers a browser does not hold back the way it does a background page's.
-5. End the session. The agent takes back your access to the machine and claims with your latest receipt: the seller is paid for the minutes used, and the rest returns to your wallet in the same transaction.
+5. Press "End session". The agent takes back your access to the machine and claims with your latest receipt: the seller is paid for the minutes used, and the rest returns to your wallet in the same transaction. The page then shows the receipt: what you played, what went to the seller and to the platform fee, and what came back.
+
+"My sessions" lists the sessions rented from this browser, running or settled. There are no accounts; a session is known there because the browser still holds its key. Addresses, keys and transaction hashes are on every page under "On-chain details".
 
 If the agent stops after a session has collected receipts, the seller's side can settle it by hand, on a machine that holds the agent's key (`agent/.env.local`):
 
@@ -43,13 +45,13 @@ If the agent stops after a session has collected receipts, the seller's side can
 just -f off-chain/Justfile escrow claim <lockTxHash>   # asks the backend for the latest receipt
 ```
 
-Without an agent nobody is let onto the machine, so the meter never starts and nothing is billed; the lock can be refunded after its deadline.
+Without an agent nobody is let onto the machine, so the meter never starts and nothing is billed. A session that ended with nothing played, or that nobody settled, shows a countdown to its deadline; after it, "Get my ADA back" on the session page refunds the whole lock to your wallet.
 
-The marketplace starts empty. A station appears when a seller's agent has published it and the seller has set its price (next section), and it is shown as "Online" only while the agent's last heartbeat is less than 90 seconds old.
+The marketplace starts empty. A machine appears when a seller's agent has published it and the seller has set its price (next section), and it is shown as "Online" only while the agent's last heartbeat is less than 90 seconds old.
 
 ## Become a seller
 
-On the Windows gaming PC, logged in to the account buyers will play in:
+"Become a seller" in the site's header (`/sell`) has the download and these steps. On the Windows gaming PC, logged in to the account buyers will play in:
 
 1. Download `SellerSetup.exe` from the project's [latest release](https://github.com/goktugkoksal/kodesal/releases/latest).
 2. Double-click it. The file is not signed, so Windows SmartScreen says "Windows protected your PC": choose "More info", then "Run anyway". It then asks for administrator rights.
@@ -69,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\setup-seller.ps1 -BackendUrl http://<
 
 It installs Node.js and Git when they are missing, installs [MoonlightWeb](https://github.com/linckosz/moonlight-web) 0.5.0 from its release after checking the download's SHA-256, puts this project in `C:\kodesal`, gives the agent a key of its own, and registers the agent as a background task that starts with Windows. A seller needs no account with a chain provider: the agent reads the chain through the marketplace (see "What a seller trusts the marketplace with" below).
 
-Open that link in a browser that has your CIP-30 wallet. The page shows what the agent found on the PC (graphics card, processor, memory, city, installed Steam games). You set the price per hour, the longest rental and the hours the PC is open, sign with the wallet, and the PC is listed. "Fund agent" sends the agent the few ADA it needs for the fees of its claims (10 ADA by default); the marketplace marks a station whose agent holds less than 5 ADA.
+Open that link in a browser that has your CIP-30 wallet. The seller page shows three steps: agent installed, price and sign, fund the agent. It lists what the agent found on the PC (graphics card, processor, memory, city, installed Steam games) and the address your earnings go to, which is the wallet you connect. Set the price per hour, the longest rental and the hours the PC is open, and press "Sign & list my PC": a signature, not a payment. "Send ADA to agent" then sends the agent the few ADA it needs for the fees of its claims (10 ADA by default); the marketplace marks a machine whose agent holds less than 5 ADA. With both done the page says the PC is live and links to its listing.
 
 | Option | What it does |
 |---|---|

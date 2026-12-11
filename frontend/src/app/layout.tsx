@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 
 import { WalletProvider } from "@/client/wallet";
 import { Nav, SiteTags } from "@/components/Nav";
-import { Hex } from "@/components/ui";
+import { Logo } from "@/components/ui";
 import { WalletButton } from "@/components/WalletButton";
 
 export const metadata = {
@@ -30,7 +30,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <header className="top">
             <div className="top-in">
               <Link className="brand" href="/" aria-label="PlayMeter, home">
-                <Hex />
+                <Logo />
                 <span className="wordmark">PLAYMETER</span>
               </Link>
               <SiteTags network={network} />
