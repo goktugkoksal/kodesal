@@ -15,7 +15,9 @@
       4. the agent's settings and its own new key (agent\.env.local); a file
          that exists is never changed, since it holds the agent's only key
       5. the agent as a background task that starts with Windows, runs as
-         SYSTEM without a window and restarts when it fails
+         SYSTEM without a window and restarts when it fails; and a second
+         task, run in the playing account's own session, through which the
+         agent puts the display in the mode of each buyer's screen
       6. Windows settings the stream needs (see the notes on each below)
       7. a check of everything, and the link of the seller page
 
@@ -124,6 +126,13 @@ $OffChainDir = Join-Path $InstallDir 'off-chain'
 $AgentEnv = Join-Path $AgentDir '.env.local'
 
 $StreamAccountFile = Join-Path $DataDir 'streamed-account.txt'
+# The display's mode follows each buyer's screen. The agent, as SYSTEM, cannot
+# change it: this task runs the agent's display-mode.ps1 in the session of the
+# account that plays. Requests and answers pass through a folder of their own,
+# which that account can write, unlike the log folder.
+$DisplayTask = 'Kodesal Display Mode'
+$DisplayDir = Join-Path $env:ProgramData 'kodesal-display'
+$DisplayScript = Join-Path $AgentDir 'display-mode.ps1'
 # Readable by the account that plays, which the log folder is not.
 $KioskDir = Join-Path $env:ProgramFiles 'Kodesal'
 $SteamShell = Join-Path $KioskDir 'steam-shell.vbs'
@@ -249,6 +258,37 @@ function Get-AgentRunnerContent {
         "`"$NodeExe`" `"node_modules\tsx\dist\cli.mjs`" src\main.ts >> `"$LogFile`" 2>&1"
     )
     return ($lines -join "`r`n") + "`r`n"
+}
+
+function Get-DisplayTaskArguments {
+    param(
+        [Parameter(Mandatory = $true)][string]$ScriptPath,
+        [Parameter(Mandatory = $true)][string]$ExchangeDir
+    )
+    # What the display task runs powershell.exe with: the agent's script, no
+    # profile, no prompt, no window left open.
+    return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`" -Exchange `"$ExchangeDir`""
+}
+
+function Get-AgentEnvironment {
+    param(
+        [System.Collections.IDictionary]$Stream,
+        [bool]$Kiosk,
+        [string]$DisplayTaskName,
+        [string]$DisplayExchange
+    )
+    # The settings this script owns, handed to the agent as environment
+    # variables. None of them is a secret.
+    $values = @{
+        DISPLAY_TASK = $DisplayTaskName
+        DISPLAY_DIR  = $DisplayExchange
+    }
+    if ($Kiosk) {
+        $values['STEAM_ONLY'] = '1'
+        $values['STREAM_USER_SID'] = $Stream.Sid
+        $values['STREAM_USER_PROFILE'] = $Stream.Profile
+    }
+    return $values
 }
 
 function Test-BuildCurrent {
@@ -652,14 +692,8 @@ function Step-AgentService {
     $nodeCommand = Get-Command 'node' -ErrorAction SilentlyContinue
     $nodeExe = 'node.exe'
     if ($null -ne $nodeCommand) { $nodeExe = $nodeCommand.Source }
-    $agentEnvironment = @{}
-    if ($script:Kiosk) {
-        $agentEnvironment = @{
-            STEAM_ONLY          = '1'
-            STREAM_USER_SID     = $script:Stream.Sid
-            STREAM_USER_PROFILE = $script:Stream.Profile
-        }
-    }
+    $agentEnvironment = Get-AgentEnvironment -Stream $script:Stream -Kiosk $script:Kiosk `
+        -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir
     $runner = Get-AgentRunnerContent -NodeExe $nodeExe -AgentDirectory $AgentDir -LogFile $AgentLog -Environment $agentEnvironment
 
     Invoke-Step -Name 'Agent start script' -Done {
@@ -683,6 +717,43 @@ function Step-AgentService {
             -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         [void](Register-ScheduledTask -TaskName $AgentTask -Action $action -Trigger $trigger -Principal $principal `
                 -Settings $settings -Description 'Virtual Internet Cafe: serves and settles rental sessions.' -Force)
+    }
+}
+
+function Step-DisplayTask {
+    $stream = $script:Stream
+    $arguments = Get-DisplayTaskArguments -ScriptPath $DisplayScript -ExchangeDir $DisplayDir
+
+    Invoke-Step -Name "Folder $DisplayDir, writable by $($stream.User)" -Done {
+        if (-not (Test-Path $DisplayDir)) { return $false }
+        $acl = Get-Acl $DisplayDir
+        $theirs = @($acl.Access | Where-Object {
+                $_.AccessControlType -eq 'Allow' -and
+                $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $stream.Sid
+            })
+        return ($acl.AreAccessRulesProtected -and $theirs.Count -gt 0)
+    } -Plan 'create it: SYSTEM and Administrators in full, that account to read and write' -Do {
+        [void](New-Item -ItemType Directory -Path $DisplayDir -Force)
+        [void](Invoke-Tool -Exe 'icacls.exe' -Arguments @($DisplayDir, '/inheritance:r', '/grant:r',
+                '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', "*$($stream.Sid):(OI)(CI)M"))
+    }
+
+    Invoke-Step -Name "Task '$DisplayTask'" -Done {
+        $task = Get-ScheduledTask -TaskName $DisplayTask -ErrorAction SilentlyContinue
+        if ($null -eq $task) { return $false }
+        $user = "$($task.Principal.UserId)"
+        return (($user -eq $stream.User -or $user -eq $stream.Account -or $user -eq $stream.Sid) -and
+            "$($task.Actions[0].Arguments)" -eq $arguments)
+    } -Plan "register it: started by the agent, runs as $($stream.Account) in that account's own session, sets the display's mode for a buyer's screen" -Do {
+        # No trigger: only the agent starts it. Interactive: it runs only while
+        # that account is logged in, inside its session, where Windows lets a
+        # program change the display's mode. No password is stored for it.
+        $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
+        $principal = New-ScheduledTaskPrincipal -UserId $stream.Account -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries `
+            -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+        [void](Register-ScheduledTask -TaskName $DisplayTask -Action $action -Principal $principal `
+                -Settings $settings -Description 'Virtual Internet Cafe: puts the display in the mode of a buyer''s screen.' -Force)
     }
 }
 
@@ -913,6 +984,10 @@ function Step-Finish {
         return
     }
     Write-Log '[end] The agent''s own check:'
+    # As the background task has them, so that the check tries the display task too.
+    $agentEnvironment = Get-AgentEnvironment -Stream $script:Stream -Kiosk $script:Kiosk `
+        -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir
+    foreach ($name in $agentEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $agentEnvironment[$name], 'Process') }
     $code = Invoke-Tool -Exe 'npm.cmd' -Arguments @('run', '--silent', 'start', 'check') -WorkDir $AgentDir -ShowOutput
     if ($code -ne 0) { Add-Warning 'The agent''s check reports a problem (see the lines marked FAILED above).' }
 
@@ -978,6 +1053,7 @@ function Invoke-Setup {
     Step-AgentConfig
     Step-AdminUser
     Step-Kiosk
+    Step-DisplayTask
     Step-AgentService
     Step-WindowsSettings
     Step-Finish

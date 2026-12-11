@@ -18,6 +18,7 @@ describe("the agent's settings", () => {
         backendUrl: "http://100.64.0.2:3000",
         buyerAccess: "moonlight",
         steamOnly: undefined,
+        display: undefined,
         moonlightWeb: { url: "https://localhost", app: undefined, host: undefined, publicUrl: undefined },
         sunshine: { url: "https://localhost:47990", user: "cafe", password: "secret" },
         streamHost: "100.64.0.9",
@@ -78,6 +79,29 @@ describe("the agent's settings", () => {
     expect(agentSettings({ ...complete, STEAM_ONLY: "1", STREAM_USER_SID: "Administrator", STREAM_USER_PROFILE: "C:\\Users\\a" })).toMatchObject({
       ok: false,
     });
+  });
+
+  it("take the task and folder the display's mode is changed through, for a machine played in the browser", () => {
+    const browser = { BACKEND_URL: complete.BACKEND_URL };
+    const both = { DISPLAY_TASK: "Kodesal Display Mode", DISPLAY_DIR: "C:\\ProgramData\\kodesal-display" };
+    expect(agentSettings({ ...browser, BUYER_ACCESS: "browser", ...both })).toMatchObject({
+      ok: true,
+      settings: { display: { task: "Kodesal Display Mode", dir: "C:\\ProgramData\\kodesal-display" } },
+    });
+    expect(agentSettings({ ...browser, BUYER_ACCESS: "browser" })).toMatchObject({ ok: true, settings: { display: undefined } });
+    // Moonlight sets the host's mode itself.
+    expect(agentSettings({ ...complete, BUYER_ACCESS: "moonlight", ...both })).toMatchObject({
+      ok: true,
+      settings: { display: undefined },
+    });
+  });
+
+  it("refuse a display task without its folder, or the folder without the task", () => {
+    expect(agentSettings({ ...complete, DISPLAY_TASK: "Kodesal Display Mode" })).toMatchObject({
+      ok: false,
+      problems: [expect.stringMatching(/DISPLAY_TASK and DISPLAY_DIR go together/)],
+    });
+    expect(agentSettings({ ...complete, DISPLAY_DIR: "C:\\x" })).toMatchObject({ ok: false });
   });
 
   it("want a city and a country together", () => {

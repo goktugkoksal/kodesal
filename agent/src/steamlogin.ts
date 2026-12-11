@@ -127,18 +127,24 @@ export class SteamSignOut {
         failures.push((error as Error).message);
       }
     };
+    // What a Steam that starts again reads first goes first: on a Steam-only
+    // machine the account's shell starts it three seconds after it is closed.
+    const key = `HKU\\${userSid}\\Software\\Valve\\Steam`;
+    await attempt(() => system.setRegistry(key, "AutoLoginUser", ""));
+    await attempt(() => system.setRegistry(key, "RememberPassword", 0));
     await attempt(() => system.remove(win32.join(steamDir, "config", "loginusers.vdf")));
     await attempt(() => system.remove(win32.join(local, "local.vdf")));
-    await attempt(() => system.remove(win32.join(local, "htmlcache")));
     await attempt(async () => {
       const text = await system.read(config);
       if (text === undefined) return;
       const cleared = removeVdfBlock(removeVdfBlock(text, "ConnectCache"), "Accounts");
       if (cleared !== text) await system.write(config, cleared);
     });
-    const key = `HKU\\${userSid}\\Software\\Valve\\Steam`;
-    await attempt(() => system.setRegistry(key, "AutoLoginUser", ""));
-    await attempt(() => system.setRegistry(key, "RememberPassword", 0));
+    await attempt(() => system.remove(win32.join(local, "htmlcache")));
+    // Once more: a Steam that came up while this ran may have read some of
+    // it. The one that starts now finds no login at all and shows its
+    // sign-in screen.
+    await attempt(() => system.stopSteam());
     if (failures.length > 0) throw new Error(`Steam sign-out: ${failures.join("; ")}`);
   }
 }
@@ -153,6 +159,7 @@ export function withSteamSignOut(access: BuyerAccess, steam: SteamSignOut): Buye
   let holder: string | undefined;
   return {
     mode: access.mode,
+    wantsScreen: access.wantsScreen,
     version: () => access.version(),
     joined: () => access.joined(),
     pair: (pin, clientName) => access.pair(pin, clientName),

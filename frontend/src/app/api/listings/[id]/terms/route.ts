@@ -7,10 +7,10 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/listings/<id>/terms
- *   { payout, pricePerMinute, maxMinutes, openFrom, openTo, at,
+ *   { payout, pricePerMinute, maxMinutes, openFrom, openTo, name?, at,
  *     signature: { key, signature }, token? }
  *
- * The seller sets price and hours, signed with the wallet of the payout
+ * The seller sets price, hours and the machine's name, signed with the wallet of the payout
  * address. With the secret of the agent's onboarding link (token), the first
  * such request makes that wallet the listing's seller.
  */

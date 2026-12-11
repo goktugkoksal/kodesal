@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
  * GET /api/agent/sessions/<lockTxHash>
  *
  * What the seller's agent needs to serve and close a session: the latest
- * receipt, the buyer's signed PIN and end signal, its own earlier reports and
+ * receipt, the buyer's signed PIN, screen size and end signal, its own earlier reports and
  * the server's clock. Everything from the buyer carries the session key's
  * signature, which the agent checks itself.
  */

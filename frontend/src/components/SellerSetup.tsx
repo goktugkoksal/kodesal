@@ -7,6 +7,7 @@ import { BackendError, fetchListing, postTerms } from "@/client/api";
 import { loadLibrary, useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
+import { cpuLabel, MAX_MACHINE_NAME } from "@/shared/hardware";
 import {
   ADA,
   ada,
@@ -30,8 +31,8 @@ type Busy = "idle" | "signing" | "saving" | "building" | "funding" | "submitting
 
 /**
  * The seller's side of a listing. What the machine is comes from its agent;
- * here the seller connects the wallet they are paid to, sets price and
- * hours, and sends the agent the few ADA its claims cost. Saving signs the
+ * here the seller connects the wallet they are paid to, sets price, hours
+ * and what the machine is called, and sends the agent the few ADA its claims cost. Saving signs the
  * terms with that wallet, and the first signature, made from the agent's
  * onboarding link, makes the wallet the listing's seller.
  */
@@ -48,6 +49,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
   const [always, setAlways] = useState(initial.openFrom === initial.openTo);
   const [from, setFrom] = useState("18:00");
   const [to, setTo] = useState("23:00");
+  const [name, setName] = useState(initial.name);
   const [funding, setFunding] = useState("10");
   const [busy, setBusy] = useState<Busy>("idle");
   const [problem, setProblem] = useState<string>();
@@ -94,6 +96,8 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
         maxMinutes,
         openFrom: always ? 0 : toUtcMinute(fromMinute!, offset),
         openTo: always ? 0 : toUtcMinute(toMinute!, offset),
+        // Signed as it is stored: trimmed, and empty for "the graphics card's name".
+        name: name.trim(),
         at: Date.now(),
       };
       const signature = await signSellerTerms(wallet, address, terms);
@@ -231,7 +235,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
               </div>
               <div>
                 <dt>CPU</dt>
-                <dd>{listing.cpu}</dd>
+                <dd>{cpuLabel(listing.cpu)}</dd>
               </div>
               <div>
                 <dt>Memory</dt>
@@ -319,6 +323,20 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                 <section className="frame-in" aria-labelledby="terms-title">
                   <h2 id="terms-title">Price &amp; hours</h2>
                   <fieldset disabled={busy !== "idle"} className="form">
+                    <label className="field">
+                      <span>Machine name</span>
+                      <input
+                        type="text"
+                        maxLength={MAX_MACHINE_NAME}
+                        placeholder={listing.gpu}
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        aria-describedby="name-note"
+                      />
+                      <span className="note" id="name-note">
+                        Optional. Left empty, renters see {listing.gpu}.
+                      </span>
+                    </label>
                     <label className="field">
                       <span>Price per hour</span>
                       <span className="with-unit">

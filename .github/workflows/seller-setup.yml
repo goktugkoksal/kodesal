@@ -1,7 +1,7 @@
 name: Seller setup
 
-# Checks setup-seller.ps1 on a real Windows and builds SellerSetup.exe, the
-# wizard around it. A tag v* also attaches the exe to that tag's release.
+# Checks setup-seller.ps1 and the agent's display-mode.ps1 on a real Windows
+# and builds SellerSetup.exe, the wizard around the first. A tag v* also attaches the exe to that tag's release.
 
 on:
   push:
@@ -9,12 +9,14 @@ on:
     tags: ["v*"]
     paths:
       - setup-seller.ps1
+      - agent/display-mode.ps1
       - installer/**
       - tests/**
       - .github/workflows/seller-setup.yml
   pull_request:
     paths:
       - setup-seller.ps1
+      - agent/display-mode.ps1
       - installer/**
       - tests/**
       - .github/workflows/seller-setup.yml
@@ -31,19 +33,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: The script parses (Windows PowerShell 5.1)
+      - name: The scripts parse (Windows PowerShell 5.1)
         shell: powershell
         run: |
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\setup-seller.ps1", [ref]$null, [ref]$errors)
-          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host "::error file=setup-seller.ps1,line=$($_.Extent.StartLineNumber)::$($_.Message)" }; exit 1 }
+          $failed = $false
+          foreach ($file in @('setup-seller.ps1', 'agent\display-mode.ps1')) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$file", [ref]$null, [ref]$errors)
+            if ($errors.Count -gt 0) { $failed = $true; $errors | ForEach-Object { Write-Host "::error file=$file,line=$($_.Extent.StartLineNumber)::$($_.Message)" } }
+          }
+          if ($failed) { exit 1 }
           Write-Host 'No parse errors.'
 
       - name: PSScriptAnalyzer (errors fail the build)
         shell: powershell
         run: |
           if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) { Install-Module PSScriptAnalyzer -Scope CurrentUser -Force }
-          $findings = @(Invoke-ScriptAnalyzer -Path .\setup-seller.ps1 -Severity Error, Warning)
+          $findings = @(Invoke-ScriptAnalyzer -Path .\setup-seller.ps1 -Severity Error, Warning) +
+            @(Invoke-ScriptAnalyzer -Path .\agent\display-mode.ps1 -Severity Error, Warning)
           $findings | Sort-Object Severity, Line | Format-Table Severity, Line, RuleName, Message -AutoSize -Wrap | Out-String -Width 200 | Write-Host
           $failing = @($findings | Where-Object { $_.Severity -eq 'Error' -or $_.Severity -eq 'ParseError' })
           if ($failing.Count -gt 0) { exit 1 }
@@ -55,6 +62,32 @@ jobs:
           Import-Module Pester -MinimumVersion 5.0
           $result = Invoke-Pester -Path tests\setup-seller.Tests.ps1 -Output Detailed -PassThru
           if ($result.FailedCount -gt 0 -or $result.PassedCount -eq 0) { exit 1 }
+
+      - name: The display script lists this machine's displays and puts them back
+        shell: powershell
+        run: |
+          # A request as the agent leaves it; the answer must be the JSON the agent reads.
+          $exchange = Join-Path $env:RUNNER_TEMP 'display'
+          [void](New-Item -ItemType Directory -Path $exchange -Force)
+          foreach ($action in @('list', 'restore')) {
+            [IO.File]::WriteAllText("$exchange\request.json", "{`"id`":`"00112233aabbccdd`",`"action`":`"$action`",`"device`":`"`",`"width`":0,`"height`":0,`"hz`":0}")
+            Remove-Item "$exchange\result.json" -ErrorAction SilentlyContinue
+            powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\agent\display-mode.ps1 -Exchange $exchange
+            $text = [IO.File]::ReadAllText("$exchange\result.json")
+            Write-Host "${action}: $text"
+            $answer = $text | ConvertFrom-Json
+            # A runner may have no desktop to change; the script must still compile, run and answer.
+            if ($answer.id -ne '00112233aabbccdd') { Write-Host '::error::The answer does not carry the id of the request'; exit 1 }
+            if ($action -eq 'list' -and -not $answer.ok) { Write-Host "::error::Listing failed: $($answer.error)"; exit 1 }
+            if ($text -notmatch '"displays":\[') { Write-Host '::error::The answer has no list of displays'; exit 1 }
+          }
+          # A request for a mode no display has is refused, and said so.
+          [IO.File]::WriteAllText("$exchange\request.json", '{"id":"00112233aabbccdd","action":"set","device":"\\\\.\\DISPLAY1","width":12345,"height":6789,"hz":60}')
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\agent\display-mode.ps1 -Exchange $exchange
+          $refused = [IO.File]::ReadAllText("$exchange\result.json") | ConvertFrom-Json
+          Write-Host "set: ok=$($refused.ok) $($refused.error)"
+          if ($refused.ok) { Write-Host '::error::A mode no display has was reported as set'; exit 1 }
+          exit 0
 
       - name: A dry run goes through every step and changes nothing
         shell: powershell

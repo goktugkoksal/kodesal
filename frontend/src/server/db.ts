@@ -61,6 +61,16 @@ const SCHEMA = `
     submitted_at     INTEGER NOT NULL,
     PRIMARY KEY (lock_tx_hash, submitted_at)
   );
+  -- The size of the buyer's screen, signed with the session key; the agent
+  -- puts the machine's display in the nearest mode it has.
+  CREATE TABLE IF NOT EXISTS screens (
+    lock_tx_hash     TEXT PRIMARY KEY REFERENCES sessions (lock_tx_hash),
+    width            INTEGER NOT NULL,
+    height           INTEGER NOT NULL,
+    hz               INTEGER NOT NULL,
+    signature        TEXT NOT NULL,
+    submitted_at     INTEGER NOT NULL
+  );
   -- What happened to a session besides receipts: the agent's signed reports
   -- (kind as the agent names it, "at" by the agent's clock) and the buyer's
   -- signed end signal (kind "end-signal", detail: the signature).
@@ -107,6 +117,7 @@ const LISTING_COLUMNS: [name: string, type: string][] = [
   ["terms_at", "INTEGER"],
   ["open_from", "INTEGER NOT NULL DEFAULT 0"],
   ["open_to", "INTEGER NOT NULL DEFAULT 0"],
+  ["name", "TEXT NOT NULL DEFAULT ''"],
 ];
 
 /**

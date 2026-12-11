@@ -7,9 +7,10 @@ import { blake2b } from "@noble/hashes/blake2b";
 // agent tell each other through the backend. The backend only carries these
 // messages, so each one is signed by the party it comes from:
 //
-//   the buyer   signs the Moonlight pairing PIN, the request for the invite
-//               to play in the browser and the end of the session with the
-//               session key, the same key that signs receipts;
+//   the buyer   signs the Moonlight pairing PIN, the size of their screen,
+//               the request for the invite to play in the browser and the
+//               end of the session with the session key, the same key that
+//               signs receipts;
 //   the agent   signs what it reports about a session with its claim key,
 //               the key the escrow datum names (CIP-8 message signing).
 //
@@ -51,6 +52,27 @@ function pinMessage(lockTxHash: string, pin: string): Uint8Array {
   return text(`cafe/pin/${lock(lockTxHash)}/${pin}`);
 }
 
+/**
+ * The buyer's screen: its size in device pixels, the longer side first, and
+ * how often it refreshes. The machine's display is put in the nearest mode it
+ * has for the session.
+ */
+export type Screen = { width: number; height: number; hz: number };
+
+/** Whether `screen` is one a browser can have measured: whole numbers within plain limits. */
+export function isScreen(screen: unknown): screen is Screen {
+  if (typeof screen !== "object" || screen === null) return false;
+  const { width, height, hz } = screen as Partial<Screen>;
+  const within = (value: unknown, least: number, most: number) =>
+    typeof value === "number" && Number.isInteger(value) && value >= least && value <= most;
+  return within(width, 320, 8192) && within(height, 200, 8192) && within(hz, 24, 480);
+}
+
+function screenMessage(lockTxHash: string, screen: Screen): Uint8Array {
+  if (!isScreen(screen)) throw new Error("A screen is { width, height, hz } in whole numbers");
+  return text(`cafe/screen/${lock(lockTxHash)}/${screen.width}x${screen.height}@${screen.hz}`);
+}
+
 const endMessage = (lockTxHash: string) => text(`cafe/end/${lock(lockTxHash)}`);
 
 function inviteMessage(lockTxHash: string, at: number): Uint8Array {
@@ -85,6 +107,21 @@ export function verifyPin(
   signature: string,
 ): boolean {
   return verify(publicKey, () => pinMessage(lockTxHash, pin), signature);
+}
+
+/** Sign the size of the buyer's screen for a session. Returns the 64-byte signature in hex. */
+export function signScreen(secretKey: string, lockTxHash: string, screen: Screen): string {
+  return bytesToHex(ed25519.sign(screenMessage(lockTxHash, screen), hexToBytes(secretKey)));
+}
+
+/** Whether the session key signed this screen for this session. */
+export function verifyScreen(
+  publicKey: string,
+  lockTxHash: string,
+  screen: Screen,
+  signature: string,
+): boolean {
+  return verify(publicKey, () => screenMessage(lockTxHash, screen), signature);
 }
 
 /** Sign "this session is over". Returns the 64-byte signature in hex. */
@@ -233,7 +270,7 @@ export function listingNoteSigner(note: ListingNote, signature: AgentSignature):
  * What a seller sets for a listing, signed with the wallet they are paid to.
  * The signature ties three things together: the agent's key, the address the
  * agent's claims pay, and the listing. The first one accepted makes the
- * seller the listing's owner; later ones change its price and hours.
+ * seller the listing's owner; later ones change its price, hours and name.
  */
 export type SellerTerms = {
   /** Payment key hash of the agent. */
@@ -247,6 +284,8 @@ export type SellerTerms = {
   /** When the machine is for rent: minutes of the day, UTC. Equal: always. */
   openFrom: number;
   openTo: number;
+  /** What the seller calls the machine; empty: the name of its graphics card. */
+  name: string;
   /** When they were signed: POSIX milliseconds. */
   at: number;
 };
@@ -262,6 +301,7 @@ export function sellerTermsMessage(terms: SellerTerms): string {
     terms.openFrom,
     terms.openTo,
     terms.at,
+    terms.name,
   ])}`;
 }
 

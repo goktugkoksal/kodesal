@@ -18,6 +18,13 @@ export type AgentSettings = {
    */
   steamOnly: { userSid: string; profileDir: string } | undefined;
   moonlightWeb: { url: string; app: string | undefined; host: string | undefined; publicUrl: string | undefined };
+  /**
+   * For "browser": how the display's mode is changed to suit a buyer's
+   * screen: the scheduled task that runs display-mode.ps1 in the session of
+   * the account that plays, and the folder requests and answers pass through.
+   * Undefined: the display keeps its mode.
+   */
+  display: { task: string; dir: string } | undefined;
   /** For "moonlight": Sunshine's own API. */
   sunshine: { url: string; user: string; password: string };
   /** For "moonlight": the address buyers add in Moonlight to reach this machine. */
@@ -96,8 +103,14 @@ export function agentSettings(env: Env = process.env): SettingsResult {
       "STEAM_ONLY needs STREAM_USER_SID and STREAM_USER_PROFILE: the SID and the profile folder of the Windows account buyers play in",
     );
   }
+  const displayTask = env.DISPLAY_TASK?.trim() ?? "";
+  const displayDir = env.DISPLAY_DIR?.trim() ?? "";
+  if ((displayTask === "") !== (displayDir === "")) {
+    problems.push("DISPLAY_TASK and DISPLAY_DIR go together: set both or neither");
+  }
   const settings: AgentSettings = {
     backendUrl,
+    display: displayTask !== "" && displayDir !== "" && !moonlight ? { task: displayTask, dir: displayDir } : undefined,
     steamOnly: steamOnly ? { userSid, profileDir } : undefined,
     buyerAccess: moonlight ? "moonlight" : "browser",
     moonlightWeb: {

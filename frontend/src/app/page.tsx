@@ -6,6 +6,7 @@ import { PresenceBadge, StateCard, stateClass } from "@/components/ui";
 import { filterOptions, listListings, type Listing } from "@/server/listings";
 import { store } from "@/server/store";
 import { filtersFrom, onlineOnly } from "@/shared/filters";
+import { cpuLabel } from "@/shared/hardware";
 import { ago } from "@/shared/money";
 import { duration, presence, timeOfDay } from "@/shared/units";
 
@@ -63,7 +64,7 @@ function Machine({ listing, now }: { listing: Listing; now: number }) {
           <div>
             <dt>CPU · RAM</dt>
             <dd>
-              {listing.cpu} · {listing.ramGb} GB
+              {cpuLabel(listing.cpu)} · {listing.ramGb} GB
             </dd>
           </div>
           <div>

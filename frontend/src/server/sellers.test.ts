@@ -55,6 +55,7 @@ const terms = (over: Partial<TermsRequest> = {}, key = SELLER, claimKey = AGENT)
     maxMinutes: 180,
     openFrom: 0,
     openTo: 0,
+    name: "",
     at: NOW + 1_000,
     ...over,
   };
@@ -89,7 +90,8 @@ describe("an agent's description of its machine", () => {
     expect(await described()).toEqual({ id: ID, seller: null, token: null });
     expect(getListing(db, ID, NOW)).toMatchObject({
       id: ID,
-      title: "Tesla T4 station",
+      title: "NVIDIA Tesla T4",
+      name: "",
       gpu: "NVIDIA Tesla T4",
       vramGb: 15,
       ramGb: 16,
@@ -303,7 +305,31 @@ describe("a seller's terms", () => {
     expect(await refusal(() => setTerms(db, ID, terms({ at: NOW + 5_000 }), NOW + 400_000, checks))).toBe(422);
   });
 
+  it("name the machine, and the name is what it is called from then on", async () => {
+    await bound();
+    expect(getListing(db, ID, NOW)).toMatchObject({ title: "NVIDIA Tesla T4", name: "" });
+    await setTerms(db, ID, terms({ name: "Corner desk", at: NOW + 5_000 }), NOW + 5_000, checks);
+    expect(getListing(db, ID, NOW)).toMatchObject({ title: "Corner desk", name: "Corner desk" });
+    // A later description by the agent does not take the seller's name away.
+    await describeListing(db, note("describe", machine, NOW + 6_000), NOW + 6_000, checks);
+    expect(getListing(db, ID, NOW)).toMatchObject({ title: "Corner desk" });
+    // Signed again without one, it is the graphics card's name again.
+    await setTerms(db, ID, terms({ at: NOW + 7_000 }), NOW + 7_000, checks);
+    expect(getListing(db, ID, NOW)).toMatchObject({ title: "NVIDIA Tesla T4", name: "" });
+  });
+
+  it("are refused when the name is not the one that was signed", async () => {
+    await bound();
+    const signed = terms({ name: "Corner desk", at: NOW + 5_000 });
+    expect(await refusal(() => setTerms(db, ID, { ...signed, name: "Free ADA here" }, NOW + 5_000, checks))).toBe(403);
+    expect(await refusal(() => setTerms(db, ID, { ...signed, name: undefined }, NOW + 5_000, checks))).toBe(403);
+    expect(getListing(db, ID, NOW)).toMatchObject({ name: "" });
+  });
+
   it.each([
+    ["a name longer than 40 characters", { name: "x".repeat(41) }],
+    ["a name of more than one line", { name: "Corner\ndesk" }],
+    ["a name that is no text", { name: 7 as never }],
     ["a price of nothing", { pricePerMinute: 0 }],
     ["a price that is no whole number", { pricePerMinute: 1000.5 }],
     ["a rental longer than a day", { maxMinutes: 1441 }],

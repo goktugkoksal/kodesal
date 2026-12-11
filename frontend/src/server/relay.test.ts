@@ -4,6 +4,7 @@ import {
   signInviteRequest,
   signPin,
   signReceipt,
+  signScreen,
   type AgentReport,
   type AgentSignature,
   type EscrowDatum,
@@ -15,7 +16,7 @@ import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
 import { seedListings } from "./fixtures";
 import { getListing, listListings } from "./listings";
-import { addAgentReport, agentView, readInvite, sessionAnswer, submitPin } from "./relay";
+import { addAgentReport, agentView, readInvite, sessionAnswer, submitPin, submitScreen } from "./relay";
 import { addReceipt, endSession, getSession, refreshSettlement, registerSession } from "./sessions";
 
 const LOCK = "5b".repeat(32);
@@ -138,6 +139,45 @@ describe("the pairing PIN", () => {
     const answer = sessionAnswer(db, LOCK, NOW + 6_000);
     expect(answer?.pinSubmittedAt).toBe(NOW + 5_000);
     expect(JSON.stringify(answer)).not.toContain("4821");
+  });
+});
+
+describe("the buyer's screen", () => {
+  const size = { width: 2560, height: 1600, hz: 120 };
+  const screen = (of = size, secretKey = key.secretKey) => ({ ...of, signature: signScreen(secretKey, LOCK, of) });
+
+  it("is held for the agent with the buyer's signature", () => {
+    submitScreen(db, LOCK, screen(), NOW + 5_000);
+    expect(agentView(db, LOCK, NOW + 6_000).screen).toEqual(screen());
+  });
+
+  it("is nothing until the buyer sent one", () => {
+    expect(agentView(db, LOCK, NOW).screen).toBeNull();
+  });
+
+  it("is replaced by a later one", () => {
+    submitScreen(db, LOCK, screen(), NOW + 5_000);
+    submitScreen(db, LOCK, screen({ width: 1920, height: 1080, hz: 60 }), NOW + 9_000);
+    expect(agentView(db, LOCK, NOW + 10_000).screen).toMatchObject({ width: 1920, height: 1080, hz: 60 });
+  });
+
+  it("is refused unless the session key signed exactly it", async () => {
+    const stranger = generateSessionKey();
+    expect(await refusal(() => submitScreen(db, LOCK, screen(size, stranger.secretKey), NOW))).toBe(422);
+    expect(await refusal(() => submitScreen(db, LOCK, { ...screen(), width: 3840 }, NOW))).toBe(422);
+    expect(agentView(db, LOCK, NOW).screen).toBeNull();
+  });
+
+  it("is refused when it is no screen", async () => {
+    const bad = { width: 10, height: 1080, hz: 60, signature: "00".repeat(64) };
+    expect(await refusal(() => submitScreen(db, LOCK, bad, NOW))).toBe(422);
+    expect(await refusal(() => submitScreen(db, LOCK, {} as never, NOW))).toBe(422);
+  });
+
+  it("is refused once the session is over, and for a lock with no session", async () => {
+    expect(await refusal(() => submitScreen(db, "6c".repeat(32), screen(), NOW))).toBe(404);
+    endSession(db, LOCK, { signature: signEnd(key.secretKey, LOCK) }, NOW + 1_000);
+    expect(await refusal(() => submitScreen(db, LOCK, screen(), NOW + 2_000))).toBe(409);
   });
 });
 

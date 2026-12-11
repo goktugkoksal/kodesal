@@ -9,6 +9,8 @@ import {
   type SellerTerms,
 } from "kodesal-off-chain";
 
+import { MAX_MACHINE_NAME } from "../shared/hardware";
+
 import type { Db } from "./db";
 import { ApiError } from "./errors";
 import type { ListingRow, SteamGame } from "./listings";
@@ -20,7 +22,7 @@ import type { ListingRow, SteamGame } from "./listings";
 //   its claim key, which is what identifies the listing: nobody else can
 //   write those fields or make the machine look online.
 //
-//   The seller sets the price and the hours, signed with the wallet the
+//   The seller sets the price, the hours and the machine's name, signed with the wallet the
 //   claims pay. The first such signature binds that wallet to the listing,
 //   and is taken only together with the secret of the onboarding link the
 //   agent printed on its own machine, so that a stranger cannot make
@@ -173,7 +175,8 @@ export async function describeListing(db: Db, request: Signed, now: number, chec
   }
   const values = {
     id,
-    title: `${described.gpu.replace(/^NVIDIA\s+/i, "")} station`,
+    // Shown only through machineName, which prefers the seller's name.
+    title: described.gpu,
     gpu: described.gpu,
     vramGb: described.vramGb,
     cpu: described.cpu,
@@ -238,12 +241,26 @@ export async function heartbeat(db: Db, request: Signed, now: number, checks = R
   return answer(byAgent(db, claimKey)!);
 }
 
+/**
+ * A machine's name as a seller may set it: one line of at most
+ * MAX_MACHINE_NAME characters, none of them a control character. Nothing or
+ * blank is "no name". Undefined when it is not such a name.
+ */
+function machineNameOf(value: unknown): string | undefined {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  return name.length <= MAX_MACHINE_NAME && !/[\u0000-\u001f\u007f]/.test(name) ? name : undefined;
+}
+
 export type TermsRequest = {
   payout: string;
   pricePerMinute: number;
   maxMinutes: number;
   openFrom: number;
   openTo: number;
+  /** What the seller calls the machine; left out or empty: its graphics card's name. */
+  name?: string;
   at: number;
   signature: AgentSignature;
   /** The secret of the agent's onboarding link; needed to become the seller. */
@@ -251,7 +268,7 @@ export type TermsRequest = {
 };
 
 /**
- * A seller sets the price and hours of a listing. The first time, with the
+ * A seller sets the price, hours and name of a listing. The first time, with the
  * onboarding secret, this makes the signing wallet the listing's seller.
  */
 export async function setTerms(
@@ -268,6 +285,7 @@ export async function setTerms(
   const maxMinutes = whole(request?.maxMinutes, 1, MAX_RENTAL_MINUTES);
   const openFrom = whole(request?.openFrom, 0, 1439);
   const openTo = whole(request?.openTo, 0, 1439);
+  const name = machineNameOf(request?.name);
   if (
     typeof payout !== "string" ||
     payout.length > 200 ||
@@ -275,6 +293,7 @@ export async function setTerms(
     maxMinutes === undefined ||
     openFrom === undefined ||
     openTo === undefined ||
+    name === undefined ||
     !Number.isSafeInteger(at) ||
     typeof signature?.key !== "string" ||
     typeof signature?.signature !== "string" ||
@@ -282,7 +301,7 @@ export async function setTerms(
   ) {
     throw new ApiError(
       400,
-      `Terms are { payout, pricePerMinute (${MIN_PRICE_PER_MINUTE} to ${MAX_PRICE_PER_MINUTE} lovelace), maxMinutes (1 to ${MAX_RENTAL_MINUTES}), openFrom and openTo (minutes of the day, UTC), at, signature: { key, signature }, token? }`,
+      `Terms are { payout, pricePerMinute (${MIN_PRICE_PER_MINUTE} to ${MAX_PRICE_PER_MINUTE} lovelace), maxMinutes (1 to ${MAX_RENTAL_MINUTES}), openFrom and openTo (minutes of the day, UTC), name? (at most ${MAX_MACHINE_NAME} characters), at, signature: { key, signature }, token? }`,
     );
   }
   if (Math.abs(now - at) > CLOCK_WINDOW_MS) {
@@ -296,6 +315,7 @@ export async function setTerms(
     maxMinutes,
     openFrom,
     openTo,
+    name,
     at,
   };
   if (!(await checks.verifyTerms(terms, signature))) {
@@ -313,10 +333,10 @@ export async function setTerms(
   db.prepare(
     `UPDATE listings SET
        price_per_minute = @pricePerMinute, max_minutes = @maxMinutes, open_from = @openFrom,
-       open_to = @openTo, terms_at = @at, seller = @payout,
+       open_to = @openTo, name = @name, terms_at = @at, seller = @payout,
        bound_at = COALESCE(bound_at, @now),
        bind_token = CASE WHEN bound_at IS NULL THEN @token ELSE bind_token END,
        onboard_hash = NULL
      WHERE id = @listingId`,
-  ).run({ pricePerMinute, maxMinutes, openFrom, openTo, at, payout, now, token: token ?? null, listingId });
+  ).run({ pricePerMinute, maxMinutes, openFrom, openTo, name, at, payout, now, token: token ?? null, listingId });
 }

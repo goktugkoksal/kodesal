@@ -110,6 +110,62 @@ Describe 'a Steam-only account' {
     }
 }
 
+Describe 'the task that sets the display''s mode' {
+    It 'runs the agent''s script hidden, with the folder requests pass through' {
+        $arguments = Get-DisplayTaskArguments -ScriptPath 'C:\kodesal\agent\display-mode.ps1' -ExchangeDir 'C:\ProgramData\kodesal-display'
+        $arguments | Should -BeLike '*-File "C:\kodesal\agent\display-mode.ps1" -Exchange "C:\ProgramData\kodesal-display"'
+        $arguments | Should -Match '-NoProfile'
+        $arguments | Should -Match '-NonInteractive'
+        $arguments | Should -Match '-WindowStyle Hidden'
+    }
+    It 'is named to the agent on every machine, with its folder' {
+        $values = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $false `
+            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display'
+        $values['DISPLAY_TASK'] | Should -BeExactly 'Kodesal Display Mode'
+        $values['DISPLAY_DIR'] | Should -BeExactly 'C:\ProgramData\kodesal-display'
+        $values.ContainsKey('STEAM_ONLY') | Should -BeFalse
+        $values.Count | Should -Be 2
+    }
+    It 'comes with the account to sign out of Steam on a Steam-only machine' {
+        $values = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $true `
+            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display'
+        $values['STEAM_ONLY'] | Should -BeExactly '1'
+        $values['STREAM_USER_SID'] | Should -BeExactly 'S-1-5-21-1-2-3-1001'
+        $values['STREAM_USER_PROFILE'] | Should -BeExactly 'C:\Users\player'
+        $values['DISPLAY_TASK'] | Should -BeExactly 'Kodesal Display Mode'
+    }
+    It 'does not keep its folder where only administrators read' {
+        $DisplayDir | Should -Not -BeLike "$DataDir\*"
+    }
+}
+
+Describe 'the display script''s own rules' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '..\agent\display-mode.ps1') -Exchange $env:TEMP
+    }
+    It 'reads a line of the list into a display and its modes' {
+        $record = ConvertTo-DisplayRecord -Line "\\.\DISPLAY1`tNVIDIA Tesla T4 `t1`t1920,1080,60`t1920,1080,60;2560,1440,60"
+        $record.device | Should -BeExactly '\\.\DISPLAY1'
+        $record.card | Should -BeExactly 'NVIDIA Tesla T4'
+        $record.primary | Should -BeTrue
+        $record.current | Should -Be @(1920, 1080, 60)
+        $record.modes.Count | Should -Be 2
+        $record.modes[1] | Should -Be @(2560, 1440, 60)
+    }
+    It 'keeps one mode as a list of one, and none as an empty list' {
+        $one = ConvertTo-DisplayRecord -Line "\\.\DISPLAY2`tCard`t0`t800,600,60`t800,600,60"
+        $one.primary | Should -BeFalse
+        $one.modes.Count | Should -Be 1
+        $one.modes[0] | Should -Be @(800, 600, 60)
+        (ConvertTo-DisplayRecord -Line "\\.\DISPLAY2`tCard`t0`t800,600,60`t").modes.Count | Should -Be 0
+        (@{ modes = $one.modes } | ConvertTo-Json -Depth 4 -Compress) | Should -BeExactly '{"modes":[[800,600,60]]}'
+    }
+    It 'names Windows'' refusals' {
+        Get-ChangeAnswerName -Code -2 | Should -BeExactly 'DISP_CHANGE_BADMODE'
+        Get-ChangeAnswerName -Code 77 | Should -BeExactly 'code 77'
+    }
+}
+
 Describe 'the firewall rules for Tailscale only' {
     It 'open the page''s port and the stream''s ports, nothing else' {
         $specs = Get-FirewallRuleSpecs -HttpsPort 8443

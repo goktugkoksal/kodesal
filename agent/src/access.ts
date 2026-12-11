@@ -1,3 +1,5 @@
+import type { Screen } from "kodesal-off-chain";
+
 import type { PairResult, Sunshine } from "./sunshine.js";
 
 // How a buyer gets onto the machine. There are two ways, and the agent runs
@@ -16,12 +18,27 @@ export type AccessMode = "browser" | "moonlight";
 /** A buyer's way into the stream from a browser. Whoever holds both is in. */
 export type Invite = { url: string; pin: string };
 
+/** The session an invitation is for. */
+export type Invited = {
+  /** Its lock transaction. */
+  session: string;
+  /** The longest it may last. */
+  minutes: number;
+  /** The buyer's screen, when their page told it and they signed it. */
+  screen?: Screen;
+};
+
 export interface BuyerAccess {
   readonly mode: AccessMode;
+  /**
+   * Whether an invitation is better made once the buyer's screen is known:
+   * the agent then waits a moment for it.
+   */
+  readonly wantsScreen?: boolean;
   /** What answers, for `check`. Throws when it cannot be reached. */
   version(): Promise<string>;
   /** browser: make the invitation for a session (its lock) of at most `minutes`. */
-  invite(session: { session: string; minutes: number }): Promise<Invite>;
+  invite(session: Invited): Promise<Invite>;
   /** browser: whether the buyer's stream is running. */
   joined(): Promise<boolean>;
   /** moonlight: hand over the PIN the buyer's Moonlight is waiting with. */

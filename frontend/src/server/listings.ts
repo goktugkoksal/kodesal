@@ -1,3 +1,5 @@
+import { machineName } from "../shared/hardware";
+
 import type { Db } from "./db";
 
 /** A game installed on the machine, as Steam knows it. */
@@ -5,7 +7,10 @@ export type SteamGame = { appId: number; name: string };
 
 export type Listing = {
   id: string;
+  /** What the machine is called: the seller's name for it, else its graphics card's. */
   title: string;
+  /** The name the seller gave it; empty while they gave none. */
+  name: string;
   gpu: string;
   vramGb: number;
   cpu: string;
@@ -87,6 +92,7 @@ export type ListingRow = {
   terms_at: number | null;
   open_from: number;
   open_to: number;
+  name: string;
   in_use: number;
 };
 
@@ -99,7 +105,8 @@ export function isOpen(openFrom: number, openTo: number, now: number): boolean {
 
 const fromRow = (row: ListingRow, now: number): Listing => ({
   id: row.id,
-  title: row.title,
+  title: machineName(row.name, row.gpu),
+  name: row.name,
   gpu: row.gpu,
   vramGb: row.vram_gb,
   cpu: row.cpu,

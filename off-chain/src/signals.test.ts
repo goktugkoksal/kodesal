@@ -14,10 +14,12 @@ import {
   signEnd,
   signInviteRequest,
   signPin,
+  signScreen,
   verifyAgentReport,
   verifyEnd,
   verifyInviteRequest,
   verifyPin,
+  verifyScreen,
 } from "./signals.js";
 
 const LOCK = "5b".repeat(32);
@@ -46,6 +48,40 @@ describe("the buyer's PIN", () => {
 
   it("answers false for a malformed signature", () => {
     expect(verifyPin(key.publicKey, LOCK, "4821", "zz")).toBe(false);
+  });
+});
+
+describe("the buyer's screen", () => {
+  const screen = { width: 2560, height: 1600, hz: 120 };
+
+  it("verifies against the session key that signed it", () => {
+    expect(verifyScreen(key.publicKey, LOCK, screen, signScreen(key.secretKey, LOCK, screen))).toBe(true);
+  });
+
+  it("does not verify for another key, another session or another size", () => {
+    const signature = signScreen(key.secretKey, LOCK, screen);
+    expect(verifyScreen(stranger.publicKey, LOCK, screen, signature)).toBe(false);
+    expect(verifyScreen(key.publicKey, OTHER_LOCK, screen, signature)).toBe(false);
+    expect(verifyScreen(key.publicKey, LOCK, { ...screen, width: 2562 }, signature)).toBe(false);
+    expect(verifyScreen(key.publicKey, LOCK, { ...screen, height: 1440 }, signature)).toBe(false);
+    expect(verifyScreen(key.publicKey, LOCK, { ...screen, hz: 60 }, signature)).toBe(false);
+  });
+
+  it("is refused when it is not a screen a browser can have", () => {
+    for (const bad of [
+      { ...screen, width: 100 },
+      { ...screen, height: 20_000 },
+      { ...screen, hz: 0 },
+      { ...screen, width: 1920.5 },
+      { width: "1920", height: 1080, hz: 60 } as never,
+    ]) {
+      expect(() => signScreen(key.secretKey, LOCK, bad)).toThrow(/screen/);
+      expect(verifyScreen(key.publicKey, LOCK, bad, "00".repeat(64))).toBe(false);
+    }
+  });
+
+  it("is not a PIN, and a PIN is not a screen", () => {
+    expect(verifyScreen(key.publicKey, LOCK, screen, signPin(key.secretKey, LOCK, "4821"))).toBe(false);
   });
 });
 
@@ -202,6 +238,7 @@ describe("a seller's terms", () => {
         maxMinutes: 180,
         openFrom: 0,
         openTo: 0,
+        name: "Corner desk",
         at: 1_800_000_000_000,
       },
     };
@@ -231,6 +268,8 @@ describe("a seller's terms", () => {
       { openFrom: 60 },
       { openTo: 60 },
       { at: signed.at + 1 },
+      { name: "Another desk" },
+      { name: "" },
     ];
     for (const change of changes) {
       expect(await verifySellerTerms({ ...signed, ...change }, signature)).toBe(false);

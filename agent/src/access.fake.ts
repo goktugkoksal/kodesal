@@ -1,4 +1,4 @@
-import type { AccessMode, BuyerAccess, Invite } from "./access.js";
+import type { AccessMode, BuyerAccess, Invite, Invited } from "./access.js";
 import type { PairResult } from "./sunshine.js";
 
 /**
@@ -14,6 +14,10 @@ export class FakeAccess implements BuyerAccess {
   live: Invite | undefined;
   buyerJoined = false;
   pairResult: PairResult = { ok: true };
+  /** The screens the invitations were made for, in order; undefined where none was known. */
+  screens: Invited["screen"][] = [];
+  /** Set to have the agent wait for the buyer's screen before it invites. */
+  wantsScreen = false;
   inviteFails = false;
   closeFails = false;
 
@@ -23,9 +27,10 @@ export class FakeAccess implements BuyerAccess {
     return "fake";
   }
 
-  async invite(session: { session: string; minutes: number }) {
+  async invite(session: Invited) {
     this.asked.push(`invite ${session.session.slice(0, 8)} ${session.minutes}`);
     if (this.inviteFails) throw new Error("MoonlightWeb: no connection");
+    this.screens.push(session.screen);
     this.live = this.next;
     return this.next;
   }

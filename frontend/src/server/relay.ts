@@ -1,8 +1,10 @@
 import {
   AGENT_REPORT_KINDS,
+  isScreen,
   verifyAgentReport,
   verifyInviteRequest,
   verifyPin,
+  verifyScreen,
   type AgentReport,
   type AgentReportKind,
   type AgentSignature,
@@ -24,7 +26,7 @@ import {
 
 // What the buyer's page and the seller's agent tell each other besides
 // receipts. The backend carries it and vouches for none of it: the buyer's
-// PIN is signed with the session key, the agent's reports with its claim key,
+// PIN and screen are signed with the session key, the agent's reports with its claim key,
 // and each side checks the other's signature again on arrival.
 //
 // One thing it carries is a secret: the invite that lets the buyer play in
@@ -36,6 +38,9 @@ import {
 export type AgentEvent = { kind: AgentReportKind; detail: string; at: number };
 
 export type SignedPin = { pin: string; signature: string };
+
+/** The buyer's screen (device pixels, refresh rate) with the session key's signature over it. */
+export type SignedScreen = { width: number; height: number; hz: number; signature: string };
 
 /** The buyer's way into the stream from a browser. */
 export type Invite = { url: string; pin: string };
@@ -55,6 +60,8 @@ export type AgentView = {
   session: Session;
   receipt: SignedReceipt | null;
   pin: (SignedPin & { submittedAt: number }) | null;
+  /** The size of the buyer's screen, once their page sent it. */
+  screen: SignedScreen | null;
   /** The buyer's signature over the end of the session, once they ended it. */
   endSignal: string | null;
   events: AgentEvent[];
@@ -108,6 +115,10 @@ export function agentView(db: Db, lockTxHash: string, now: number): AgentView {
     session,
     receipt: latestReceipt(db, lockTxHash) ?? null,
     pin: latestPin(db, lockTxHash) ?? null,
+    screen:
+      (db.prepare("SELECT width, height, hz, signature FROM screens WHERE lock_tx_hash = ?").get(lockTxHash) as
+        | SignedScreen
+        | undefined) ?? null,
     endSignal: end?.detail ?? null,
     events: agentEvents(db, lockTxHash),
     now,
@@ -136,6 +147,33 @@ export function submitPin(db: Db, lockTxHash: string, request: SignedPin, now: n
      ON CONFLICT (lock_tx_hash, submitted_at) DO UPDATE SET
        pin = excluded.pin, signature = excluded.signature`,
   ).run(lockTxHash, pin, signature, now);
+}
+
+/**
+ * Hold the size of the buyer's screen until the agent collects it; the agent
+ * puts the machine's display in the nearest mode it has. Only the holder of
+ * the session key can ask that of the machine.
+ */
+export function submitScreen(db: Db, lockTxHash: string, request: SignedScreen, now: number): void {
+  const session = requireSession(db, lockTxHash);
+  const { width, height, hz, signature } = request ?? {};
+  const screen = { width, height, hz };
+  if (
+    !isScreen(screen) ||
+    typeof signature !== "string" ||
+    !verifyScreen(session.sessionVk, lockTxHash, screen, signature)
+  ) {
+    throw new ApiError(422, "A screen is { width, height, hz }, signed with the session key of this session");
+  }
+  if (session.status !== "active") {
+    throw new ApiError(409, "This session is over; its machine is not set up for anyone any more");
+  }
+  db.prepare(
+    `INSERT INTO screens VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (lock_tx_hash) DO UPDATE SET
+       width = excluded.width, height = excluded.height, hz = excluded.hz,
+       signature = excluded.signature, submitted_at = excluded.submitted_at`,
+  ).run(lockTxHash, width, height, hz, signature, now);
 }
 
 /** The invite in an agent's report, if it is a web link and a PIN of digits. */

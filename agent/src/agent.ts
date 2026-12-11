@@ -1,5 +1,6 @@
 import {
   verifyPin,
+  verifyScreen,
   type AgentReport,
   type AgentReportKind,
   type AgentSignature,
@@ -46,12 +47,22 @@ export type AgentDeps = {
   /** This machine's clock, used until the backend's is known for a session. */
   now(): number;
   log(line: string): void;
+  /**
+   * Shut everybody out once when the agent starts with no session running:
+   * whatever an earlier run, or the seller, left on the machine (a live
+   * invitation, a stream, a Steam login) is not there for the first buyer.
+   */
+  cleanStart?: boolean;
 };
 
 /** A PIN older than this is not tried: Sunshine drops a waiting client after five minutes. */
 const PIN_MAX_AGE_MS = 4 * 60_000;
 /** A submitted claim is given this long to reach a block before it is built again. */
 const CLAIM_RETRY_MS = 4 * 60_000;
+/** How long an invitation waits for the buyer's page to tell its screen, from the acceptance. */
+const SCREEN_WAIT_MS = 20_000;
+/** What the closing at the agent's start is filed under, in place of a session. */
+const START = "at-start";
 /** No claim is built this close to the deadline: it could not land in time. */
 const DEADLINE_MARGIN_MS = 2 * 60_000;
 
@@ -71,8 +82,12 @@ export class Agent {
   private serving: string | undefined;
   /** Sessions that ended without their buyer being shut out; tried again. */
   private readonly cleanupOwed = new Set<string>();
+  /** Whether the closing at the start is still to be done. */
+  private startOwed: boolean;
 
-  constructor(private readonly deps: AgentDeps) {}
+  constructor(private readonly deps: AgentDeps) {
+    this.startOwed = deps.cleanStart === true;
+  }
 
   async tick(): Promise<void> {
     const { chain, backend, own, log } = this.deps;
@@ -91,6 +106,12 @@ export class Agent {
         // A session that cannot be looked at just now still holds the machine.
         if (escrow.lockTxHash === this.serving) held = this.serving;
       }
+    }
+    if (this.startOwed && held === undefined && subjects.length === escrows.length) {
+      this.startOwed = false;
+      // A session that was running when the agent stopped keeps the machine;
+      // its own end closes it.
+      if (!subjects.some(({ view }) => has(view, "accepted") && !has(view, "ended"))) await this.close(START);
     }
     // The session already accepted comes first, so that it keeps the machine.
     subjects.sort((a, b) => Number(has(b.view, "accepted")) - Number(has(a.view, "accepted")));
@@ -183,7 +204,7 @@ export class Agent {
         if (this.deps.access.mode === "moonlight") {
           await this.pairIfAsked(lockTxHash, datum.sessionVk, view);
         } else {
-          await this.admit(lockTxHash, datum.maxMinutes, view);
+          await this.admit(lockTxHash, datum, view);
         }
         return true;
       }
@@ -215,10 +236,24 @@ export class Agent {
    * a secret between the agent and the buyer, so it goes into the report and
    * nowhere else: not into the log, not into an error.
    */
-  private async admit(lockTxHash: string, maxMinutes: number, view: AgentView): Promise<void> {
+  private async admit(
+    lockTxHash: string,
+    datum: { maxMinutes: number; sessionVk: string },
+    view: AgentView,
+  ): Promise<void> {
     const id = short(lockTxHash);
     if (!has(view, "invite")) {
-      const invite = await this.deps.access.invite({ session: lockTxHash, minutes: maxMinutes });
+      // The machine's display is set for the buyer's screen before they are
+      // let in, so their page is given a moment to tell it. Only a size the
+      // session key signed counts.
+      const told = view.screen ?? undefined;
+      const screen =
+        told !== undefined && verifyScreen(datum.sessionVk, lockTxHash, told, told.signature)
+          ? { width: told.width, height: told.height, hz: told.hz }
+          : undefined;
+      const acceptedAt = view.events.find((event) => event.kind === "accepted")?.at ?? view.now;
+      if (this.deps.access.wantsScreen && screen === undefined && view.now - acceptedAt < SCREEN_WAIT_MS) return;
+      const invite = await this.deps.access.invite({ session: lockTxHash, minutes: datum.maxMinutes, screen });
       await this.report(lockTxHash, "invite", JSON.stringify(invite), view.now);
       this.deps.log(`${id}: invitation to play in the browser made and sent to the buyer`);
       return;
@@ -266,10 +301,18 @@ export class Agent {
     try {
       await this.deps.access.close(lockTxHash);
       this.cleanupOwed.delete(lockTxHash);
-      this.deps.log(`${id}: stream closed, the buyer's access revoked`);
+      this.deps.log(
+        lockTxHash === START
+          ? "Start: nobody is on the machine, and whatever an earlier run left open is closed"
+          : `${id}: stream closed, the buyer's access revoked`,
+      );
     } catch (error) {
       this.cleanupOwed.add(lockTxHash);
-      this.deps.log(`${id}: could not revoke the buyer's access, will try again: ${(error as Error).message}`);
+      this.deps.log(
+        lockTxHash === START
+          ? `Start: the machine could not be closed to earlier buyers, will try again: ${(error as Error).message}`
+          : `${id}: could not revoke the buyer's access, will try again: ${(error as Error).message}`,
+      );
     }
   }
 

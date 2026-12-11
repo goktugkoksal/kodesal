@@ -26,6 +26,7 @@ import { HttpBackend } from "./backend.js";
 import type { Escrow } from "./checks.js";
 import { agentSettings, type AgentSettings } from "./config.js";
 import { detectMachine, realSystem } from "./detect.js";
+import { chooseDisplay, windowsDisplaySystem, withDisplayMatch } from "./display.js";
 import { firstSettings, withAgentKey } from "./keyfile.js";
 import { addressLovelace, fileState, ListingPublisher } from "./listing.js";
 import { chooseApp, MoonlightWeb } from "./moonlightweb.js";
@@ -208,6 +209,19 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
           const busy = (await moonlightWeb.joined()) ? "; a guest is streaming right now" : "";
           return `${settings.moonlightWeb.url}, version ${version}, host "${host.name}": buyers get "${app.name}"${why}${busy}`;
         }),
+    settings.display === undefined
+      ? await attempt("Display", async () => "keeps its mode for every buyer (DISPLAY_TASK is not set)")
+      : await attempt("Display", async () => {
+          const found = chooseDisplay(await windowsDisplaySystem(settings.display!).displays());
+          if ("problem" in found) throw new Error(found.problem);
+          const { display } = found;
+          const sizes = [...new Set(display.modes.map((mode) => `${mode.width}x${mode.height}`))];
+          return (
+            `${display.device} on ${display.card}${display.primary ? ", Windows' main display" : ", NOT Windows' main display"}, ` +
+            `now ${display.current.width}x${display.current.height} @ ${display.current.hz} Hz; ` +
+            `follows each buyer's screen among the ${sizes.length} sizes it lists: ${sizes.join(", ")}`
+          );
+        }),
   ];
   if (results.includes(false)) process.exitCode = 1;
 }
@@ -226,11 +240,22 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     settings.buyerAccess === "moonlight"
       ? new MoonlightApp(new SunshineApi(settings.sunshine))
       : new MoonlightWeb({ ...settings.moonlightWeb, prefer: settings.steamOnly && STEAM_APP, log });
+  // The display is set for the buyer before their invitation is made, and
+  // put back once their stream is stopped; Steam is signed out after that.
+  const matched =
+    settings.display === undefined
+      ? reached
+      : withDisplayMatch(reached, windowsDisplaySystem(settings.display), { log, steamOnly: settings.steamOnly !== undefined });
   const access =
     settings.steamOnly === undefined
-      ? reached
-      : withSteamSignOut(reached, new SteamSignOut(windowsSteamSystem, { ...settings.steamOnly, steamDir: steamDir(settings) }));
+      ? matched
+      : withSteamSignOut(matched, new SteamSignOut(windowsSteamSystem, { ...settings.steamOnly, steamDir: steamDir(settings) }));
   if (settings.steamOnly) log("Steam only: every buyer is signed out of Steam when their session ends.");
+  log(
+    settings.display === undefined
+      ? "The display keeps its mode for every buyer (DISPLAY_TASK is not set)."
+      : `The display on the graphics card is put in the mode nearest to each buyer's screen (task "${settings.display.task}").`,
+  );
   log(`Cafe Agent on ${name}: claim key ${claimKey}, escrow address ${contract.address}`);
   log(
     settings.buyerAccess === "moonlight"
@@ -294,6 +319,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     timing: settings.timing,
     now: Date.now,
     log,
+    cleanStart: true,
   });
 
   let stopping = false;

@@ -1,7 +1,8 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 
-import type { BuyerAccess, Invite } from "./access.js";
+import type { BuyerAccess, Invite, Invited } from "./access.js";
+import { SOFTWARE_RENDERER } from "./display.js";
 import type { PairResult } from "./sunshine.js";
 
 // The buyer plays in a browser tab: MoonlightWeb
@@ -117,7 +118,7 @@ export class MoonlightWeb implements BuyerAccess {
     return { host, apps: (Array.isArray(json.apps) ? json.apps : []) as App[] };
   }
 
-  async invite(session: { session: string; minutes: number }): Promise<Invite> {
+  async invite(session: Invited): Promise<Invite> {
     const { host, app, why } = await this.target();
     this.options.log?.(`${session.session.slice(0, 8)}: buyers get "${app.name}"${why}`);
     // An invitation is minted with the permissions its slot remembers, so
@@ -251,7 +252,6 @@ export class MoonlightWeb implements BuyerAccess {
   }
 }
 
-const SOFTWARE_RENDERER = /basic render|basic display|software|warp|llvmpipe/i;
 /** MoonlightWeb numbers a display's app below 1000; its own cards and the owner's apps above. */
 const DISPLAY_IDS_END = 1000;
 

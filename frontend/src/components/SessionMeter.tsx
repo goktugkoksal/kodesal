@@ -13,6 +13,7 @@ import type { AgentEvent } from "@/server/relay";
 import type { Network } from "@/server/config";
 import type { Session } from "@/server/sessions";
 import { settlement } from "@/shared/money";
+import { measureHz, screenOf } from "@/shared/screen";
 import { ada, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
 
 import { OnChain, StateCard, Tick } from "./ui";
@@ -92,6 +93,39 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
     if (initial) skew.current = initial.now - Date.now();
     setKey(readSessionKey(lockTxHash) ?? "missing");
   }, [initial, lockTxHash]);
+
+  // Tell the machine how big this screen is, once: the seller's agent puts
+  // its display in the nearest mode it has before it opens the stream.
+  const secretKey = typeof key === "object" ? key.secretKey : undefined;
+  const registered = session?.status === "active";
+  useEffect(() => {
+    if (secretKey === undefined || !registered) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    const send = async () => {
+      const size = screenOf({
+        width: window.screen.width,
+        height: window.screen.height,
+        devicePixelRatio: window.devicePixelRatio,
+      });
+      if (size === undefined) return;
+      try {
+        const measured = { ...size, hz: await measureHz() };
+        const { signScreen } = await loadLibrary();
+        if (stopped) return;
+        await api.postScreen(lockTxHash, measured, signScreen(secretKey, lockTxHash, measured));
+      } catch {
+        // The stream works without it, at the size the machine's display has.
+        if (!stopped && ++attempts < 4) timer = setTimeout(send, 3_000);
+      }
+    };
+    void send();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [secretKey, registered, lockTxHash]);
 
   // The receipt worker: signs and sends a receipt for every minute, follows
   // what the seller's agent reports, and ends the session at the last minute.

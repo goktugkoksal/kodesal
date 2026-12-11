@@ -6,6 +6,7 @@ import { RentPanel } from "@/components/RentPanel";
 import { OnChain, PresenceBadge, StateCard } from "@/components/ui";
 import { getListing } from "@/server/listings";
 import { store } from "@/server/store";
+import { cpuLabel } from "@/shared/hardware";
 import { duration, shorten, timeOfDay } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
@@ -66,7 +67,7 @@ export default async function ListingPage({ params }: Props) {
             </div>
             <div>
               <dt>CPU</dt>
-              <dd>{listing.cpu}</dd>
+              <dd>{cpuLabel(listing.cpu)}</dd>
             </div>
             <div>
               <dt>Memory</dt>

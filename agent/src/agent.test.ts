@@ -3,6 +3,7 @@ import {
   signEnd,
   signPin,
   signReceipt,
+  signScreen,
   type AgentReport,
   type AgentSignature,
 } from "kodesal-off-chain";
@@ -713,5 +714,128 @@ describe("playing in the browser", () => {
     expect(lines).not.toContain(access.next.pin);
     expect(lines).not.toContain("s3cr3t");
     expect(lines).not.toContain("play.example");
+  });
+  describe("when the display follows the buyer's screen", () => {
+    const size = { width: 2560, height: 1600, hz: 120 };
+    const tell = (of = size, secretKey = key.secretKey) => {
+      world.views.get(LOCK)!.screen = { ...of, signature: signScreen(secretKey, LOCK, of) };
+    };
+    beforeEach(() => {
+      access.wantsScreen = true;
+    });
+
+    it("makes the invitation for the screen the buyer's page told before the escrow was accepted", async () => {
+      world.open();
+      tell();
+      await agent.tick();
+      expect(access.screens).toEqual([size]);
+      expect(invites()).toHaveLength(1);
+    });
+
+    it("waits for the screen, and invites as soon as it is told", async () => {
+      await agent.tick();
+      expect(world.kinds()).toEqual(["accepted"]);
+      world.now += 5_000;
+      await agent.tick();
+      expect(invites()).toHaveLength(0);
+      tell();
+      world.now += 5_000;
+      await agent.tick();
+      expect(access.screens).toEqual([size]);
+    });
+
+    it("stops waiting after twenty seconds and invites without one", async () => {
+      await agent.tick();
+      world.now += 15_000;
+      await agent.tick();
+      expect(invites()).toHaveLength(0);
+      world.now += 5_000;
+      await agent.tick();
+      expect(access.screens).toEqual([undefined]);
+      expect(invites()).toHaveLength(1);
+    });
+
+    it("takes no screen the session key did not sign", async () => {
+      world.open();
+      tell(size, generateSessionKey().secretKey);
+      await agent.tick();
+      world.now += 20_000;
+      await agent.tick();
+      expect(access.screens).toEqual([undefined]);
+
+      world.views.get(LOCK)!.screen = { ...size, width: 3840, signature: signScreen(key.secretKey, LOCK, size) };
+      expect(access.screens).toEqual([undefined]);
+    });
+
+    it("takes no screen whose size was changed after it was signed", async () => {
+      world.open();
+      world.views.get(LOCK)!.screen = { ...size, width: 3840, signature: signScreen(key.secretKey, LOCK, size) };
+      await agent.tick();
+      world.now += 20_000;
+      await agent.tick();
+      expect(access.screens).toEqual([undefined]);
+    });
+  });
+
+  it("does not wait for a screen when nothing on the machine follows it", async () => {
+    await agent.tick();
+    expect(access.screens).toEqual([undefined]);
+  });
+
+  describe("at the agent's start", () => {
+    beforeEach(() => {
+      agent = new Agent({ ...world.deps(), cleanStart: true });
+    });
+
+    it("closes whatever an earlier run left open, once, when no session is running", async () => {
+      world.escrows = [];
+      await agent.tick();
+      await agent.tick();
+      expect(access.asked).toEqual(["close at-start"]);
+      expect(world.log.join("\n")).toMatch(/^Start: nobody is on the machine/m);
+    });
+
+    it("closes before the first buyer is let in", async () => {
+      await agent.tick();
+      expect(access.asked).toEqual(["close at-start", "invite 5b5b5b5b 10"]);
+    });
+
+    it("closes for a session that ended while the agent was down, which is then only claimed", async () => {
+      await playing(2);
+      world.views.get(LOCK)!.events.push({ kind: "ended", detail: "the buyer ended it", at: world.now });
+      agent = new Agent({ ...world.deps(), cleanStart: true });
+      await agent.tick();
+      expect(access.asked).toEqual(["close at-start", "claim"]);
+    });
+
+    it("leaves a session that is running alone", async () => {
+      agent = new Agent(world.deps());
+      await playing(2);
+      agent = new Agent({ ...world.deps(), cleanStart: true });
+      await agent.tick();
+      await agent.tick();
+      expect(access.asked).toEqual([]);
+      expect(access.live).toBeDefined();
+    });
+
+    it("lets nobody in while that closing fails, and tries it again", async () => {
+      access.closeFails = true;
+      await agent.tick();
+      expect(invites()).toHaveLength(0);
+      expect(world.log.join("\n")).toMatch(/^Start: the machine could not be closed/m);
+      access.closeFails = false;
+      await agent.tick();
+      expect(access.asked).toEqual(["close at-start", "invite 5b5b5b5b 10"]);
+    });
+
+    it("waits with it until the backend can be asked about every escrow", async () => {
+      world.open();
+      world.backendDown.add(LOCK);
+      await agent.tick();
+      expect(access.asked).toEqual([]);
+      world.backendDown.delete(LOCK);
+      await agent.tick();
+      expect(access.asked[0]).toBe("close at-start");
+    });
   });
 });

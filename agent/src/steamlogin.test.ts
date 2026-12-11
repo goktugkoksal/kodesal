@@ -128,6 +128,33 @@ describe("signing the buyer out of Steam", () => {
     expect(system.registry.get(`HKU\\${SID}\\Software\\Valve\\Steam\\RememberPassword`)).toBe("0");
   });
 
+  it("removes the logins before the slow parts, and closes Steam once more at the end", async () => {
+    // On a Steam-only machine the account's shell starts Steam again three
+    // seconds after it is closed. Whatever a Steam that came up meanwhile
+    // read, the one buyers meet started after everything was gone.
+    const system = new FakeSystem();
+    await signOut(system).run();
+    const at = (step: string) => system.log.findIndex((line) => line.startsWith(step));
+    const cookies = at(`remove ${PROFILE}\\AppData\\Local\\Steam\\htmlcache`);
+    for (const quick of ["registry AutoLoginUser", "registry RememberPassword", `remove ${STEAM}\\config\\loginusers.vdf`, `remove ${PROFILE}\\AppData\\Local\\Steam\\local.vdf`]) {
+      expect(at(quick)).toBeGreaterThan(0);
+      expect(at(quick)).toBeLessThan(cookies);
+    }
+    expect(system.log.at(-1)).toBe("stop");
+    expect(system.log.filter((line) => line === "stop")).toHaveLength(2);
+  });
+
+  it("fails when Steam could not be closed again at the end", async () => {
+    const system = new FakeSystem();
+    let stops = 0;
+    const stop = system.stopSteam.bind(system);
+    system.stopSteam = async () => {
+      if (++stops === 2) throw new Error("taskkill answered 5");
+      await stop();
+    };
+    await expect(signOut(system).run()).rejects.toThrow(/Steam sign-out.*taskkill answered 5/);
+  });
+
   it("leaves the installed games alone", async () => {
     const system = new FakeSystem();
     await signOut(system).run();
