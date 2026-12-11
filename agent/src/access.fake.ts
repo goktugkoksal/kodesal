@@ -23,8 +23,8 @@ export class FakeAccess implements BuyerAccess {
     return "fake";
   }
 
-  async invite(session: { name: string; minutes: number }) {
-    this.asked.push(`invite ${session.name} ${session.minutes}`);
+  async invite(session: { session: string; minutes: number }) {
+    this.asked.push(`invite ${session.session.slice(0, 8)} ${session.minutes}`);
     if (this.inviteFails) throw new Error("MoonlightWeb: no connection");
     this.live = this.next;
     return this.next;
@@ -39,9 +39,9 @@ export class FakeAccess implements BuyerAccess {
     return this.pairResult;
   }
 
-  async close() {
+  async close(session: string) {
     if (this.closeFails) throw new Error("MoonlightWeb: no connection");
-    this.asked.push("close");
+    this.asked.push(`close ${session.slice(0, 8)}`);
     this.live = undefined;
     this.buyerJoined = false;
   }

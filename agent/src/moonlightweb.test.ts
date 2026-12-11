@@ -166,7 +166,9 @@ async function moonlightWeb(): Promise<Stub> {
 }
 
 const routes = (stub: Stub) => stub.calls.map((call) => `${call.method} ${call.path}`);
-const session = { name: "cafe-5b5b5b5b", minutes: 30 };
+const LOCK = "5b".repeat(32);
+const LOCK_2 = "6c".repeat(32);
+const session = { session: LOCK, minutes: 30 };
 
 describe("MoonlightWeb", () => {
   it("says which version answers", async () => {
@@ -203,13 +205,13 @@ describe("MoonlightWeb", () => {
   it("gives the invitation the shortest lifetime MoonlightWeb offers that covers the session", async () => {
     const stub = await moonlightWeb();
     const access = new MoonlightWeb({ url: stub.url, app: "Desktop" });
-    await access.invite({ name: "a", minutes: 30 });
+    await access.invite({ session: LOCK, minutes: 30 });
     expect(stub.slot.ttl).toBe(3600);
-    await access.invite({ name: "a", minutes: 60 });
+    await access.invite({ session: LOCK, minutes: 60 });
     expect(stub.slot.ttl).toBe(14400);
-    await access.invite({ name: "a", minutes: 180 });
+    await access.invite({ session: LOCK, minutes: 180 });
     expect(stub.slot.ttl).toBe(14400);
-    await access.invite({ name: "a", minutes: 10_000 });
+    await access.invite({ session: LOCK, minutes: 10_000 });
     expect(stub.slot.ttl).toBe(172800);
   });
 
@@ -290,7 +292,7 @@ describe("MoonlightWeb", () => {
     stub.slot.streaming = true;
     stub.calls.length = 0;
 
-    await access.close();
+    await access.close(LOCK);
     expect(stub.slot).toMatchObject({ state: "off", streaming: false });
     expect(stub.stopped).toEqual(["host-1"]);
     const order = routes(stub);
@@ -299,13 +301,40 @@ describe("MoonlightWeb", () => {
     );
   });
 
+  it("leaves the invitation of a newer session alone when an earlier one is closed late", async () => {
+    const stub = await moonlightWeb();
+    const access = new MoonlightWeb({ url: stub.url, app: "Desktop" });
+    await access.invite(session);
+    await access.invite({ session: LOCK_2, minutes: 30 });
+    stub.slot.streaming = true;
+    stub.calls.length = 0;
+
+    await access.close(LOCK);
+    expect(stub.calls).toEqual([]);
+    expect(stub.slot).toMatchObject({ state: "shared", streaming: true });
+    expect(stub.stopped).toEqual([]);
+
+    await access.close(LOCK_2);
+    expect(stub.slot.state).toBe("off");
+    expect(stub.stopped).toEqual(["host-1"]);
+  });
+
+  it("closes a session whose invitation it made before a restart", async () => {
+    const stub = await moonlightWeb();
+    await new MoonlightWeb({ url: stub.url, app: "Desktop" }).invite(session);
+
+    await new MoonlightWeb({ url: stub.url, app: "Desktop" }).close(LOCK);
+    expect(stub.slot.state).toBe("off");
+    expect(stub.stopped).toEqual(["host-1"]);
+  });
+
   it("still stops the stream when revoking fails, and reports the failure", async () => {
     const stub = await moonlightWeb();
     const access = new MoonlightWeb({ url: stub.url, app: "Desktop" });
     await access.invite(session);
     stub.failing.add("POST /api/share/slots/2/deactivate");
 
-    await expect(access.close()).rejects.toThrow(/deactivate/);
+    await expect(access.close(LOCK)).rejects.toThrow(/deactivate/);
     expect(stub.stopped).toEqual(["host-1"]);
   });
 
@@ -315,7 +344,7 @@ describe("MoonlightWeb", () => {
     await access.invite(session);
     stub.failing.add("POST /api/hosts/host-1/stop-session");
 
-    await expect(access.close()).rejects.toThrow(/stop-session/);
+    await expect(access.close(LOCK)).rejects.toThrow(/stop-session/);
     expect(stub.slot.state).toBe("off");
   });
 
@@ -323,7 +352,7 @@ describe("MoonlightWeb", () => {
     const stub = await moonlightWeb();
     const access = new MoonlightWeb({ url: stub.url, app: "Desktop" });
     await access.invite(session);
-    await access.close();
+    await access.close(LOCK);
     for (const call of stub.calls) {
       expect(call.headers.origin).toBeUndefined();
       if (call.body !== undefined) expect(call.headers["content-type"]).toBe("application/json");

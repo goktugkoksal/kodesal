@@ -69,30 +69,33 @@ export class Agent {
   private readonly claimedAt = new Map<string, number>();
   /** The session on the machine as of the last tick. */
   private serving: string | undefined;
-  /** The buyer could not be shut out when a session ended. */
-  private cleanupOwed = false;
+  /** Sessions that ended without their buyer being shut out; tried again. */
+  private readonly cleanupOwed = new Set<string>();
 
   constructor(private readonly deps: AgentDeps) {}
 
   async tick(): Promise<void> {
     const { chain, backend, own, log } = this.deps;
-    if (this.cleanupOwed && this.serving === undefined) await this.close("retry");
+    if (this.serving === undefined) await this.settleOwed();
 
     const escrows = (await chain.escrows()).filter(
       (escrow) => escrow.datum.claimKey === own.claimKey && !this.settledWith.has(escrow.lockTxHash),
     );
     const subjects: Subject[] = [];
+    let held: string | undefined;
     for (const escrow of escrows) {
       try {
         subjects.push({ escrow, view: await backend.view(escrow.lockTxHash) });
       } catch (error) {
         log(`${short(escrow.lockTxHash)}: ${(error as Error).message}`);
+        // A session that cannot be looked at just now still holds the machine.
+        if (escrow.lockTxHash === this.serving) held = this.serving;
       }
     }
     // The session already accepted comes first, so that it keeps the machine.
     subjects.sort((a, b) => Number(has(b.view, "accepted")) - Number(has(a.view, "accepted")));
 
-    let serving: string | undefined;
+    let serving = held;
     for (const subject of subjects) {
       try {
         if (await this.advance(subject, serving)) serving = subject.escrow.lockTxHash;
@@ -174,6 +177,9 @@ export class Agent {
         now,
       );
       if (why === undefined) {
+        // Nobody new is let in while the last buyer is not shut out: closing
+        // late would otherwise hit the one who came after.
+        if (!(await this.settleOwed())) return true;
         if (this.deps.access.mode === "moonlight") {
           await this.pairIfAsked(lockTxHash, datum.sessionVk, view);
         } else {
@@ -182,7 +188,7 @@ export class Agent {
         return true;
       }
       log(`${id}: session over, ${why}`);
-      await this.close(id);
+      await this.close(lockTxHash);
       await this.report(lockTxHash, "ended", why, now);
     }
 
@@ -212,7 +218,7 @@ export class Agent {
   private async admit(lockTxHash: string, maxMinutes: number, view: AgentView): Promise<void> {
     const id = short(lockTxHash);
     if (!has(view, "invite")) {
-      const invite = await this.deps.access.invite({ name: `cafe-${id}`, minutes: maxMinutes });
+      const invite = await this.deps.access.invite({ session: lockTxHash, minutes: maxMinutes });
       await this.report(lockTxHash, "invite", JSON.stringify(invite), view.now);
       this.deps.log(`${id}: invitation to play in the browser made and sent to the buyer`);
       return;
@@ -255,15 +261,22 @@ export class Agent {
    * stop the stream. A failure does not hold up the claim: the session is
    * over either way, and this is tried again on later ticks.
    */
-  private async close(id: string): Promise<void> {
+  private async close(lockTxHash: string): Promise<void> {
+    const id = short(lockTxHash);
     try {
-      await this.deps.access.close();
-      this.cleanupOwed = false;
+      await this.deps.access.close(lockTxHash);
+      this.cleanupOwed.delete(lockTxHash);
       this.deps.log(`${id}: stream closed, the buyer's access revoked`);
     } catch (error) {
-      this.cleanupOwed = true;
+      this.cleanupOwed.add(lockTxHash);
       this.deps.log(`${id}: could not revoke the buyer's access, will try again: ${(error as Error).message}`);
     }
+  }
+
+  /** Try again to shut out the buyers of ended sessions. Resolves to whether none is left. */
+  private async settleOwed(): Promise<boolean> {
+    for (const lockTxHash of [...this.cleanupOwed]) await this.close(lockTxHash);
+    return this.cleanupOwed.size === 0;
   }
 
   private async report(lockTxHash: string, kind: AgentReportKind, detail: string, at: number) {

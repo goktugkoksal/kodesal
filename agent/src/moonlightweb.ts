@@ -65,6 +65,12 @@ export type MoonlightWebOptions = {
 export class MoonlightWeb implements BuyerAccess {
   readonly mode = "browser";
   private readonly base: URL;
+  /**
+   * The session whose invitation the slot holds, as far as this process made
+   * it. Unknown after a restart; then the slot is taken to be the session's
+   * that is being closed, as the agent lets one in at a time.
+   */
+  private holder: string | undefined;
 
   constructor(private readonly options: MoonlightWebOptions) {
     this.base = new URL(options.url);
@@ -90,13 +96,15 @@ export class MoonlightWeb implements BuyerAccess {
     return { host, app };
   }
 
-  async invite(session: { name: string; minutes: number }): Promise<Invite> {
+  async invite(session: { session: string; minutes: number }): Promise<Invite> {
     const { host, app } = await this.target();
     // An invitation is minted with the permissions its slot remembers, so
     // they are set first: it never exists with any others.
     await this.call("POST", `/api/share/slots/${SLOT}/permissions`, KEYBOARD_AND_MOUSE);
     const needed = session.minutes * 60;
     const lifetime = LIFETIMES_S.find((choice) => choice > needed) ?? LIFETIMES_S.at(-1);
+    // Activating replaces whatever the slot held: from here it is this session's.
+    this.holder = session.session;
     const answer = await this.call("POST", `/api/share/slots/${SLOT}/activate`, {
       ttl_secs: lifetime,
       host_uuid: host.uuid,
@@ -134,7 +142,10 @@ export class MoonlightWeb implements BuyerAccess {
     return Promise.resolve({ ok: false, why: "this machine is played in the browser, without a Moonlight PIN" });
   }
 
-  async close(): Promise<void> {
+  async close(session: string): Promise<void> {
+    // The slot was given to a newer session since: this one's invitation is
+    // gone already, and the stream on the host is the newer buyer's.
+    if (this.holder !== undefined && this.holder !== session) return;
     const failures: Error[] = [];
     // The way in goes first, so that nobody rejoins a stream being stopped.
     await this.call("POST", `/api/share/slots/${SLOT}/deactivate`).catch((error) => failures.push(error));

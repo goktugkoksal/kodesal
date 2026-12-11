@@ -444,6 +444,29 @@ describe("the clock", () => {
     await agent.tick();
     expect(world.kinds(LOCK_2)).toEqual(["accepted"]);
   });
+
+  it("keeps the machine for a running session the backend cannot show just now", async () => {
+    await running(1);
+    world.backendDown.add(LOCK);
+    world.escrows = [escrow(LOCK_2), escrow()];
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["refused"]);
+    expect(world.sunshineLog).toEqual([]);
+  });
+
+  it("unpairs the last buyer before it pairs the next, when that was still owed", async () => {
+    world.sunshineDown = true;
+    await running(10);
+    world.escrows = [escrow(LOCK_2, {}, { deadline: world.now + 40 * 60_000 })];
+    await agent.tick();
+    world.views.get(LOCK_2)!.pin = { pin: "7733", signature: signPin(key.secretKey, LOCK_2, "7733"), submittedAt: world.now };
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["claim"]);
+
+    world.sunshineDown = false;
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["claim", "close", "pair 7733 cafe-6c6c6c6c"]);
+  });
 });
 
 describe("one machine, one session", () => {
@@ -547,7 +570,7 @@ describe("playing in the browser", () => {
 
   it("makes an invitation for the session's rented time and reports it to the buyer", async () => {
     await agent.tick();
-    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10"]);
+    expect(access.asked).toEqual(["invite 5b5b5b5b 10"]);
     expect(invites()).toEqual([
       { lockTxHash: LOCK, kind: "invite", detail: JSON.stringify(access.next), at: START },
     ]);
@@ -557,7 +580,7 @@ describe("playing in the browser", () => {
     await agent.tick();
     await agent.tick();
     await agent.tick();
-    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10"]);
+    expect(access.asked).toEqual(["invite 5b5b5b5b 10"]);
     expect(invites()).toHaveLength(1);
   });
 
@@ -603,7 +626,7 @@ describe("playing in the browser", () => {
     world.now += 300_001;
     await agent.tick();
     expect(world.kinds()).toEqual(["accepted", "invite", "ended"]);
-    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10", "close"]);
+    expect(access.asked).toEqual(["invite 5b5b5b5b 10", "close 5b5b5b5b"]);
     expect(world.claims).toEqual([]);
   });
 
@@ -611,7 +634,7 @@ describe("playing in the browser", () => {
     await agent.tick();
     world.pin("4821");
     await agent.tick();
-    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10"]);
+    expect(access.asked).toEqual(["invite 5b5b5b5b 10"]);
     expect(world.kinds()).toEqual(["accepted", "invite"]);
   });
 
@@ -619,7 +642,7 @@ describe("playing in the browser", () => {
     await playing(3);
     world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
     await agent.tick();
-    expect(access.asked).toEqual(["close", "claim"]);
+    expect(access.asked).toEqual(["close 5b5b5b5b", "claim"]);
     expect(access.live).toBeUndefined();
     expect(world.claims).toMatchObject([{ lockTxHash: LOCK, minutes: 3 }]);
   });
@@ -636,6 +659,39 @@ describe("playing in the browser", () => {
     world.escrows = [];
     await agent.tick();
     expect(access.live).toBeUndefined();
+  });
+
+  it("finishes shutting the last buyer out before it invites the next", async () => {
+    await playing(3);
+    access.closeFails = true;
+    world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+    await agent.tick();
+    access.asked = [];
+
+    world.escrows = [escrow(LOCK_2, {}, { deadline: world.now + 40 * 60_000 })];
+    await agent.tick();
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["accepted"]);
+    expect(access.asked).toEqual([]);
+
+    access.closeFails = false;
+    await agent.tick();
+    expect(access.asked).toEqual(["close 5b5b5b5b", "invite 6c6c6c6c 10"]);
+    expect(access.live).toBeDefined();
+    await agent.tick();
+    expect(access.asked).toEqual(["close 5b5b5b5b", "invite 6c6c6c6c 10"]);
+  });
+
+  it("names the session in the log when its stream is closed, also on a later try", async () => {
+    await playing(3);
+    access.closeFails = true;
+    world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+    await agent.tick();
+    expect(world.log.join("\n")).toMatch(/^5b5b5b5b: could not revoke/m);
+    access.closeFails = false;
+    world.escrows = [];
+    await agent.tick();
+    expect(world.log.at(-1)).toMatch(/^5b5b5b5b: stream closed/);
   });
 
   it("carries on after a restart without a second invitation", async () => {

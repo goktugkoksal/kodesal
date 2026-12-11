@@ -20,17 +20,19 @@ export interface BuyerAccess {
   readonly mode: AccessMode;
   /** What answers, for `check`. Throws when it cannot be reached. */
   version(): Promise<string>;
-  /** browser: make the invitation for a session of at most `minutes`. */
-  invite(session: { name: string; minutes: number }): Promise<Invite>;
+  /** browser: make the invitation for a session (its lock) of at most `minutes`. */
+  invite(session: { session: string; minutes: number }): Promise<Invite>;
   /** browser: whether the buyer's stream is running. */
   joined(): Promise<boolean>;
   /** moonlight: hand over the PIN the buyer's Moonlight is waiting with. */
   pair(pin: string, clientName: string): Promise<PairResult>;
   /**
    * End of a session: nobody gets in any more and the stream stops. Tries
-   * every step even when one fails, then throws for the first failure.
+   * every step even when one fails, then throws for the first failure. It is
+   * told which session ended, so that a close that comes late leaves the
+   * buyer of a newer session alone.
    */
-  close(): Promise<void>;
+  close(session: string): Promise<void>;
 }
 
 /** Pairing the buyer's Moonlight app through Sunshine's own API. */
@@ -56,6 +58,7 @@ export class MoonlightApp implements BuyerAccess {
   }
 
   close(): Promise<void> {
+    // Sunshine unpairs every device at once; there is no one session's to pick.
     return this.sunshine.closeSession();
   }
 }
