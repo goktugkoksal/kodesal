@@ -32,7 +32,7 @@ What you can do there:
 1. Browse the stations and filter them by GPU, location, price and installed game.
 2. Open a station, pick the longest you might play, and lock that much ADA in the escrow with your wallet. The browser makes a session key pair for the rental; only the public half goes on-chain, and the secret half stays in the browser's storage.
 3. Once the seller's agent has accepted the lock, the page shows a "Play in browser" button and a PIN. The button opens the machine's stream page in a new tab; type the PIN there and press Join. Nothing has to be installed. (A seller can instead have buyers use the [Moonlight](https://moonlight-stream.org) app: the page then names the host to add, Moonlight shows a four-digit PIN, and you type it into the page.)
-4. Watch the meter. It starts when your stream does (or your Moonlight device is paired), so the time spent connecting is not billed. For every full minute after that the browser signs a receipt with the session key and posts it to the backend.
+4. Watch the meter. It starts when your stream does (or your Moonlight device is paired), so the time spent connecting is not billed. For every full minute after that the browser signs a receipt with the session key and posts it to the backend. Keep the session page open while you play; it can sit in a background tab. Receipts are signed and sent by a Web Worker, whose timers a browser does not hold back the way it does a background page's.
 5. End the session. The agent takes back your access to the machine and claims with your latest receipt: the seller is paid for the minutes used, and the rest returns to your wallet in the same transaction.
 
 If the agent stops after a session has collected receipts, the seller's side can settle it by hand, on a machine that holds the agent's key (`agent/.env.local`):
@@ -47,18 +47,25 @@ The marketplace starts empty. A station appears when a seller's agent has publis
 
 ## Become a seller
 
-On the Windows gaming PC, logged in as the account buyers will play in, open PowerShell as administrator:
+On the Windows gaming PC, logged in to the account buyers will play in:
+
+1. Download `SellerSetup.exe` from the project's [latest release](https://github.com/goktugkoksal/kodesal/releases/latest).
+2. Double-click it. The file is not signed, so Windows SmartScreen says "Windows protected your PC": choose "More info", then "Run anyway". It then asks for administrator rights.
+3. Go through the wizard: the marketplace's address, the address players reach this PC at, and three choices (Steam only, log in automatically, Tailscale only). It shows what it is doing while it works, which takes a few minutes.
+4. The last page has the link of the seller page and, when Windows needs it, "Restart now".
+
+```
+http://<marketplace address>:3000/sell/pc-<id>#<one-time code>
+```
+
+The wizard is a front for [`setup-seller.ps1`](setup-seller.ps1), which does all the work and can be run by itself in PowerShell as administrator:
 
 ```powershell
 irm https://raw.githubusercontent.com/goktugkoksal/kodesal/main/setup-seller.ps1 -OutFile setup-seller.ps1
 powershell -ExecutionPolicy Bypass -File .\setup-seller.ps1 -BackendUrl http://<marketplace address>:3000 -PublicPlayUrl https://<this PC's address>
 ```
 
-[`setup-seller.ps1`](setup-seller.ps1) installs Node.js and Git when they are missing, installs [MoonlightWeb](https://github.com/linckosz/moonlight-web) 0.5.0 from its release after checking the download's SHA-256, puts this project in `C:\kodesal`, gives the agent a key of its own, and registers the agent as a background task that starts with Windows. It asks for one thing, hidden: the API key of a [Demeter](https://demeter.run) Blockfrost port for preprod. At the end it prints a link:
-
-```
-http://<marketplace address>:3000/sell/pc-<id>#<one-time code>
-```
+It installs Node.js and Git when they are missing, installs [MoonlightWeb](https://github.com/linckosz/moonlight-web) 0.5.0 from its release after checking the download's SHA-256, puts this project in `C:\kodesal`, gives the agent a key of its own, and registers the agent as a background task that starts with Windows. A seller needs no account with a chain provider: the agent reads the chain through the marketplace (see "What a seller trusts the marketplace with" below).
 
 Open that link in a browser that has your CIP-30 wallet. The page shows what the agent found on the PC (graphics card, processor, memory, city, installed Steam games). You set the price per hour, the longest rental and the hours the PC is open, sign with the wallet, and the PC is listed. "Fund agent" sends the agent the few ADA it needs for the fees of its claims (10 ADA by default); the marketplace marks a station whose agent holds less than 5 ADA.
 
@@ -67,16 +74,27 @@ Open that link in a browser that has your CIP-30 wallet. The page shows what the
 | `-DryRun` | Changes nothing; says for every step whether it is done or what would be done |
 | `-AutoLogon` | For a PC nobody sits at: logs the current account in when Windows starts, so there is a desktop to stream. Asks for the password, hidden. Windows stores it in the registry in clear text |
 | `-TailscaleOnly` | Firewall: MoonlightWeb can be reached only from Tailscale addresses (`100.64.0.0/10`) |
+| `-SteamOnly` | The account buyers play in becomes a Steam machine: Steam Big Picture is its shell in place of the desktop, started again whenever it exits; Task Manager, the Run dialog, the command prompt, PowerShell and the registry editor are switched off for it; and the agent signs each buyer out of Steam when their session ends. Stays on in later runs |
+| `-RestoreDesktop` | Undoes `-SteamOnly` |
+| `-AdminUser <name>` | A separate administrator account for looking after the PC, created when missing (its password is asked for, hidden). With `-SteamOnly`, maintenance happens there, never in the account buyers play in |
+| `-NonInteractive` | Never asks; what the wizard uses. Passwords are then read from the environment (`KODESAL_AUTOLOGON_PASSWORD`, `KODESAL_ADMIN_PASSWORD`) |
 | `-InstallDir`, `-RepoUrl`, `-Branch` | Where the project goes and where it comes from |
 
-The script can be run again at any time: each step checks first and skips what is done, and a second run updates the project and restarts the agent. It never changes an existing `agent\.env.local`, which holds the agent's only key. Everything it does is logged to `C:\ProgramData\kodesal\setup.log`; the agent's own log is `C:\ProgramData\kodesal\agent.log`.
+The script can be run again at any time: each step checks first and skips what is done, and a second run updates the project and restarts the agent. Whenever the code that is checked out is not the code the last build was made from, the dependencies are installed and the library is built again, whoever pulled it. The account it was first run in is remembered as the one buyers play in; run later from another administrator account, it applies that account's settings to it from there. It never changes an existing `agent\.env.local`, which holds the agent's only key. Everything it does is logged to `C:\ProgramData\kodesal\setup.log`; the agent's own log is `C:\ProgramData\kodesal\agent.log`.
 
 What it changes in Windows, and why:
 
 - The agent runs as SYSTEM from a scheduled task ("Kodesal Cafe Agent"), without a window, and is restarted when it fails. `agent\.env.local` is readable by SYSTEM and administrators only.
 - MoonlightWeb holds a buyer's keyboard and mouse back while a window with administrator rights has the focus. On the built-in Administrator account every program runs that way, so for that account the script turns on Admin Approval Mode (`EnableLUA`, `FilterAdministratorToken`, `ConsentPromptBehaviorAdmin` = 1) and asks for a restart. Other accounts are left alone.
 - A "Microsoft Basic Display Adapter" that is enabled next to an NVIDIA card is disabled, since it can become the primary display and leave nothing to capture.
-- MoonlightWeb streams the account it was installed in, which is why the script is run in the account buyers play in.
+- MoonlightWeb streams the account it was installed in, which is why the script is first run in the account buyers play in.
+- With `-SteamOnly`, three things in that account's own registry: its shell (`Winlogon\Shell`) becomes a small script that keeps Steam Big Picture running, a handful of policies switch off the usual ways out (`DisableTaskMgr`, `DisableRegistryTools`, `DisableCMD`, `NoRun`, and a `DisallowRun` list with PowerShell, cmd and regedit), and the agent is told to sign buyers out. These close the ordinary doors; they are not a sandbox, and a program that Steam itself starts is not held by them. At the end of a session the agent closes Steam and removes what it remembers of the login (`config\loginusers.vdf`, the login tokens in `config\config.vdf` and `%LOCALAPPDATA%\Steam\local.vdf`, the store pages' cookies, and `AutoLoginUser` in the registry); installed games stay. Until that has worked, no next buyer is let in.
+
+What a seller trusts the marketplace with:
+
+- The agent reads the chain, and submits its claims, through the marketplace backend's `/api/chain`, so a seller needs no provider key. (`DEMETER_API_KEY` in `agent\.env.local` makes the agent ask Demeter itself.)
+- A backend that lied about the chain could at worst show the agent an escrow that does not exist, so that a buyer plays without having paid, or swallow a claim, so that the seller is not paid for a session. It can never move funds: the agent's key never leaves the PC, a claim is only valid with the buyer's signed receipt, and the escrow validator decides who is paid what.
+- Each caller of `/api/chain` may ask only so often (a burst of 90 requests, then 3 per second; all callers together 20 per second), since everyone shares the backend's one provider key.
 
 How a listing is kept honest:
 
@@ -107,8 +125,10 @@ Besides the key, `agent/.env.local` holds a Demeter key, `BACKEND_URL` and how b
 
 | `BUYER_ACCESS` | Buyers | Settings |
 |---|---|---|
-| `browser` (default) | play in a browser tab served by MoonlightWeb | `MOONLIGHTWEB_URL` (`https://localhost` with MoonlightWeb's port), `PUBLIC_PLAY_URL` (the address buyers' browsers reach it at), `MOONLIGHTWEB_APP` (the Sunshine app they get, `Desktop` by default) |
+| `browser` (default) | play in a browser tab served by MoonlightWeb | `MOONLIGHTWEB_URL` (`https://localhost` with MoonlightWeb's port), `PUBLIC_PLAY_URL` (the address buyers' browsers reach it at), and optionally `MOONLIGHTWEB_APP` (see below) |
 | `moonlight` | install Moonlight and pair it with a PIN | `SUNSHINE_URL`, `SUNSHINE_USER`, `SUNSHINE_PASSWORD`, and `STREAM_HOST`, the address buyers add in Moonlight |
+
+Which screen buyers get is chosen before every invitation, not named once. MoonlightWeb's own capture lists each display of the PC as an app called by Windows' number for it ("Display 1"), and Windows renumbers its displays; after a restart "Display 1" can be a display that no graphics card draws. So the agent reads the list each time and takes the display on the graphics card: one on an NVIDIA card first, else on any card that is not Windows' software renderer, and among those the primary one, which MoonlightWeb lists first. MoonlightWeb's list names only the card behind a display, not its encoders, so the choice goes by that name. The agent logs which display it took; `npm start apps` shows the list and the choice. On a Steam-only machine an app called "Steam Big Picture" is taken when MoonlightWeb lists one. `MOONLIGHTWEB_APP` overrides all of this with one app by name.
 
 The backend can be on another machine: set `BACKEND_URL` to the address it has from the agent's side, for example its Tailscale address, `http://100.x.y.z:3000`.
 
@@ -127,7 +147,7 @@ What the agent does, every 15 seconds (`POLL_SECONDS`):
 4. Lets the buyer in.
    - `browser`: asks MoonlightWeb for an invitation to the app, for one device, with keyboard and mouse and no gamepad, and reports its link and PIN to the backend for the buyer. It then watches for the buyer's stream to start. Billing starts there: the first receipt is due one minute later.
    - `moonlight`: when the buyer sends the PIN their Moonlight shows, hands it to Sunshine and reports whether the device was paired. Billing starts at the first successful pairing.
-5. Ends the session when the buyer ends it, when the buyer has not got in five minutes after it was accepted, when the receipt for the next minute is more than 30 seconds late, or when the rented time is used up. It then revokes the invitation and has MoonlightWeb stop the stream and close the app (or, with Moonlight, disables and unpairs every Sunshine client and closes the app), and submits `Claim` with the latest receipt. If the buyer cannot be shut out at that moment, the claim goes ahead and the agent keeps trying. Until that has worked it lets no next buyer in, and a close that comes late for an earlier session never touches the invitation of a newer one. With no receipt there is nothing to claim.
+5. Ends the session when the buyer ends it, when the buyer has not got in five minutes after it was accepted, when the receipt for the next minute, the first included, is more than 150 seconds overdue (`RECEIPT_TOLERANCE_SECONDS`; one late receipt does not end a session, and the wait is not billed, since a claim covers only minutes with a receipt), or when the rented time is used up. It then revokes the invitation and has MoonlightWeb stop the stream and close the app (or, with Moonlight, disables and unpairs every Sunshine client and closes the app), and submits `Claim` with the latest receipt. If the buyer cannot be shut out at that moment, the claim goes ahead and the agent keeps trying. Until that has worked it lets no next buyer in, and a close that comes late for an earlier session never touches the invitation of a newer one. With no receipt there is nothing to claim.
 
 The agent trusts the backend with nothing: the PIN, the end signal and every receipt carry the session key's signature, which the agent verifies against the key in the escrow datum. Its own reports to the backend are signed with the claim key (CIP-8). It keeps nothing about sessions, so it can be restarted in the middle of one; the only thing it stores is who its seller is (`agent/.agent-state.json`).
 
@@ -265,7 +285,7 @@ just test-frontend
 | `POST /api/sessions/<lockTxHash>/end` `{signature}` | The buyer ends the session, signed with the session key; no more receipts are taken |
 | `GET /api/agent/sessions/<lockTxHash>` | What the agent needs: latest receipt, signed PIN and end signal, its earlier reports, the server's clock |
 | `POST /api/agent/sessions/<lockTxHash>/reports` | A report from the agent (accepted, refused, invite, paired, pairing-failed, ended, claimed), signed with the claim key of the session's listing. The content of an invite is kept out of every other answer |
-| `/api/chain/...` | Read-through to the chain provider, so its key stays on the server |
+| `/api/chain/...` | Read-through to the chain provider, so its key stays on the server; used by the pages and by sellers' agents, and limited per caller (429 with `Retry-After`) |
 
 The app talks to the public network named in `.env`; it does not use the local devnet.
 
@@ -318,6 +338,9 @@ This project builds on the following work by others:
 | [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), [Instrument Sans](https://github.com/Instrument/instrument-sans), [Martian Mono](https://github.com/evilmartians/mono) via [Fontsource](https://fontsource.org) | Typefaces of the pages (SIL Open Font License) |
 | [Sunshine](https://github.com/LizardByte/Sunshine) and [Moonlight](https://moonlight-stream.org) | The game stream host the agent controls through its configuration API, and the client buyers connect with; neither is bundled |
 | [MoonlightWeb](https://github.com/linckosz/moonlight-web) v0.5.0 (GPL-3.0) | Streams Sunshine to the buyer's browser. Installed separately on the rented machine and used unmodified; the agent calls its HTTP API, and none of its code is in this repository |
+| [Steam](https://store.steampowered.com) | What buyers play on a Steam-only machine; installed separately, started as the account's shell and signed out by the agent. Not bundled |
+| [Inno Setup](https://jrsoftware.org/isinfo.php) | Builds `SellerSetup.exe`, the wizard around `setup-seller.ps1` |
+| [PSScriptAnalyzer](https://github.com/PowerShell/PSScriptAnalyzer) and [Pester](https://pester.dev) | Check and test `setup-seller.ps1` in CI |
 | [tsx](https://tsx.is) | Runs the agent and the CLI from TypeScript source |
 | [Vitest](https://vitest.dev) | Test runner of the off-chain library, the backend and the agent |
 | [Yaci DevKit](https://devkit.yaci.xyz) | The local devnet the end-to-end tests run on |

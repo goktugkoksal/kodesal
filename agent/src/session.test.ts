@@ -1,7 +1,7 @@
 import { generateSessionKey, signEnd, signReceipt } from "kodesal-off-chain";
 import { describe, expect, it } from "vitest";
 
-import { sessionEnd, trustedReceipt, type Timing } from "./session.js";
+import { DEFAULT_TIMING, sessionEnd, trustedReceipt, type Timing } from "./session.js";
 
 const LOCK = "5b".repeat(32);
 const NOW = 1_800_000_000_000;
@@ -84,6 +84,32 @@ describe("the end of a session", () => {
     const session = { ...terms, acceptedAt: ACCEPTED, pairedAt: NOW, minutes: 2, endSignal: null };
     expect(sessionEnd(session, fast, NOW + 35_000)).toBeUndefined();
     expect(sessionEnd(session, fast, NOW + 35_001)).toMatch(/minute 3/);
+  });
+});
+
+describe("a session under the default timing", () => {
+  const at = (overrides: Partial<Parameters<typeof sessionEnd>[0]>, now: number) =>
+    sessionEnd({ ...terms, acceptedAt: ACCEPTED, pairedAt: NOW, minutes: 0, endSignal: null, ...overrides }, DEFAULT_TIMING, now);
+
+  it("survives a first receipt that is a minute and a half late", () => {
+    // Due at 60 s; a browser tab in the background may wake only once a minute.
+    expect(at({}, NOW + 60_000 + 90_000)).toBeUndefined();
+    // It arrives, late, and the session goes on to the next minute.
+    expect(at({ minutes: 1 }, NOW + 60_000 + 91_000)).toBeUndefined();
+  });
+
+  it("survives a later receipt that is late, and bills nothing for the wait", () => {
+    expect(at({ minutes: 4 }, NOW + 5 * 60_000 + 149_000)).toBeUndefined();
+  });
+
+  it("ends once the first receipt is more than 150 seconds overdue", () => {
+    expect(at({}, NOW + 60_000 + 150_000)).toBeUndefined();
+    expect(at({}, NOW + 60_000 + 150_001)).toMatch(/first minute.*150 seconds/);
+  });
+
+  it("ends once a later receipt is more than 150 seconds overdue", () => {
+    expect(at({ minutes: 4 }, NOW + 5 * 60_000 + 150_000)).toBeUndefined();
+    expect(at({ minutes: 4 }, NOW + 5 * 60_000 + 150_001)).toMatch(/minute 5.*150 seconds/);
   });
 });
 

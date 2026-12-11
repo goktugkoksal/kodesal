@@ -334,7 +334,7 @@ describe("the end of a session", () => {
     await agent.tick();
     expect(world.sunshineLog).toEqual(["close", "claim"]);
     expect(world.claims[0].minutes).toBe(3);
-    expect(world.reports[2]).toMatchObject({ kind: "ended", detail: "no receipt arrived for minute 4" });
+    expect(world.reports[2]).toMatchObject({ kind: "ended", detail: "no receipt arrived for minute 4 within 30 seconds of when it was due" });
   });
 
   it("when the rented time is used up: unpairs and claims all of it", async () => {
@@ -360,7 +360,7 @@ describe("the end of a session", () => {
     world.now = START + 90_001;
     await agent.tick();
     expect(world.claims).toEqual([]);
-    expect(world.reports.at(-1)).toMatchObject({ kind: "ended", detail: "no receipt arrived for the first minute" });
+    expect(world.reports.at(-1)).toMatchObject({ kind: "ended", detail: "no receipt arrived for the first minute within 30 seconds of when it was due" });
   });
 
   it("claims once while the claim is on its way to a block", async () => {
@@ -430,7 +430,7 @@ describe("the clock", () => {
     expect(world.kinds()).toEqual(["accepted", "paired"]);
     world.now += 1;
     await agent.tick();
-    expect(world.reports.at(-1)).toMatchObject({ kind: "ended", detail: "no receipt arrived for the first minute" });
+    expect(world.reports.at(-1)).toMatchObject({ kind: "ended", detail: "no receipt arrived for the first minute within 30 seconds of when it was due" });
   });
 
   it("frees the machine when nobody pairs a device in five minutes", async () => {

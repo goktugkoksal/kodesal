@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { callerOf, RateLimiter } from "@/server/ratelimit";
 import { store } from "@/server/store";
 
 export const dynamic = "force-dynamic";
@@ -7,14 +8,26 @@ export const dynamic = "force-dynamic";
 // The browser's chain provider. Pages point a Blockfrost client at /api/chain
 // and this forwards to the configured Blockfrost-compatible API, adding the
 // key on the way, so the key never reaches a browser. Reads pass through;
-// the only writes are the ones a wallet transaction needs.
+// the only writes are the ones a wallet transaction needs. Sellers' agents
+// reach the chain the same way, so that a seller needs no provider key. Each
+// caller may ask only so often (server/ratelimit.ts): it is one key for all.
 
 const SEGMENT = /^[A-Za-z0-9_.-]+$/;
 const WRITABLE = new Set(["tx/submit", "utils/txs/evaluate", "utils/txs/evaluate/utxos"]);
 
 const refuse = (status: number, error: string) => NextResponse.json({ error }, { status });
 
+// One for the process; on globalThis so that a reload in development keeps counting.
+const limiter = ((globalThis as { __cafeChainLimiter?: RateLimiter }).__cafeChainLimiter ??= new RateLimiter());
+
 async function forward(request: Request, segments: string[]) {
+  const verdict = limiter.take(callerOf(request), Date.now());
+  if (!verdict.ok) {
+    return NextResponse.json(
+      { error: "Too many requests to the chain from this address; slow down" },
+      { status: 429, headers: { "retry-after": String(verdict.retryAfterSeconds) } },
+    );
+  }
   const { upstream } = store().config;
   if (upstream === undefined) {
     return refuse(

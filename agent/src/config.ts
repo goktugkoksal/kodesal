@@ -1,5 +1,5 @@
 import type { AccessMode } from "./access.js";
-import type { Timing } from "./session.js";
+import { DEFAULT_TIMING, type Timing } from "./session.js";
 
 // The agent's own settings, from agent/.env.local. The key (AGENT_MNEMONIC), the
 // chain provider (DEMETER_API_KEY) and the network (../.env) are read by the
@@ -11,7 +11,13 @@ export type AgentSettings = {
   /** How buyers get onto the machine. */
   buyerAccess: AccessMode;
   /** For "browser": MoonlightWeb on this machine and what buyers get of it. */
-  moonlightWeb: { url: string; app: string; host: string | undefined; publicUrl: string | undefined };
+  /**
+   * A machine whose streamed account has nothing but Steam: buyers get the
+   * "Steam Big Picture" app when there is one, and are signed out of Steam
+   * when their session ends. Names the account that plays.
+   */
+  steamOnly: { userSid: string; profileDir: string } | undefined;
+  moonlightWeb: { url: string; app: string | undefined; host: string | undefined; publicUrl: string | undefined };
   /** For "moonlight": Sunshine's own API. */
   sunshine: { url: string; user: string; password: string };
   /** For "moonlight": the address buyers add in Moonlight to reach this machine. */
@@ -82,12 +88,21 @@ export function agentSettings(env: Env = process.env): SettingsResult {
   if (Boolean(env.LISTING_CITY?.trim()) !== Boolean(env.LISTING_COUNTRY?.trim())) {
     problems.push("LISTING_CITY and LISTING_COUNTRY go together: set both or neither");
   }
+  const steamOnly = /^(1|true|yes)$/i.test(env.STEAM_ONLY?.trim() ?? "");
+  const userSid = env.STREAM_USER_SID?.trim() ?? "";
+  const profileDir = env.STREAM_USER_PROFILE?.trim() ?? "";
+  if (steamOnly && (!/^S-1-5-21(-\d+){4}$/.test(userSid) || profileDir === "")) {
+    problems.push(
+      "STEAM_ONLY needs STREAM_USER_SID and STREAM_USER_PROFILE: the SID and the profile folder of the Windows account buyers play in",
+    );
+  }
   const settings: AgentSettings = {
     backendUrl,
+    steamOnly: steamOnly ? { userSid, profileDir } : undefined,
     buyerAccess: moonlight ? "moonlight" : "browser",
     moonlightWeb: {
       url: ownMachine("MOONLIGHTWEB_URL", "https://localhost"),
-      app: env.MOONLIGHTWEB_APP?.trim() || "Desktop",
+      app: env.MOONLIGHTWEB_APP?.trim() || undefined,
       host: env.MOONLIGHTWEB_HOST?.trim() || undefined,
       publicUrl: optionalUrl("PUBLIC_PLAY_URL"),
     },
@@ -105,9 +120,9 @@ export function agentSettings(env: Env = process.env): SettingsResult {
     },
     stateFile: env.AGENT_STATE_FILE?.trim() || ".agent-state.json",
     timing: {
-      intervalMs: seconds("RECEIPT_INTERVAL_SECONDS", 60),
-      toleranceMs: seconds("RECEIPT_TOLERANCE_SECONDS", 30),
-      pairingMs: seconds("PAIRING_TIMEOUT_SECONDS", 300),
+      intervalMs: seconds("RECEIPT_INTERVAL_SECONDS", DEFAULT_TIMING.intervalMs / 1000),
+      toleranceMs: seconds("RECEIPT_TOLERANCE_SECONDS", DEFAULT_TIMING.toleranceMs / 1000),
+      pairingMs: seconds("PAIRING_TIMEOUT_SECONDS", DEFAULT_TIMING.pairingMs / 1000),
     },
     pollMs: seconds("POLL_SECONDS", 15),
   };

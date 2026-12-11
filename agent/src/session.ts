@@ -15,6 +15,14 @@ export type Timing = {
   pairingMs: number;
 };
 
+/**
+ * The usual timing. A receipt may be two and a half minutes late: a browser
+ * tab in the background can be held back for a minute at a time, and one late
+ * receipt must not cost the buyer the session. Waiting costs the seller
+ * nothing but the wait, since only minutes with a receipt are ever billed.
+ */
+export const DEFAULT_TIMING: Timing = { intervalMs: 60_000, toleranceMs: 150_000, pairingMs: 300_000 };
+
 type Terms = {
   lockTxHash: string;
   outputIndex: number;
@@ -70,9 +78,10 @@ export function sessionEnd(
   }
   const due = pairedAt + (minutes + 1) * timing.intervalMs;
   if (now > due + timing.toleranceMs) {
+    const late = `within ${Math.round(timing.toleranceMs / 1000)} seconds of when it was due`;
     return minutes === 0
-      ? "no receipt arrived for the first minute"
-      : `no receipt arrived for minute ${minutes + 1}`;
+      ? `no receipt arrived for the first minute ${late}`
+      : `no receipt arrived for minute ${minutes + 1} ${late}`;
   }
   return undefined;
 }

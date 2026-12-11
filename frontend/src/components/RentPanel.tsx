@@ -7,11 +7,9 @@ import { forgetSessionKey, saveSessionKey } from "@/client/session-key";
 import { loadLibrary, useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
-import { ada, duration } from "@/shared/units";
+import { ada, duration, durationChoices } from "@/shared/units";
 
 import { chooseWallet } from "./WalletButton";
-
-const PRESETS = [15, 30, 60, 120, 180, 240];
 
 type Step = "idle" | "building" | "signing" | "submitting";
 
@@ -34,7 +32,7 @@ export function RentPanel(props: {
   const { listing, network, settingsPolicyId } = props;
   const { wallet } = useWallet();
   const router = useRouter();
-  const presets = PRESETS.filter((minutes) => minutes <= listing.maxMinutes);
+  const presets = durationChoices(listing.maxMinutes);
   const [minutes, setMinutes] = useState(presets.includes(60) ? 60 : presets[0] ?? listing.maxMinutes);
   const [step, setStep] = useState<Step>("idle");
   const [problem, setProblem] = useState<string>();

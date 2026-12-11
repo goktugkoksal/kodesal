@@ -68,10 +68,15 @@ export type EnvResult =
  *
  * `mnemonicVar` names the variable the wallet comes from: the seller's agent
  * keeps a key of its own in AGENT_MNEMONIC.
+ *
+ * `fallbackProviderUrl` is a Blockfrost-compatible address to use when there
+ * is neither a devnet nor a Demeter key: the seller's agent reaches the chain
+ * through the marketplace backend's /api/chain, which needs no key.
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
   mnemonicVar = "MNEMONIC",
+  fallbackProviderUrl?: string,
 ): EnvResult {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
@@ -92,11 +97,15 @@ export function loadEnv(
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else {
     const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
-    provider = {
-      kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
-    };
+    if (!apiKey && fallbackProviderUrl) {
+      provider = { kind: "blockfrost", url: fallbackProviderUrl };
+    } else {
+      if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
+      provider = {
+        kind: "blockfrost",
+        url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
+      };
+    }
   }
 
   // A signing wallet is needed in both modes.

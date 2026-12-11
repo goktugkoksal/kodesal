@@ -43,3 +43,6 @@ frontend/.next/
 frontend/next-env.d.ts
 frontend/tsconfig.tsbuildinfo
 frontend/data/
+
+# The seller installer, built by CI (installer/SellerSetup.iss)
+installer/output/

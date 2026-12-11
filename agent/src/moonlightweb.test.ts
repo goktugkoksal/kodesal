@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { MoonlightWeb } from "./moonlightweb.js";
+import { chooseApp, MoonlightWeb } from "./moonlightweb.js";
 
 // A stand-in for MoonlightWeb's own API, shaped after its v0.5.0 sources:
 // backend/src/server/RequestGuard.cpp (who may call), routes/HostRoutes.cpp,
@@ -23,7 +23,7 @@ type Stub = {
   url: string;
   calls: Call[];
   hosts: { uuid: string; name: string; customName: string; pairState: string; isLocalHost: boolean }[];
-  apps: { id: number; name: string }[];
+  apps: { id: number; name: string; device?: Record<string, unknown> }[];
   slot: Slot;
   /** The permissions the next activation of the slot is minted with. */
   remembered: Slot["permissions"];
@@ -379,5 +379,126 @@ describe("MoonlightWeb", () => {
     expect(error!.message).not.toContain(TOKEN);
     expect(error!.message).not.toContain("493027");
     expect(stub.slot.state).toBe("off");
+  });
+});
+
+// MoonlightWeb's own capture of this PC lists each display as an app, the
+// primary one first (NativeHostBackend.cpp): { id, name: "Display 1", device:
+// { os, display, model, key, battery } }, and on a PC with several graphics
+// cards also device.gpu, the name of the card that draws the display.
+const display = (id: number, name: string, gpu?: string, more: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  device: { os: "windows", display: "unknown", model: "", key: `\\\\?\\DISPLAY#${id}`, battery: false, ...(gpu ? { gpu } : {}), ...more },
+});
+const BASIC = "Microsoft Basic Render Driver";
+const T4 = "NVIDIA Tesla T4";
+const VIRTUAL_CARD = { id: 1000, name: "MoonlightWeb Virtual Display", device: { os: "windows", display: "virtual", gpu: T4 } };
+const LOCKED_CARD = { id: 1050, name: "This PC's screen (locked)", device: { os: "windows", display: "unknown" } };
+const OWNERS_APP = {
+  id: 1100,
+  name: "Notepad",
+  device: { os: "windows", display: "unknown", key: "host-app-1", screen: "primary" },
+};
+
+describe("which display buyers get", () => {
+  it("is the one on the NVIDIA card, not the first one, when Windows put a display without a GPU first", async () => {
+    const stub = await moonlightWeb();
+    stub.apps = [display(1, "Display 1", BASIC), display(2, "Display 2", T4)];
+    const log: string[] = [];
+    const access = new MoonlightWeb({ url: stub.url, log: (line) => log.push(line) });
+
+    await access.invite(session);
+
+    expect(stub.slot.app).toBe(2);
+    expect(log).toEqual([`${LOCK.slice(0, 8)}: buyers get "Display 2" on ${T4}`]);
+  });
+
+  it("is chosen again at every invitation, so it follows the card when Windows renumbers", async () => {
+    const stub = await moonlightWeb();
+    stub.apps = [display(1, "Display 1", T4), display(2, "Display 2", BASIC)];
+    const access = new MoonlightWeb({ url: stub.url });
+    await access.invite(session);
+    expect(stub.slot.app).toBe(1);
+
+    // After a restart the same screen has another number and another id.
+    stub.apps = [display(7, "Display 1", BASIC), display(8, "Display 2", T4)];
+    await access.invite({ session: LOCK_2, minutes: 30 });
+    expect(stub.slot.app).toBe(8);
+  });
+
+  it("is the primary one, which MoonlightWeb lists first, among those on the NVIDIA card", () => {
+    const apps = [display(3, "Display 2", T4), display(1, "Display 1", T4), display(2, "Display 3", BASIC)];
+    expect(chooseApp(apps)).toMatchObject({ app: { id: 3 } });
+  });
+
+  it("is the first one listed on a PC with one graphics card, where no card is named", () => {
+    const apps = [display(2, "Display 2"), display(1, "Display 1")];
+    expect(chooseApp(apps)).toEqual({ app: apps[0], why: ": the first display MoonlightWeb lists" });
+  });
+
+  it("is on another real card when there is no NVIDIA one", () => {
+    const apps = [display(1, "Display 1", BASIC), display(2, "Display 2", "AMD Radeon RX 7800 XT")];
+    expect(chooseApp(apps)).toMatchObject({ app: { id: 2 } });
+  });
+
+  it("is never a card of MoonlightWeb's that is not a display of this PC", () => {
+    const apps = [VIRTUAL_CARD, LOCKED_CARD, OWNERS_APP, display(4, "Display 1", T4)];
+    expect(chooseApp(apps)).toMatchObject({ app: { id: 4 } });
+  });
+
+  it("is none, with no invitation made, when every display is drawn without a graphics card", async () => {
+    const stub = await moonlightWeb();
+    stub.apps = [display(1, "Display 1", BASIC), VIRTUAL_CARD];
+
+    await expect(new MoonlightWeb({ url: stub.url }).invite(session)).rejects.toThrow(
+      /no display is on a graphics card.*Display 1 \(Microsoft Basic Render Driver\)/,
+    );
+    expect(stub.minted).toBe(0);
+  });
+
+  it("is the app named in MOONLIGHTWEB_APP when one is, whatever the cards", async () => {
+    const stub = await moonlightWeb();
+    stub.apps = [display(1, "Display 1", BASIC), display(2, "Display 2", T4)];
+    const log: string[] = [];
+    await new MoonlightWeb({ url: stub.url, app: "display 1", log: (line) => log.push(line) }).invite(session);
+
+    expect(stub.slot.app).toBe(1);
+    expect(log[0]).toMatch(/buyers get "Display 1", named in MOONLIGHTWEB_APP/);
+  });
+
+  it("is Sunshine's Desktop on a host that lists apps, not displays", () => {
+    const apps = [
+      { id: 1093255277, name: "Steam Big Picture" },
+      { id: 881448767, name: "Desktop" },
+    ];
+    expect(chooseApp(apps)).toEqual({ app: apps[1], why: ": the host's Desktop app" });
+    expect(chooseApp([apps[0]!])).toEqual({
+      problem: expect.stringMatching(/no display and no app "Desktop".*Steam Big Picture.*MOONLIGHTWEB_APP/),
+    });
+  });
+});
+
+describe("which app buyers get on a Steam-only machine", () => {
+  const BIG_PICTURE = { id: 1101, name: "Steam Big Picture", device: { os: "windows", display: "unknown", screen: "primary" } };
+
+  it("is Steam Big Picture when MoonlightWeb lists it", async () => {
+    const stub = await moonlightWeb();
+    stub.apps = [display(1, "Display 1", BASIC), display(2, "Display 2", T4), BIG_PICTURE];
+    const log: string[] = [];
+    await new MoonlightWeb({ url: stub.url, prefer: "Steam Big Picture", log: (line) => log.push(line) }).invite(session);
+
+    expect(stub.slot.app).toBe(1101);
+    expect(log[0]).toMatch(/buyers get "Steam Big Picture": this machine is Steam only/);
+  });
+
+  it("is the display on the graphics card when there is no such app: Steam is that account's whole screen", () => {
+    const apps = [display(1, "Display 1", BASIC), display(2, "Display 2", T4)];
+    expect(chooseApp(apps, undefined, "Steam Big Picture")).toMatchObject({ app: { id: 2 }, why: ` on ${T4}` });
+  });
+
+  it("still gives way to an app named in MOONLIGHTWEB_APP", () => {
+    const apps = [display(2, "Display 2", T4), BIG_PICTURE];
+    expect(chooseApp(apps, "Display 2", "Steam Big Picture")).toMatchObject({ app: { id: 2 } });
   });
 });

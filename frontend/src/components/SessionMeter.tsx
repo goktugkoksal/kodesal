@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import * as api from "@/client/api";
+import { startReceipts, type ReceiptFeed } from "@/client/receipt-feed";
 import { readSessionKey, type StoredSessionKey } from "@/client/session-key";
 import { loadLibrary } from "@/client/wallet";
 import { Pairing } from "@/components/Pairing";
@@ -29,9 +30,14 @@ const when = (ms: number) =>
  * The running session: a clock, the amount spent, and one signed receipt per
  * billed minute. The clock starts when the buyer is on the machine (their
  * stream runs in the browser, or their Moonlight device is paired), not when
- * the lock lands: time spent connecting is free. Receipts are signed here
- * with the session key this browser kept at lock time, then handed to the
- * backend for the seller to claim with.
+ * the lock lands: time spent connecting is free. Receipts are signed with the
+ * session key this browser kept at lock time, then handed to the backend for
+ * the seller to claim with.
+ *
+ * Nothing that must happen on time is done by this component: the buyer
+ * plays in another tab, and a browser holds back the timers of a page in the
+ * background. The receipts and the look at the session run in a Web Worker
+ * (client/receipts.ts); the timers here only repaint.
  */
 export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }: Props) {
   const [session, setSession] = useState<Session | undefined>(initial?.session);
@@ -44,21 +50,55 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   const [, repaint] = useState(0);
   // The server's clock minus this one's, so the meter and the backend agree.
   const skew = useRef(0);
-  const busy = useRef(false);
-  const retryAt = useRef(0);
+  const latest = useRef(initial);
+  const feed = useRef<ReceiptFeed>(undefined);
   const serverNow = useCallback(() => Date.now() + skew.current, []);
 
-  const take = useCallback((answer: api.SessionAnswer) => {
+  /** Show news of the session, unless something newer is already shown. */
+  const show = useCallback((answer: api.SessionAnswer) => {
+    if (latest.current !== undefined && answer.now < latest.current.now) return;
+    latest.current = answer;
     skew.current = answer.now - Date.now();
     setSession(answer.session);
     setEvents(answer.events);
     setPinSubmittedAt(answer.pinSubmittedAt);
   }, []);
 
+  /** News this page fetched itself: shown, and passed on to the receipt worker. */
+  const take = useCallback(
+    (answer: api.SessionAnswer) => {
+      show(answer);
+      feed.current?.take(answer);
+    },
+    [show],
+  );
+
   useEffect(() => {
     if (initial) skew.current = initial.now - Date.now();
     setKey(readSessionKey(lockTxHash) ?? "missing");
   }, [initial, lockTxHash]);
+
+  // The receipt worker: signs and sends a receipt for every minute, follows
+  // what the seller's agent reports, and ends the session at the last minute.
+  useEffect(() => {
+    if (key === undefined) return;
+    let stopped = false;
+    const secretKey = typeof key === "object" ? key.secretKey : undefined;
+    void (async () => {
+      const endSignature =
+        secretKey === undefined ? undefined : (await loadLibrary()).signEnd(secretKey, lockTxHash);
+      if (stopped) return;
+      feed.current = startReceipts(
+        { lockTxHash, minuteMs, secretKey, endSignature, initial: latest.current },
+        { answer: show, problem: setReceiptProblem },
+      );
+    })();
+    return () => {
+      stopped = true;
+      feed.current?.stop();
+      feed.current = undefined;
+    };
+  }, [key, lockTxHash, minuteMs, show]);
 
   // Until the lock is in a block the backend cannot see the escrow: ask again.
   useEffect(() => {
@@ -122,55 +162,18 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
     [deliver, key, take],
   );
 
-  // The meter: repaint four times a second; whenever another minute is
-  // complete, sign its receipt; at the last minute, end.
-  useEffect(() => {
-    if (!active || session === undefined || session.pairedAt === null) return;
-    const from = session.pairedAt;
-    const timer = setInterval(() => {
-      repaint((n) => n + 1);
-      const now = Date.now() + skew.current;
-      const minutes = Math.min(Math.max(0, Math.floor((now - from) / minuteMs)), session.maxMinutes);
-      if (busy.current || Date.now() < retryAt.current) return;
-      if (typeof key === "object" && minutes > session.minutes) {
-        busy.current = true;
-        deliver(minutes, key.secretKey, session)
-          .then(() => setReceiptProblem(undefined))
-          .catch((cause: Error) => {
-            retryAt.current = Date.now() + 5_000;
-            setReceiptProblem(`The receipt for minute ${minutes} was not delivered (${cause.message}). Trying again.`);
-          })
-          .finally(() => {
-            busy.current = false;
-          });
-      } else if (typeof key === "object" && minutes >= session.maxMinutes) {
-        busy.current = true;
-        end(session, minutes).finally(() => {
-          busy.current = false;
-        });
-      }
-    }, 250);
-    return () => clearInterval(timer);
-  }, [active, session, key, minuteMs, deliver, end]);
-
-  // While it runs, hear what the seller's agent reports (accepted, paired,
-  // ended). Skipped while a receipt is on its way, whose answer is newer.
+  // Only the picture: repaint four times a second while the session runs,
+  // and at once when the tab comes back to the front.
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => {
-      if (!busy.current) api.fetchSession(lockTxHash).then(take, () => undefined);
-    }, 3_000);
-    return () => clearInterval(timer);
-  }, [active, lockTxHash, take]);
-
-  // Once ended, watch for the claim and for the escrow to be spent on-chain.
-  useEffect(() => {
-    if (session?.status !== "ended") return;
-    const timer = setInterval(() => {
-      api.fetchSession(lockTxHash, true).then(take, () => undefined);
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [session?.status, lockTxHash, take]);
+    const paint = () => repaint((n) => n + 1);
+    const timer = setInterval(paint, 250);
+    document.addEventListener("visibilitychange", paint);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", paint);
+    };
+  }, [active]);
 
   const lockLink = (
     <a href={explorerTx(network, lockTxHash)} target="_blank" rel="noreferrer" className="mono">
@@ -289,6 +292,13 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
                 : session.minutes === 0
                   ? `First receipt in ${clock(intoMinute)}.`
                   : `Receipt for minute ${session.minutes} signed and delivered. Next in ${clock(intoMinute)}.`}
+          </p>
+        )}
+        {active && typeof key === "object" && (
+          <p className="meter-note keep-open">
+            Keep this page open while you play: it signs a receipt every minute, and the seller&apos;s
+            agent closes a session whose receipts stop. It can sit in a background tab; do not close
+            it or put the computer to sleep.
           </p>
         )}
         {minuteMs !== 60_000 && (

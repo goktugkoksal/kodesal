@@ -17,13 +17,14 @@ describe("the agent's settings", () => {
       settings: {
         backendUrl: "http://100.64.0.2:3000",
         buyerAccess: "moonlight",
-        moonlightWeb: { url: "https://localhost", app: "Desktop", host: undefined, publicUrl: undefined },
+        steamOnly: undefined,
+        moonlightWeb: { url: "https://localhost", app: undefined, host: undefined, publicUrl: undefined },
         sunshine: { url: "https://localhost:47990", user: "cafe", password: "secret" },
         streamHost: "100.64.0.9",
         marketUrl: "http://100.64.0.2:3000",
         listing: { city: undefined, country: undefined, steamDir: undefined },
         stateFile: ".agent-state.json",
-        timing: { intervalMs: 60_000, toleranceMs: 30_000, pairingMs: 300_000 },
+        timing: { intervalMs: 60_000, toleranceMs: 150_000, pairingMs: 300_000 },
         pollMs: 15_000,
       },
     });
@@ -53,6 +54,29 @@ describe("the agent's settings", () => {
         timing: { intervalMs: 10_000, toleranceMs: 5_000, pairingMs: 120_000 },
         pollMs: 2_000,
       },
+    });
+  });
+
+  it("know a Steam-only machine by the account that plays on it", () => {
+    const result = agentSettings({
+      ...complete,
+      STEAM_ONLY: "1",
+      STREAM_USER_SID: "S-1-5-21-111-222-333-1001",
+      STREAM_USER_PROFILE: "C:\\Users\\player",
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      settings: { steamOnly: { userSid: "S-1-5-21-111-222-333-1001", profileDir: "C:\\Users\\player" } },
+    });
+  });
+
+  it("refuse a Steam-only machine that does not say whose Steam to sign out", () => {
+    expect(agentSettings({ ...complete, STEAM_ONLY: "1" })).toMatchObject({
+      ok: false,
+      problems: [expect.stringMatching(/STEAM_ONLY needs STREAM_USER_SID and STREAM_USER_PROFILE/)],
+    });
+    expect(agentSettings({ ...complete, STEAM_ONLY: "1", STREAM_USER_SID: "Administrator", STREAM_USER_PROFILE: "C:\\Users\\a" })).toMatchObject({
+      ok: false,
     });
   });
 
@@ -100,7 +124,8 @@ describe("the agent's settings", () => {
         ok: true,
         settings: {
           buyerAccess: "browser",
-          moonlightWeb: { url: "https://localhost", app: "Desktop", host: undefined, publicUrl: undefined },
+          steamOnly: undefined,
+          moonlightWeb: { url: "https://localhost", app: undefined, host: undefined, publicUrl: undefined },
           streamHost: "",
         },
       });

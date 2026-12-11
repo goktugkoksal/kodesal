@@ -854,3 +854,34 @@ main {
 .seller-panel .button {
   width: 100%;
 }
+
+/* The seller page after a signed save: what happened, and where to see it. */
+.saved {
+  margin-top: 1.25rem;
+  padding: 1rem 1.25rem;
+  background: color-mix(in srgb, var(--teal) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--teal) 45%, var(--line));
+  border-left: 4px solid var(--teal);
+  border-radius: var(--radius);
+}
+
+.saved-title {
+  margin: 0 0 0.3rem;
+  font: 600 1.15rem/1.2 var(--display);
+  color: var(--teal);
+}
+
+.saved p {
+  margin: 0 0 0.8rem;
+}
+
+.saved + .terms {
+  margin-top: 1.5rem;
+}
+
+/* The session page's standing note about keeping it open. */
+.meter-note.keep-open {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  opacity: 0.85;
+}

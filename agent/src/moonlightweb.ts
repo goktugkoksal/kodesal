@@ -15,7 +15,7 @@ import type { PairResult } from "./sunshine.js";
 //
 //   GET  /api/health                         { version }
 //   GET  /api/hosts                          { hosts: [{ uuid, name, customName, pairState, isLocalHost }] }
-//   GET  /api/hosts/<uuid>/apps              { apps: [{ id, name }] }
+//   GET  /api/hosts/<uuid>/apps              { apps: [{ id, name, device? }] }
 //   POST /api/share/slots/2/permissions      { gamepad, keyboardMouse, hid }
 //   POST /api/share/slots/2/activate         { ttl_secs, host_uuid, app_id } -> { url, pin, permissions }
 //   GET  /api/share/status                   { slots: [{ slot, state, streaming }] }
@@ -40,6 +40,17 @@ import type { PairResult } from "./sunshine.js";
 //     The agent takes the shortest that covers the session and revokes the
 //     invitation itself when the session ends.
 
+// Which app. A host that is Sunshine lists Sunshine's apps. MoonlightWeb's own
+// capture of this PC lists its displays instead, one app each, the primary
+// first, named by Windows' number ("Display 1"). That number, and the app's
+// id, change when Windows renumbers its displays, so the agent names none:
+// before every invitation it reads the list and takes the display on the
+// graphics card that can encode. The list says of a display only the name of
+// its card (device.gpu, and only on a PC with more than one card;
+// NativeHostBackend.cpp, NativeCapabilitiesJson::displayGpu), so the choice
+// goes by that name: an NVIDIA card first, any other real card next, never
+// Windows' software renderer.
+
 /** The first of MoonlightWeb's four player slots; one session, one slot. */
 const SLOT = 2;
 const LIFETIMES_S = [3600, 4 * 3600, 8 * 3600, 24 * 3600, 48 * 3600];
@@ -49,13 +60,23 @@ const TIMEOUT_MS = 15_000;
 const STOP_TIMEOUT_MS = 45_000;
 
 type Json = Record<string, unknown>;
+export type App = {
+  id: number;
+  name: string;
+  /** What MoonlightWeb's own capture says of a display or of an owner's app. */
+  device?: { display?: string; gpu?: string; screen?: string };
+};
 type Host = { uuid: string; name: string; customName: string; pairState: string; isLocalHost: boolean };
 
 export type MoonlightWebOptions = {
   /** MoonlightWeb on this machine, e.g. https://localhost:8443 */
   url: string;
-  /** The name of the app buyers get, as Sunshine lists it. */
-  app: string;
+  /** The app buyers get, by name. Unset: the display on the graphics card, see chooseApp. */
+  app?: string;
+  /** An app to take when it is listed and none is named: "Steam Big Picture" on a Steam-only machine. */
+  prefer?: string;
+  /** Hears which app each invitation is for. */
+  log?: (line: string) => void;
   /** Which host, by name, when MoonlightWeb knows several. */
   host?: string;
   /** The address buyers reach MoonlightWeb at; its own link when unset. */
@@ -81,28 +102,24 @@ export class MoonlightWeb implements BuyerAccess {
     return typeof json.version === "string" ? json.version : "unknown";
   }
 
-  /** The host and app buyers are let into; throws when either is missing. */
-  async target(): Promise<{ host: Host; app: { id: number; name: string } }> {
+  /** The host and app buyers are let into, and why that app; throws when either is missing. */
+  async target(): Promise<{ host: Host; app: App; why: string }> {
     const { host, apps } = await this.apps();
-    const wanted = this.options.app.toLowerCase();
-    const app = apps.find((one) => String(one.name).toLowerCase() === wanted);
-    if (app === undefined) {
-      throw this.problem(
-        `host "${host.name}" has no app "${this.options.app}". It has: ${apps.map((one) => one.name).join(", ") || "none"}`,
-      );
-    }
-    return { host, app };
+    const choice = chooseApp(apps, this.options.app, this.options.prefer);
+    if ("problem" in choice) throw this.problem(`host "${host.name}": ${choice.problem}`);
+    return { host, ...choice };
   }
 
   /** The host buyers are let onto and every app it offers. */
-  async apps(): Promise<{ host: Host; apps: { id: number; name: string }[] }> {
+  async apps(): Promise<{ host: Host; apps: App[] }> {
     const host = await this.host();
     const json = await this.call("GET", `/api/hosts/${encodeURIComponent(host.uuid)}/apps`);
-    return { host, apps: (Array.isArray(json.apps) ? json.apps : []) as { id: number; name: string }[] };
+    return { host, apps: (Array.isArray(json.apps) ? json.apps : []) as App[] };
   }
 
   async invite(session: { session: string; minutes: number }): Promise<Invite> {
-    const { host, app } = await this.target();
+    const { host, app, why } = await this.target();
+    this.options.log?.(`${session.session.slice(0, 8)}: buyers get "${app.name}"${why}`);
     // An invitation is minted with the permissions its slot remembers, so
     // they are set first: it never exists with any others.
     await this.call("POST", `/api/share/slots/${SLOT}/permissions`, KEYBOARD_AND_MOUSE);
@@ -232,6 +249,59 @@ export class MoonlightWeb implements BuyerAccess {
       request.end(payload);
     });
   }
+}
+
+const SOFTWARE_RENDERER = /basic render|basic display|software|warp|llvmpipe/i;
+/** MoonlightWeb numbers a display's app below 1000; its own cards and the owner's apps above. */
+const DISPLAY_IDS_END = 1000;
+
+/**
+ * The app an invitation is for, with the reason as the log puts it after the
+ * app's name, or the problem when there is none to take.
+ *
+ * `named` (MOONLIGHTWEB_APP) is taken as it is; then `prefer`, if such an app
+ * is listed. Otherwise: of this PC's
+ * displays, the first listed (MoonlightWeb lists the primary first) on an
+ * NVIDIA card, else on any card that is not Windows' software renderer; where
+ * no card is named there is only one, and the first display is taken. A host
+ * that lists no displays is Sunshine, and its "Desktop" is taken.
+ */
+export function chooseApp(
+  apps: App[],
+  named?: string,
+  prefer?: string,
+): { app: App; why: string } | { problem: string } {
+  const listed = apps.map((app) => app.name).join(", ") || "none";
+  if (named !== undefined && named !== "") {
+    const app = apps.find((one) => String(one.name).toLowerCase() === named.toLowerCase());
+    return app !== undefined
+      ? { app, why: ", named in MOONLIGHTWEB_APP" }
+      : { problem: `there is no app "${named}". It has: ${listed}` };
+  }
+  if (prefer !== undefined) {
+    const app = apps.find((one) => String(one.name).toLowerCase() === prefer.toLowerCase());
+    if (app !== undefined) return { app, why: ": this machine is Steam only" };
+  }
+  const displays = apps.filter(
+    (app) => app.device !== undefined && app.device.screen === undefined && app.id > 0 && app.id < DISPLAY_IDS_END,
+  );
+  if (displays.length === 0) {
+    const desktop = apps.find((app) => app.device === undefined && String(app.name).toLowerCase() === "desktop");
+    return desktop !== undefined
+      ? { app: desktop, why: ": the host's Desktop app" }
+      : { problem: `it has no display and no app "Desktop". It has: ${listed}. Name one in MOONLIGHTWEB_APP` };
+  }
+  const cardOf = (app: App) => (typeof app.device?.gpu === "string" ? app.device.gpu : "");
+  if (displays.every((app) => cardOf(app) === "")) {
+    return { app: displays[0]!, why: ": the first display MoonlightWeb lists" };
+  }
+  const real = displays.filter((app) => cardOf(app) !== "" && !SOFTWARE_RENDERER.test(cardOf(app)));
+  const app = real.find((one) => /nvidia/i.test(cardOf(one))) ?? real[0];
+  if (app === undefined) {
+    const each = displays.map((one) => `${one.name} (${cardOf(one) || "no card named"})`).join(", ");
+    return { problem: `no display is on a graphics card that can encode a stream: ${each}` };
+  }
+  return { app, why: ` on ${cardOf(app)}` };
 }
 
 /** The invitation's token: MoonlightWeb writes links as …/p/<token> or …#t=<token>. */

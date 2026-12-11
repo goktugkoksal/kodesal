@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  durationChoices,
   ada,
   clock,
   duration,
@@ -119,5 +120,25 @@ describe("a seller's hours and price", () => {
     expect(perMinute(12)).toBe(200_000);
     expect(perMinute(1)).toBe(16_667);
     expect(perMinute(0.6)).toBe(10_000);
+  });
+});
+
+describe("the durations a station offers", () => {
+  it("go up to the listing's longest rental", () => {
+    expect(durationChoices(480)).toEqual([15, 30, 60, 120, 180, 240, 360, 480]);
+    expect(durationChoices(1440).at(-1)).toBe(1440);
+  });
+
+  it("end with the longest rental itself when it is not a round step", () => {
+    expect(durationChoices(300)).toEqual([15, 30, 60, 120, 180, 240, 300]);
+    expect(durationChoices(45)).toEqual([15, 30, 45]);
+  });
+
+  it("are the one longest rental when it is shorter than every step", () => {
+    expect(durationChoices(10)).toEqual([10]);
+  });
+
+  it("stay as they were for a four-hour listing", () => {
+    expect(durationChoices(240)).toEqual([15, 30, 60, 120, 180, 240]);
   });
 });

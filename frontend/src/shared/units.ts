@@ -90,3 +90,14 @@ export function explorerTx(network: string, txHash: string): string {
   const host = network === "mainnet" ? "cardanoscan.io" : `${network}.cardanoscan.io`;
   return `https://${host}/transaction/${txHash}`;
 }
+
+const DURATION_STEPS = [15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
+
+/**
+ * The durations a buyer can pick for a station, in minutes: the usual steps
+ * up to the listing's longest rental, and that longest rental itself.
+ */
+export function durationChoices(maxMinutes: number): number[] {
+  const steps = DURATION_STEPS.filter((minutes) => minutes < maxMinutes);
+  return [...steps, maxMinutes];
+}

@@ -19,10 +19,13 @@
       6. Windows settings the stream needs (see the notes on each below)
       7. a check of everything, and the link of the seller page
 
+    The account it is first run in is remembered as the one buyers play in.
+    Run later from another administrator account, it updates the project and
+    the agent and applies the account's settings to that same account.
+
     Everything it does is written to C:\ProgramData\kodesal\setup.log. No
-    secret is printed or logged: the provider key and the auto-logon password
-    are typed hidden, and the agent's key is generated on this PC and shown to
-    nobody.
+    secret is printed or logged: passwords are typed hidden, and the agent's
+    key is generated on this PC and shown to nobody.
 
 .PARAMETER BackendUrl
     Where the marketplace runs, as this PC reaches it, e.g. http://100.64.0.2:3000
@@ -38,6 +41,27 @@
 
 .PARAMETER TailscaleOnly
     Let MoonlightWeb be reached only from Tailscale addresses (100.64.0.0/10).
+
+.PARAMETER SteamOnly
+    Make the account buyers play in a Steam machine: Steam Big Picture takes
+    the place of the desktop (no taskbar, no Start menu), Task Manager, the
+    Run dialog, the command prompt, PowerShell and the registry editor are
+    switched off for that account, and the agent signs every buyer out of
+    Steam when their session ends. Stays on in later runs until
+    -RestoreDesktop. Use -AdminUser with it: the PC is then looked after from
+    that other account.
+
+.PARAMETER RestoreDesktop
+    Undo -SteamOnly: the account gets its desktop back.
+
+.PARAMETER AdminUser
+    The name of a separate administrator account for looking after the PC. It
+    is created when it does not exist; its password is asked for, hidden.
+
+.PARAMETER NonInteractive
+    Never ask: used by the installer. Passwords are then taken from the
+    environment variables KODESAL_AUTOLOGON_PASSWORD and KODESAL_ADMIN_PASSWORD,
+    and a step that would need somebody at the keyboard stops with a message.
 
 .PARAMETER DryRun
     Change nothing: say for every step whether it is done, or what would be done.
@@ -57,6 +81,10 @@ param(
     [string]$Branch = 'main',
     [switch]$AutoLogon,
     [switch]$TailscaleOnly,
+    [switch]$SteamOnly,
+    [switch]$RestoreDesktop,
+    [string]$AdminUser,
+    [switch]$NonInteractive,
     [switch]$DryRun
 )
 
@@ -95,12 +123,20 @@ $AgentDir = Join-Path $InstallDir 'agent'
 $OffChainDir = Join-Path $InstallDir 'off-chain'
 $AgentEnv = Join-Path $AgentDir '.env.local'
 
+$StreamAccountFile = Join-Path $DataDir 'streamed-account.txt'
+# Readable by the account that plays, which the log folder is not.
+$KioskDir = Join-Path $env:ProgramFiles 'Kodesal'
+$SteamShell = Join-Path $KioskDir 'steam-shell.vbs'
+$AdministratorsSid = 'S-1-5-32-544'
+
 $TailscaleRange = '100.64.0.0/10'
 $PolicyKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 $WinlogonKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 
 $script:StepNumber = 0
 $script:RebootNeeded = $false
+$script:Stream = $null
+$script:Kiosk = $false
 $script:Warnings = New-Object System.Collections.Generic.List[string]
 
 # --- Pure helpers ---------------------------------------------------------------
@@ -118,17 +154,62 @@ function Get-UacPolicyValues {
 
 function Get-AutoLogonValues {
     param(
-        [Parameter(Mandatory = $true)][string]$UserName,
+        [Parameter(Mandatory = $true)][string]$Account,
         [Parameter(Mandatory = $true)][string]$Domain,
-        [Parameter(Mandatory = $true)][string]$Password
+        [Parameter(Mandatory = $true)][string]$Secret
     )
     # The values Winlogon reads to log an account in at start. All strings.
     return [ordered]@{
         AutoAdminLogon    = '1'
-        DefaultUserName   = $UserName
+        DefaultUserName   = $Account
         DefaultDomainName = $Domain
-        DefaultPassword   = $Password
+        DefaultPassword   = $Secret
     }
+}
+
+function Get-SteamShellScript {
+    param([Parameter(Mandatory = $true)][string]$SteamExe)
+    # The account's shell in place of Explorer: Steam in Big Picture, started
+    # again whenever it exits. VBScript, run by wscript.exe, because it shows
+    # no window and is not one of the programs the account is denied.
+    $quoted = $SteamExe.Replace('"', '')
+    $lines = @(
+        "' Virtual Internet Cafe: Steam Big Picture as this account's shell.",
+        'Set shell = CreateObject("WScript.Shell")',
+        'Do',
+        "    shell.Run `"`"`"$quoted`"`" -bigpicture`", 1, True",
+        '    WScript.Sleep 3000',
+        'Loop'
+    )
+    return ($lines -join "`r`n") + "`r`n"
+}
+
+function Get-SteamShellCommand {
+    param([Parameter(Mandatory = $true)][string]$ScriptPath)
+    return "wscript.exe `"$ScriptPath`""
+}
+
+function Get-KioskPolicyValues {
+    # What is switched off for the account that plays, as registry values
+    # under that account's own hive. Ordinary ways out of Steam, not a
+    # sandbox: a program Steam itself starts is not held by these.
+    $system = 'Software\Microsoft\Windows\CurrentVersion\Policies\System'
+    $explorer = 'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+    $values = @(
+        @{ Path = $system; Name = 'DisableTaskMgr'; Value = 1; Type = 'DWord' },
+        @{ Path = $system; Name = 'DisableRegistryTools'; Value = 1; Type = 'DWord' },
+        # 2: no command prompt, but batch files (game launchers use them) still run.
+        @{ Path = 'Software\Policies\Microsoft\Windows\System'; Name = 'DisableCMD'; Value = 2; Type = 'DWord' },
+        @{ Path = $explorer; Name = 'NoRun'; Value = 1; Type = 'DWord' },
+        @{ Path = $explorer; Name = 'NoWinKeys'; Value = 1; Type = 'DWord' },
+        @{ Path = $explorer; Name = 'DisallowRun'; Value = 1; Type = 'DWord' }
+    )
+    $number = 0
+    foreach ($program in @('powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'cmd.exe', 'regedit.exe', 'taskmgr.exe', 'mmc.exe', 'wt.exe')) {
+        $number++
+        $values += @{ Path = "$explorer\DisallowRun"; Name = "$number"; Value = $program; Type = 'String' }
+    }
+    return $values
 }
 
 function Test-BuiltInAdministratorSid {
@@ -151,17 +232,39 @@ function Get-AgentRunnerContent {
     param(
         [Parameter(Mandatory = $true)][string]$NodeExe,
         [Parameter(Mandatory = $true)][string]$AgentDirectory,
-        [Parameter(Mandatory = $true)][string]$LogFile
+        [Parameter(Mandatory = $true)][string]$LogFile,
+        [System.Collections.IDictionary]$Environment = @{}
     )
     # What the background task runs: the agent, with everything it prints
     # appended to the log. A log over 10 MB is set aside once, as agent.log.1.
-    $lines = @(
-        '@echo off',
+    # Settings this script owns go in as environment variables, sorted by
+    # name; they win over agent\.env.local, which is never touched.
+    $lines = @('@echo off')
+    foreach ($name in @($Environment.Keys | Sort-Object)) {
+        $lines += "set `"$name=$($Environment[$name])`""
+    }
+    $lines += @(
         "cd /d `"$AgentDirectory`"",
         "for %%F in (`"$LogFile`") do if %%~zF GTR 10485760 move /y `"$LogFile`" `"$LogFile.1`" >nul",
         "`"$NodeExe`" `"node_modules\tsx\dist\cli.mjs`" src\main.ts >> `"$LogFile`" 2>&1"
     )
     return ($lines -join "`r`n") + "`r`n"
+}
+
+function Test-BuildCurrent {
+    param(
+        [string]$BuiltCommit,
+        [string]$HeadCommit,
+        [string[]]$Present = @()
+    )
+    # True only when the last build was made from the commit checked out now
+    # and what it made is still there.
+    if ([string]::IsNullOrWhiteSpace($HeadCommit)) { return $false }
+    if ("$BuiltCommit".Trim() -ne $HeadCommit.Trim()) { return $false }
+    foreach ($path in $Present) {
+        if (-not (Test-Path $path)) { return $false }
+    }
+    return $true
 }
 
 function Get-HttpsPort {
@@ -260,12 +363,94 @@ function Update-PathFromRegistry {
     $env:Path = (@($machine, $user) | Where-Object { $_ }) -join ';'
 }
 
-function Read-Hidden {
-    param([string]$Prompt)
-    $secure = Read-Host -Prompt $Prompt -AsSecureString
-    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+function ConvertTo-PlainText {
+    param([Security.SecureString]$Secure)
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
     try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+}
+
+function Read-Secret {
+    # A password, never shown: from the named environment variable when the
+    # installer put it there (it is removed from the environment at once),
+    # else typed hidden. Returns a SecureString.
+    param(
+        [Parameter(Mandatory = $true)][string]$Prompt,
+        [Parameter(Mandatory = $true)][string]$EnvName
+    )
+    $given = [Environment]::GetEnvironmentVariable($EnvName, 'Process')
+    if (-not [string]::IsNullOrEmpty($given)) {
+        [Environment]::SetEnvironmentVariable($EnvName, $null, 'Process')
+        $secure = New-Object Security.SecureString
+        foreach ($char in $given.ToCharArray()) { $secure.AppendChar($char) }
+        $given = $null
+        return $secure
+    }
+    if ($NonInteractive) { throw "$Prompt was not given." }
+    return (Read-Host -Prompt "  $Prompt (hidden)" -AsSecureString)
+}
+
+function Wait-ForUser {
+    # Something only a person can do. Without one at the keyboard, stop.
+    param([Parameter(Mandatory = $true)][string]$Message)
+    if ($NonInteractive) { throw $Message }
+    Write-Host ''
+    Write-Host "  $Message"
+    [void](Read-Host '  Press Enter when that is done')
+}
+
+function Set-RegValue {
+    param([string]$Path, [string]$Name, $Value, [string]$Type)
+    if (-not (Test-Path $Path)) { [void](New-Item -Path $Path -Force) }
+    Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type $Type
+}
+
+function Test-RegValue {
+    param([string]$Path, [string]$Name, $Value)
+    if (-not (Test-Path $Path)) { return $false }
+    $item = Get-ItemProperty -Path $Path
+    $property = $item.PSObject.Properties[$Name]
+    return ($null -ne $property -and "$($property.Value)" -eq "$Value")
+}
+
+function Get-StreamAccount {
+    # The Windows account buyers play in: the one this script was first run
+    # in, written down so that later runs from another account still mean it.
+    $current = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $sid = $current.User.Value
+    if (Test-Path $StreamAccountFile) {
+        $recorded = ([IO.File]::ReadAllText($StreamAccountFile)).Trim()
+        if ($recorded -match '^S-1-5-21(-\d+){4}$') { $sid = $recorded }
+    }
+    $account = (New-Object Security.Principal.SecurityIdentifier($sid)).Translate([Security.Principal.NTAccount]).Value
+    $parts = $account.Split('\')
+    $profilePath = ''
+    $profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+    if (Test-Path $profileKey) { $profilePath = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty $profileKey).ProfileImagePath) }
+    return @{
+        Sid       = $sid
+        Account   = $account
+        Domain    = $parts[0]
+        User      = $parts[$parts.Length - 1]
+        Profile   = $profilePath
+        Hive      = "Registry::HKEY_USERS\$sid"
+        IsCurrent = ($sid -eq $current.User.Value)
+    }
+}
+
+function Find-SteamExe {
+    $candidates = @()
+    $steamKey = Join-Path $script:Stream.Hive 'Software\Valve\Steam'
+    if (Test-Path $steamKey) {
+        $property = (Get-ItemProperty $steamKey).PSObject.Properties['SteamExe']
+        if ($null -ne $property) { $candidates += "$($property.Value)".Replace('/', '\') }
+    }
+    $candidates += (Join-Path ${env:ProgramFiles(x86)} 'Steam\steam.exe')
+    $candidates += (Join-Path $env:ProgramFiles 'Steam\steam.exe')
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+    }
+    return $null
 }
 
 function Test-MoonlightWebAnswers {
@@ -302,10 +487,7 @@ function Install-WithWinget {
         }
     }
     while (-not (Test-Command $Command)) {
-        Write-Host ''
-        Write-Host "  $Name is needed and could not be installed automatically."
-        Write-Host "  Install it from $Link (default options), then come back here."
-        [void](Read-Host '  Press Enter when it is installed')
+        Wait-ForUser "$Name is needed and could not be installed automatically. Install it from $Link (default options)."
         Update-PathFromRegistry
     }
 }
@@ -326,6 +508,9 @@ function Step-Prerequisites {
 function Step-MoonlightWeb {
     Invoke-Step -Name "MoonlightWeb $MoonlightWebVersion" -Done { Test-Path $MoonlightWebExe } `
         -Plan 'download the pinned installer, verify its SHA-256 and install it silently' -Do {
+        if (-not $script:Stream.IsCurrent) {
+            throw "MoonlightWeb streams the account it is installed from. Log in as $($script:Stream.Account) and run this there once."
+        }
         $architecture = $env:PROCESSOR_ARCHITECTURE
         if (-not $MoonlightWebInstallers.ContainsKey($architecture)) {
             throw "MoonlightWeb has no installer for this processor ($architecture)."
@@ -345,13 +530,13 @@ function Step-MoonlightWeb {
         $process = Start-Process -FilePath $target -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
         if ($process.ExitCode -ne 0 -or -not (Test-Path $MoonlightWebExe)) {
             Write-Log "      The silent install did not finish (exit code $($process.ExitCode)). Opening the installer."
-            Start-Process -FilePath $target
-            [void](Read-Host '  Go through the MoonlightWeb installer, then press Enter here')
+            if (-not $NonInteractive) { Start-Process -FilePath $target }
+            Wait-ForUser "MoonlightWeb could not be installed silently. Go through its installer ($target)."
         }
         if (-not (Test-Path $MoonlightWebExe)) { throw "MoonlightWeb is not installed at $MoonlightWebExe." }
     }
 
-    Invoke-Step -Name 'MoonlightWeb is running' -Done { Test-MoonlightWebAnswers } `
+    Invoke-Step -Name 'MoonlightWeb is running' -Done { (Test-MoonlightWebAnswers) -or (-not $script:Stream.IsCurrent) } `
         -Plan 'start it through its own logon task and wait for it to answer on https://localhost' -Do {
         # Through its task, so that it runs as the logged-in user without
         # administrator rights, the way it starts at every logon.
@@ -370,7 +555,6 @@ function Step-Repository {
         Assert-Tool 'git clone' (Invoke-Tool -Exe 'git' -Arguments @('clone', '--branch', $Branch, $RepoUrl, $InstallDir))
     }
 
-    $script:Updated = $false
     Invoke-Step -Name 'Project is up to date' -Done {
         if (-not (Test-Path (Join-Path $InstallDir '.git'))) { return $false }
         [void](Invoke-Tool -Exe 'git' -Arguments @('-C', $InstallDir, 'fetch', '--quiet', 'origin', $Branch))
@@ -382,41 +566,41 @@ function Step-Repository {
         if ($code -ne 0) {
             Add-Warning "git pull did not go through (local changes in $InstallDir?). Continuing with the code that is there."
         }
-        else { $script:Updated = $true }
     }
 
-    Invoke-Step -Name 'Off-chain library is built' -Done {
-        (-not $script:Updated) -and (Test-Path (Join-Path $OffChainDir 'dist\index.js')) -and (Test-Path (Join-Path $OffChainDir 'node_modules'))
-    } -Plan 'npm install and npm run build in off-chain' -Do {
+    # Built means: built from the commit that is checked out now. The commit of
+    # the last build is written down, so new code is always installed and built
+    # again, whether this script pulled it or somebody did by hand.
+    $stamp = Join-Path $InstallDir '.git\kodesal-built'
+    Invoke-Step -Name 'Dependencies installed and off-chain library built for this version' -Done {
+        if (-not (Test-Path $stamp)) { return $false }
+        $head = "$(& git -C $InstallDir rev-parse HEAD)".Trim()
+        return (Test-BuildCurrent -BuiltCommit ([IO.File]::ReadAllText($stamp)) -HeadCommit $head `
+                -Present @((Join-Path $OffChainDir 'dist\index.js'), (Join-Path $OffChainDir 'node_modules'), (Join-Path $AgentDir 'node_modules\tsx\dist\cli.mjs')))
+    } -Plan 'npm install and build in off-chain, npm install in agent' -Do {
+        # The stamp goes first: a build that stops halfway is not "built".
+        if (Test-Path $stamp) { Remove-Item $stamp -Force }
         Assert-Tool 'npm install (off-chain)' (Invoke-Tool -Exe 'npm.cmd' -Arguments @('install', '--no-fund', '--no-audit', '--loglevel=error') -WorkDir $OffChainDir)
         Assert-Tool 'npm run build (off-chain)' (Invoke-Tool -Exe 'npm.cmd' -Arguments @('run', '--silent', 'build') -WorkDir $OffChainDir)
-    }
-
-    Invoke-Step -Name 'Agent dependencies' -Done {
-        (-not $script:Updated) -and (Test-Path (Join-Path $AgentDir 'node_modules\tsx\dist\cli.mjs'))
-    } -Plan 'npm install in agent' -Do {
         Assert-Tool 'npm install (agent)' (Invoke-Tool -Exe 'npm.cmd' -Arguments @('install', '--no-fund', '--no-audit', '--loglevel=error') -WorkDir $AgentDir)
+        $head = "$(& git -C $InstallDir rev-parse HEAD)".Trim()
+        [IO.File]::WriteAllText($stamp, $head, (New-Object Text.ASCIIEncoding))
+        Write-Log "      Built from commit $head"
     }
 }
 
 function Step-AgentConfig {
     Invoke-Step -Name 'Agent settings and key (agent\.env.local)' -Done { Test-Path $AgentEnv } `
-        -Plan 'ask for the Demeter key (hidden), generate the agent''s key and write the settings' -Do {
+        -Plan 'generate the agent''s key and write its settings' -Do {
         if ([string]::IsNullOrWhiteSpace($BackendUrl)) { throw 'Give -BackendUrl: where the marketplace runs, e.g. http://100.64.0.2:3000' }
         if ([string]::IsNullOrWhiteSpace($PublicPlayUrl)) { throw 'Give -PublicPlayUrl: the address buyers reach this PC at, e.g. https://100.64.0.9' }
-        Write-Host ''
-        Write-Host '  The agent reads the chain through Demeter (https://demeter.run): create a'
-        Write-Host '  "Blockfrost RYO" port for Cardano preprod there and copy its API key.'
-        $providerKey = Read-Hidden '  Demeter API key (hidden)'
-        if ([string]::IsNullOrWhiteSpace($providerKey)) { throw 'No Demeter API key was given. Nothing was written.' }
 
-        # The agent writes its own file: it generates the key, takes these
-        # settings from the environment, and asks MoonlightWeb for the first
-        # display it offers (MOONLIGHTWEB_APP). The settings are handed over in
-        # the environment of that one command, never on a command line.
-        $names = @('DEMETER_API_KEY', 'BACKEND_URL', 'PUBLIC_PLAY_URL', 'BUYER_ACCESS', 'MOONLIGHTWEB_URL', 'MOONLIGHTWEB_HOST')
+        # The agent writes its own file: it generates the key and takes these
+        # settings from the environment of that one command. It needs no
+        # provider key: it reads the chain through the marketplace.
+        $names = @('BACKEND_URL', 'PUBLIC_PLAY_URL', 'BUYER_ACCESS', 'MOONLIGHTWEB_URL', 'MOONLIGHTWEB_HOST')
+        $code = 1
         try {
-            $env:DEMETER_API_KEY = $providerKey.Trim()
             $env:BACKEND_URL = $BackendUrl
             $env:PUBLIC_PLAY_URL = $PublicPlayUrl
             $env:BUYER_ACCESS = 'browser'
@@ -427,7 +611,6 @@ function Step-AgentConfig {
         }
         finally {
             foreach ($name in $names) { Remove-Item "Env:\$name" -ErrorAction SilentlyContinue }
-            $providerKey = $null
         }
         Assert-Tool 'The agent''s first set-up' $code
         if (-not (Test-Path $AgentEnv)) { throw "The agent did not write $AgentEnv." }
@@ -469,7 +652,15 @@ function Step-AgentService {
     $nodeCommand = Get-Command 'node' -ErrorAction SilentlyContinue
     $nodeExe = 'node.exe'
     if ($null -ne $nodeCommand) { $nodeExe = $nodeCommand.Source }
-    $runner = Get-AgentRunnerContent -NodeExe $nodeExe -AgentDirectory $AgentDir -LogFile $AgentLog
+    $agentEnvironment = @{}
+    if ($script:Kiosk) {
+        $agentEnvironment = @{
+            STEAM_ONLY          = '1'
+            STREAM_USER_SID     = $script:Stream.Sid
+            STREAM_USER_PROFILE = $script:Stream.Profile
+        }
+    }
+    $runner = Get-AgentRunnerContent -NodeExe $nodeExe -AgentDirectory $AgentDir -LogFile $AgentLog -Environment $agentEnvironment
 
     Invoke-Step -Name 'Agent start script' -Done {
         (Test-Path $AgentRunner) -and ([IO.File]::ReadAllText($AgentRunner) -eq $runner)
@@ -496,66 +687,62 @@ function Step-AgentService {
 }
 
 function Step-WindowsSettings {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $account = $identity.Name
-    Write-Log "      Buyers will play in this Windows account: $account (MoonlightWeb streams the account it was set up in)."
+    $stream = $script:Stream
+    Write-Log "      Buyers play in this Windows account: $($stream.Account) (MoonlightWeb streams the account it was set up in)."
 
     # MoonlightWeb holds a buyer's keyboard and mouse back while a window with
     # administrator rights has the focus. The built-in Administrator runs
     # everything that way, the desktop included, unless Admin Approval Mode
     # is on for it.
-    if (Test-BuiltInAdministratorSid -Sid $identity.User.Value) {
+    if (Test-BuiltInAdministratorSid -Sid $stream.Sid) {
         $wanted = Get-UacPolicyValues
         Invoke-Step -Name 'Built-in Administrator runs without administrator rights until asked' -Done {
-            $current = Get-ItemProperty -Path $PolicyKey
-            foreach ($name in $wanted.Keys) {
-                if ($null -eq $current.PSObject.Properties[$name] -or $current.$name -ne $wanted[$name]) { return $false }
+            foreach ($key in $wanted.Keys) {
+                if (-not (Test-RegValue -Path $PolicyKey -Name $key -Value $wanted[$key])) { return $false }
             }
             return $true
         } -Plan 'set EnableLUA=1, FilterAdministratorToken=1, ConsentPromptBehaviorAdmin=1 (a reboot applies it)' -Do {
-            foreach ($name in $wanted.Keys) {
-                Set-ItemProperty -Path $PolicyKey -Name $name -Value $wanted[$name] -Type DWord
+            foreach ($key in $wanted.Keys) {
+                Set-ItemProperty -Path $PolicyKey -Name $key -Value $wanted[$key] -Type DWord
             }
             $script:RebootNeeded = $true
         }
     }
     else {
-        Write-Log '      This is not the built-in Administrator account; its User Account Control settings are left alone.'
+        Write-Log '      That is not the built-in Administrator account; its User Account Control settings are left alone.'
     }
 
     if ($AutoLogon) {
-        $userName = $env:USERNAME
-        $domain = $env:USERDOMAIN
-        Invoke-Step -Name "Automatic logon of $userName at start-up" -Done {
+        Invoke-Step -Name "Automatic logon of $($stream.User) at start-up" -Done {
             $current = Get-ItemProperty -Path $WinlogonKey
-            $has = { param($name) $null -ne $current.PSObject.Properties[$name] }
-            return ((& $has 'AutoAdminLogon') -and $current.AutoAdminLogon -eq '1' -and
-                (& $has 'DefaultUserName') -and $current.DefaultUserName -eq $userName -and
-                (& $has 'DefaultPassword') -and $current.DefaultPassword -ne '')
-        } -Plan 'ask for the account''s password (hidden) and set Windows to log it in at start-up' -Do {
+            $password = $current.PSObject.Properties['DefaultPassword']
+            return ((Test-RegValue -Path $WinlogonKey -Name 'AutoAdminLogon' -Value '1') -and
+                (Test-RegValue -Path $WinlogonKey -Name 'DefaultUserName' -Value $stream.User) -and
+                $null -ne $password -and "$($password.Value)" -ne '')
+        } -Plan 'take the account''s password (hidden) and set Windows to log it in at start-up' -Do {
             $current = Get-ItemProperty -Path $WinlogonKey
-            if ($null -ne $current.PSObject.Properties['DefaultUserName'] -and $current.DefaultUserName -and $current.DefaultUserName -ne $userName) {
-                Write-Log "      Automatic logon was set for '$($current.DefaultUserName)'; it is replaced by '$userName'."
+            $before = $current.PSObject.Properties['DefaultUserName']
+            if ($null -ne $before -and "$($before.Value)" -ne '' -and "$($before.Value)" -ne $stream.User) {
+                Write-Log "      Automatic logon was set for '$($before.Value)'; it is replaced by '$($stream.User)'."
             }
-            $credential = Get-Credential -UserName $userName -Message "Password of $userName, for the automatic logon at start-up"
-            if ($null -eq $credential) { throw 'No password was given. Automatic logon was not changed.' }
-            $password = $credential.GetNetworkCredential().Password
+            $secret = ConvertTo-PlainText (Read-Secret -Prompt "Password of $($stream.User), for the automatic logon" -EnvName 'KODESAL_AUTOLOGON_PASSWORD')
+            if ([string]::IsNullOrEmpty($secret)) { throw 'No password was given. Automatic logon was not changed.' }
             $valid = $null
             try {
                 Add-Type -AssemblyName System.DirectoryServices.AccountManagement
                 $context = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
-                $valid = $context.ValidateCredentials($userName, $password)
+                $valid = $context.ValidateCredentials($stream.User, $secret)
             }
             catch { $valid = $null }
-            if ($valid -eq $false) { throw "That is not the password of $userName. Automatic logon was not changed." }
+            if ($valid -eq $false) { throw "That is not the password of $($stream.User). Automatic logon was not changed." }
             if ($null -eq $valid) { Add-Warning 'The password could not be checked on this machine; make sure it is right, or the PC will stop at the logon screen.' }
-            $values = Get-AutoLogonValues -UserName $userName -Domain $domain -Password $password
-            foreach ($name in $values.Keys) {
-                Set-ItemProperty -Path $WinlogonKey -Name $name -Value $values[$name] -Type String
+            $values = Get-AutoLogonValues -Account $stream.User -Domain $stream.Domain -Secret $secret
+            foreach ($key in $values.Keys) {
+                Set-ItemProperty -Path $WinlogonKey -Name $key -Value $values[$key] -Type String
             }
             # A count would switch automatic logon off again after that many starts.
             Remove-ItemProperty -Path $WinlogonKey -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
-            $password = $null
+            $secret = $null
             $script:RebootNeeded = $true
         }
     }
@@ -607,6 +794,112 @@ function Step-WindowsSettings {
         } -Plan "set the remote address of the rule '$MoonlightWebTask' to $TailscaleRange" -Do {
             Get-NetFirewallRule -DisplayName $MoonlightWebTask | Set-NetFirewallRule -RemoteAddress $TailscaleRange
         }
+    }
+}
+
+function Step-AdminUser {
+    if ([string]::IsNullOrWhiteSpace($AdminUser)) { return }
+    if ($AdminUser -eq $script:Stream.User) {
+        throw "-AdminUser must be another account than the one buyers play in ($($script:Stream.User))."
+    }
+    Invoke-Step -Name "Separate administrator account '$AdminUser'" -Done {
+        $user = Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue
+        if ($null -eq $user -or -not $user.Enabled) { return $false }
+        $members = @(Get-LocalGroupMember -SID $AdministratorsSid | ForEach-Object { $_.SID.Value })
+        return ($members -contains $user.SID.Value)
+    } -Plan 'create it if it is missing (its password is taken hidden) and make it an administrator' -Do {
+        $user = Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue
+        if ($null -eq $user) {
+            $secure = Read-Secret -Prompt "A password for the new administrator account $AdminUser" -EnvName 'KODESAL_ADMIN_PASSWORD'
+            if ($secure.Length -lt 8) { throw 'The administrator password must have at least 8 characters. No account was made.' }
+            [void](New-LocalUser -Name $AdminUser -Password $secure -PasswordNeverExpires `
+                    -Description 'Virtual Internet Cafe: looks after this PC. Buyers never use it.')
+            Write-Log "      Created the account $AdminUser."
+        }
+        elseif (-not $user.Enabled) { Enable-LocalUser -Name $AdminUser }
+        $members = @(Get-LocalGroupMember -SID $AdministratorsSid | ForEach-Object { $_.SID.Value })
+        $user = Get-LocalUser -Name $AdminUser
+        if (-not ($members -contains $user.SID.Value)) { Add-LocalGroupMember -SID $AdministratorsSid -Member $AdminUser }
+    }
+}
+
+function Step-Kiosk {
+    $stream = $script:Stream
+    $winlogon = Join-Path $stream.Hive 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $command = Get-SteamShellCommand -ScriptPath $SteamShell
+    $policies = Get-KioskPolicyValues
+
+    if ($RestoreDesktop) {
+        Invoke-Step -Name "Desktop of $($stream.User) restored" -Done {
+            if (-not (Test-Path $stream.Hive)) { return $true }
+            if (Test-RegValue -Path $winlogon -Name 'Shell' -Value $command) { return $false }
+            foreach ($policy in $policies) {
+                if (Test-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value) { return $false }
+            }
+            return $true
+        } -Plan 'remove the Steam shell and the Steam-only restrictions of that account (applies at its next logon)' -Do {
+            if (Test-RegValue -Path $winlogon -Name 'Shell' -Value $command) { Remove-ItemProperty -Path $winlogon -Name 'Shell' }
+            foreach ($policy in $policies) {
+                $key = Join-Path $stream.Hive $policy.Path
+                if (Test-RegValue -Path $key -Name $policy.Name -Value $policy.Value) { Remove-ItemProperty -Path $key -Name $policy.Name }
+            }
+            $script:RebootNeeded = $true
+        }
+        return
+    }
+    if (-not $script:Kiosk) { return }
+
+    if (-not (Test-Path $stream.Hive)) {
+        Add-Warning "The account $($stream.Account) is not logged in, so its Steam-only settings could not be read or set. Log it in and run this again."
+        return
+    }
+    if ([string]::IsNullOrWhiteSpace($AdminUser) -and $SteamOnly) {
+        Add-Warning 'Steam only leaves that account without a desktop. Give -AdminUser to have another account for looking after this PC.'
+    }
+
+    Invoke-Step -Name 'Steam' -Done { $null -ne (Find-SteamExe) } `
+        -Plan 'install Steam with winget (or ask for it to be installed by hand)' -Do {
+        if (Test-Command 'winget') {
+            [void](Invoke-Tool -Exe 'winget' -Arguments @(
+                    'install', '--id', 'Valve.Steam', '--exact', '--source', 'winget', '--silent',
+                    '--accept-package-agreements', '--accept-source-agreements'))
+        }
+        while ($null -eq (Find-SteamExe)) {
+            Wait-ForUser 'Steam is needed and could not be installed automatically. Install it from https://store.steampowered.com/about/'
+        }
+    }
+    $steamExe = Find-SteamExe
+    if ($null -eq $steamExe) {
+        # Only on a dry run: the step above would have installed it.
+        Write-Log '      Steam is not installed yet; the Steam-only settings follow once it is.'
+        return
+    }
+    $shellScript = Get-SteamShellScript -SteamExe $steamExe
+
+    Invoke-Step -Name 'Steam shell script' -Done {
+        (Test-Path $SteamShell) -and ([IO.File]::ReadAllText($SteamShell) -eq $shellScript)
+    } -Plan "write $SteamShell" -Do {
+        [void](New-Item -ItemType Directory -Path $KioskDir -Force)
+        [IO.File]::WriteAllText($SteamShell, $shellScript, (New-Object Text.ASCIIEncoding))
+    }
+
+    Invoke-Step -Name "Steam Big Picture in place of the desktop for $($stream.User)" -Done {
+        Test-RegValue -Path $winlogon -Name 'Shell' -Value $command
+    } -Plan 'set that account''s shell to Steam Big Picture (applies at its next logon)' -Do {
+        Set-RegValue -Path $winlogon -Name 'Shell' -Value $command -Type 'String'
+        $script:RebootNeeded = $true
+    }
+
+    Invoke-Step -Name "No Task Manager, Run dialog, command prompt, PowerShell or registry editor for $($stream.User)" -Done {
+        foreach ($policy in $policies) {
+            if (-not (Test-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value)) { return $false }
+        }
+        return $true
+    } -Plan 'set that account''s policies' -Do {
+        foreach ($policy in $policies) {
+            Set-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value -Type $policy.Type
+        }
+        $script:RebootNeeded = $true
     }
 }
 
@@ -666,10 +959,25 @@ function Invoke-Setup {
     Write-Log "Setting up this PC as a seller. Project folder: $InstallDir"
     if (-not $elevated) { Write-Log 'Not elevated: some checks may not see everything.' }
 
+    $script:Stream = Get-StreamAccount
+    if (-not $DryRun -and -not (Test-Path $StreamAccountFile)) {
+        [IO.File]::WriteAllText($StreamAccountFile, $script:Stream.Sid, (New-Object Text.ASCIIEncoding))
+    }
+    if (-not $script:Stream.IsCurrent) {
+        Write-Log "This is not the account buyers play in ($($script:Stream.Account)); that account's settings are applied to it from here."
+    }
+    if ($SteamOnly -and $RestoreDesktop) { throw 'Give -SteamOnly or -RestoreDesktop, not both.' }
+    # Steam only stays on once set, until -RestoreDesktop.
+    $shellKey = Join-Path $script:Stream.Hive 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $script:Kiosk = (-not $RestoreDesktop) -and
+        ($SteamOnly -or (Test-RegValue -Path $shellKey -Name 'Shell' -Value (Get-SteamShellCommand -ScriptPath $SteamShell)))
+
     Step-Prerequisites
     Step-MoonlightWeb
     Step-Repository
     Step-AgentConfig
+    Step-AdminUser
+    Step-Kiosk
     Step-AgentService
     Step-WindowsSettings
     Step-Finish
@@ -696,4 +1004,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Write-Log "STOPPED: $($_.Exception.Message)"
         exit 1
     }
+    # 3010 is Windows' own code for "done, restart needed"; the installer reads it.
+    if ($script:RebootNeeded) { exit 3010 }
+    exit 0
 }

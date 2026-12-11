@@ -24,11 +24,13 @@ import { MoonlightApp, type BuyerAccess } from "./access.js";
 import { Agent } from "./agent.js";
 import { HttpBackend } from "./backend.js";
 import type { Escrow } from "./checks.js";
-import { agentSettings } from "./config.js";
+import { agentSettings, type AgentSettings } from "./config.js";
 import { detectMachine, realSystem } from "./detect.js";
 import { firstSettings, withAgentKey } from "./keyfile.js";
 import { addressLovelace, fileState, ListingPublisher } from "./listing.js";
-import { MoonlightWeb } from "./moonlightweb.js";
+import { chooseApp, MoonlightWeb } from "./moonlightweb.js";
+import { usualSteamDirs } from "./steam.js";
+import { SteamSignOut, windowsSteamSystem, withSteamSignOut } from "./steamlogin.js";
 import { SunshineApi } from "./sunshine.js";
 
 // The Cafe Agent: runs on the seller's machine, next to Sunshine (and, when
@@ -60,7 +62,12 @@ async function setUp() {
   if (!hasBundledBlueprint()) {
     throw new Error("The off-chain library was built without a blueprint. Run `just build` at the top level.");
   }
-  const env = loadEnv(["../.env", ".env.local"], "AGENT_MNEMONIC");
+  // Without a provider key of its own (DEMETER_API_KEY) the agent reads the
+  // chain, and submits, through the marketplace backend's /api/chain.
+  const files = ["../.env", ".env.local"];
+  for (const file of files) if (existsSync(file)) loadDotenv({ path: file, override: false });
+  const backendChain = `${(process.env.BACKEND_URL ?? "").trim().replace(/\/+$/, "")}/api/chain`;
+  const env = loadEnv(files, "AGENT_MNEMONIC", /^https?:\/\//.test(backendChain) ? backendChain : undefined);
   const own = agentSettings();
   const problems = [
     ...(env.ok
@@ -135,6 +142,14 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
   say("Escrow address", contract.address);
   say("Agent address", address);
   say("Claim key", claimKey);
+  say(
+    "Chain",
+    process.env.INDEXER_URL?.trim()
+      ? "read from the local devnet"
+      : process.env.DEMETER_API_KEY?.trim()
+        ? "read through Demeter, with this agent's own key"
+        : `read through the marketplace backend, ${settings.backendUrl}/api/chain`,
+  );
   say("Seller", publisher.seller() ?? "none yet: `npm start onboard` prints the link that binds one");
   if (settings.buyerAccess === "moonlight") {
     say("Buyers use", `the Moonlight app, adding the host ${settings.streamHost}`);
@@ -187,21 +202,35 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
           return `${settings.sunshine.url}, version ${version}, ${clients.length} paired client(s)`;
         })
       : await attempt("MoonlightWeb", async () => {
-          const moonlightWeb = new MoonlightWeb(settings.moonlightWeb);
+          const moonlightWeb = new MoonlightWeb({ ...settings.moonlightWeb, prefer: settings.steamOnly && STEAM_APP });
           const version = await moonlightWeb.version();
-          const { host, app } = await moonlightWeb.target();
+          const { host, app, why } = await moonlightWeb.target();
           const busy = (await moonlightWeb.joined()) ? "; a guest is streaming right now" : "";
-          return `${settings.moonlightWeb.url}, version ${version}, buyers get "${app.name}" on host "${host.name}"${busy}`;
+          return `${settings.moonlightWeb.url}, version ${version}, host "${host.name}": buyers get "${app.name}"${why}${busy}`;
         }),
   ];
   if (results.includes(false)) process.exitCode = 1;
 }
 
+/** The app buyers get on a Steam-only machine, when MoonlightWeb lists one of that name. */
+const STEAM_APP = "Steam Big Picture";
+
+/** Where Steam is installed: STEAM_DIR, else the first usual place that exists. */
+function steamDir(settings: AgentSettings): string {
+  const usual = usualSteamDirs();
+  return settings.listing.steamDir ?? usual.find((dir) => existsSync(dir)) ?? usual[0]!;
+}
+
 async function serve({ settings, name, log, wallet, contract, address, claimKey, backend, publisher }: Setup) {
-  const access: BuyerAccess =
+  const reached: BuyerAccess =
     settings.buyerAccess === "moonlight"
       ? new MoonlightApp(new SunshineApi(settings.sunshine))
-      : new MoonlightWeb(settings.moonlightWeb);
+      : new MoonlightWeb({ ...settings.moonlightWeb, prefer: settings.steamOnly && STEAM_APP, log });
+  const access =
+    settings.steamOnly === undefined
+      ? reached
+      : withSteamSignOut(reached, new SteamSignOut(windowsSteamSystem, { ...settings.steamOnly, steamDir: steamDir(settings) }));
+  if (settings.steamOnly) log("Steam only: every buyer is signed out of Steam when their session ends.");
   log(`Cafe Agent on ${name}: claim key ${claimKey}, escrow address ${contract.address}`);
   log(
     settings.buyerAccess === "moonlight"
@@ -389,16 +418,17 @@ async function apps() {
   const moonlightWeb = new MoonlightWeb({
     url: process.env.MOONLIGHTWEB_URL?.trim() || "https://localhost",
     host: process.env.MOONLIGHTWEB_HOST?.trim() || undefined,
-    app: "",
   });
-  for (const app of (await moonlightWeb.apps()).apps) console.log(app.name);
+  const { apps: offered } = await moonlightWeb.apps();
+  for (const app of offered) console.log(app.device?.gpu ? `${app.name}  (${app.device.gpu})` : app.name);
+  const choice = chooseApp(offered, process.env.MOONLIGHTWEB_APP?.trim() || undefined);
+  console.log("problem" in choice ? `No app to invite buyers to: ${choice.problem}` : `Buyers get "${choice.app.name}"${choice.why}.`);
 }
 
 /**
  * First set-up on a machine: generate the agent's key and write .env.local
  * from the example, with the settings found in the environment
- * (DEMETER_API_KEY, BACKEND_URL, PUBLIC_PLAY_URL, MOONLIGHTWEB_...). Without
- * a MOONLIGHTWEB_APP, the first app MoonlightWeb offers is taken. Does
+ * (DEMETER_API_KEY, BACKEND_URL, PUBLIC_PLAY_URL, MOONLIGHTWEB_...). Does
  * nothing when the file exists: it holds the agent's only key.
  */
 async function init() {
@@ -412,22 +442,6 @@ async function init() {
   if (!isNetwork(network)) throw new Error(`CARDANO_NETWORK in ../.env is "${network}"`);
 
   const env: Record<string, string | undefined> = { ...process.env };
-  if (!env.MOONLIGHTWEB_APP?.trim() && env.BUYER_ACCESS?.trim() !== "moonlight") {
-    try {
-      const moonlightWeb = new MoonlightWeb({
-        url: env.MOONLIGHTWEB_URL?.trim() || "https://localhost",
-        host: env.MOONLIGHTWEB_HOST?.trim() || undefined,
-        app: "",
-      });
-      const first = (await moonlightWeb.apps()).apps[0]?.name;
-      if (first === undefined) throw new Error("MoonlightWeb offers no app on this machine yet");
-      env.MOONLIGHTWEB_APP = first;
-      console.log(`Buyers get "${first}", the first app MoonlightWeb offers here (MOONLIGHTWEB_APP).`);
-    } catch (error) {
-      console.log(`MOONLIGHTWEB_APP is left at its default: ${(error as Error).message}`);
-    }
-  }
-
   const key = await newWalletKey(network);
   const content = firstSettings(undefined, readFileSync(".env.example", "utf-8"), key.mnemonic.join(" "), env);
   if (content === undefined) throw new Error(`agent/${FILE} could not be made`);

@@ -51,7 +51,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
   const [funding, setFunding] = useState("10");
   const [busy, setBusy] = useState<Busy>("idle");
   const [problem, setProblem] = useState<string>();
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<"listed" | "changed">();
   const [fundTx, setFundTx] = useState<string>();
 
   useEffect(() => {
@@ -82,7 +82,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
   async function save() {
     if (wallet === undefined || address === undefined) return chooseWallet();
     setProblem(undefined);
-    setSaved(false);
+    setSaved(undefined);
     try {
       setBusy("signing");
       const { signSellerTerms } = await loadLibrary();
@@ -99,7 +99,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
       const signature = await signSellerTerms(wallet, address, terms);
       setBusy("saving");
       setListing(await postTerms(listing.id, { ...terms, signature, token: unbound ? token : undefined }));
-      setSaved(true);
+      setSaved(unbound ? "listed" : "changed");
     } catch (cause) {
       setProblem(
         cause instanceof BackendError
@@ -293,11 +293,21 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                       ? "Sign and list this PC"
                       : "Sign and save"}
             </button>
-            {saved && (
-              <p className="fine">
-                Saved.{" "}
-                {listing.seller !== null && <Link href={`/listings/${listing.id}`}>See the listing as buyers do</Link>}
-              </p>
+            {saved !== undefined && listing.seller !== null && (
+              <div className="saved" role="status">
+                <p className="saved-title">{saved === "listed" ? "Your PC is listed" : "Saved"}</p>
+                <p>
+                  {saved === "listed"
+                    ? "Buyers can rent it from the marketplace now, at "
+                    : "Buyers see the new terms from now on: "}
+                  <span className="mono">{ada(listing.pricePerMinute * 60)}</span> ADA per hour, up to{" "}
+                  {duration(listing.maxMinutes)} at a time.
+                  {listing.lowBalance && " Fund the agent below so that it can claim your earnings."}
+                </p>
+                <Link className="button" href={`/listings/${listing.id}`}>
+                  View your listing
+                </Link>
+              </div>
             )}
 
             <fieldset disabled={busy !== "idle"} className="terms">
