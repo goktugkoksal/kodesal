@@ -1,4 +1,4 @@
-import { verifyReceipt } from "kodesal-off-chain";
+import { verifyEnd, verifyReceipt } from "kodesal-off-chain";
 
 import type { ChainReader } from "./chain";
 import type { Db } from "./db";
@@ -50,7 +50,7 @@ export function getSession(db: Db, lockTxHash: string): Session | undefined {
   return db.prepare(SELECT_SESSION).get(lockTxHash) as Session | undefined;
 }
 
-function requireSession(db: Db, lockTxHash: string): Session {
+export function requireSession(db: Db, lockTxHash: string): Session {
   const session = getSession(db, lockTxHash);
   if (session === undefined) throw new ApiError(404, "No session is registered for this lock");
   return session;
@@ -158,13 +158,39 @@ export function latestReceipt(db: Db, lockTxHash: string): SignedReceipt | undef
     .get(lockTxHash) as SignedReceipt | undefined;
 }
 
-/** Stop taking receipts. Ending twice keeps the first end time. */
-export function endSession(db: Db, lockTxHash: string, now: number): Session {
-  requireSession(db, lockTxHash);
+/** The kind the buyer's end signal is filed under among a session's events. */
+export const END_SIGNAL = "end-signal";
+
+/**
+ * The buyer ends the session: no more receipts are taken. The request has to
+ * be signed with the session key, and the signature is kept for the seller's
+ * agent, which closes the machine and claims on the strength of it. Ending
+ * twice keeps the first end time.
+ */
+export function endSession(
+  db: Db,
+  lockTxHash: string,
+  request: { signature: string },
+  now: number,
+): Session {
+  const session = requireSession(db, lockTxHash);
+  const { signature } = request;
+  if (typeof signature !== "string" || !verifyEnd(session.sessionVk, lockTxHash, signature)) {
+    throw new ApiError(422, "The signature is not the session key's over the end of this session");
+  }
+  db.prepare(
+    `INSERT INTO session_events VALUES (?, '${END_SIGNAL}', ?, ?)
+     ON CONFLICT (lock_tx_hash, kind, at) DO NOTHING`,
+  ).run(lockTxHash, signature, now);
+  return closeSession(db, lockTxHash, now);
+}
+
+/** Mark a running session ended at `at`; one that is already over stays as it is. */
+export function closeSession(db: Db, lockTxHash: string, at: number): Session {
   db.prepare(
     `UPDATE sessions SET status = 'ended', ended_at = ?
      WHERE lock_tx_hash = ? AND status = 'active'`,
-  ).run(now, lockTxHash);
+  ).run(at, lockTxHash);
   return requireSession(db, lockTxHash);
 }
 

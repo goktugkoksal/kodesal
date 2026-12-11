@@ -24,7 +24,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
         </p>
         <h1>{listing.title}</h1>
         <p className={listing.online ? "presence online" : "presence"}>
-          {listing.online ? "Online" : "Offline"}, {listing.city}, {listing.country}
+          {!listing.online ? "Offline" : listing.inUse ? "In use" : "Online"}, {listing.city}, {listing.country}
         </p>
         {listing.description && <p className="lede">{listing.description}</p>}
 

@@ -1,4 +1,5 @@
 import { jsonBody, respond } from "@/server/errors";
+import { sessionAnswer } from "@/server/relay";
 import { addReceipt } from "@/server/sessions";
 import { store } from "@/server/store";
 
@@ -14,12 +15,8 @@ export function POST(request: Request, { params }: { params: Promise<{ txHash: s
   return respond(async () => {
     const { txHash } = await params;
     const { minutes, signature } = await jsonBody(request);
-    const session = addReceipt(
-      store().db,
-      txHash,
-      { minutes: minutes as number, signature: signature as string },
-      Date.now(),
-    );
-    return { session, now: Date.now() };
+    const { db } = store();
+    addReceipt(db, txHash, { minutes: minutes as number, signature: signature as string }, Date.now());
+    return sessionAnswer(db, txHash, Date.now());
   });
 }

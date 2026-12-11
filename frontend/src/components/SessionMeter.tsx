@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/client/api";
 import { readSessionKey, type StoredSessionKey } from "@/client/session-key";
 import { loadLibrary } from "@/client/wallet";
+import { Pairing } from "@/components/Pairing";
+import type { AgentEvent } from "@/server/relay";
 import type { Session } from "@/server/sessions";
 import { ada, clock, duration, explorerTx, shorten } from "@/shared/units";
 
@@ -29,6 +31,8 @@ const when = (ms: number) =>
  */
 export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }: Props) {
   const [session, setSession] = useState<Session | undefined>(initial?.session);
+  const [events, setEvents] = useState<AgentEvent[]>(initial?.events ?? []);
+  const [pinSubmittedAt, setPinSubmittedAt] = useState(initial?.pinSubmittedAt ?? null);
   const [refused, setRefused] = useState<string>();
   const [receiptProblem, setReceiptProblem] = useState<string>();
   const [ending, setEnding] = useState(false);
@@ -42,6 +46,8 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   const take = useCallback((answer: api.SessionAnswer) => {
     skew.current = answer.now - Date.now();
     setSession(answer.session);
+    setEvents(answer.events);
+    setPinSubmittedAt(answer.pinSubmittedAt);
   }, []);
 
   useEffect(() => {
@@ -56,6 +62,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
     let timer: ReturnType<typeof setTimeout>;
     const attempt = async () => {
       try {
+        // The seller's agent registers the lock too; whoever comes first wins.
         await api.registerSession(lockTxHash, listing.id);
         if (!stopped) take(await api.fetchSession(lockTxHash));
         return;
@@ -94,10 +101,12 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
       setEnding(true);
       try {
         // The last completed minute may not have been delivered yet.
-        if (typeof key === "object" && minutes > of.minutes) {
+        if (typeof key !== "object") return;
+        if (minutes > of.minutes) {
           await deliver(minutes, key.secretKey, of).catch(() => undefined);
         }
-        take(await api.endSession(of.lockTxHash));
+        const { signEnd } = await loadLibrary();
+        take(await api.endSession(of.lockTxHash, signEnd(key.secretKey, of.lockTxHash)));
       } catch (cause) {
         setReceiptProblem(`The session could not be ended: ${(cause as Error).message}. Try again.`);
       } finally {
@@ -127,7 +136,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
           .finally(() => {
             busy.current = false;
           });
-      } else if (minutes >= session.maxMinutes) {
+      } else if (typeof key === "object" && minutes >= session.maxMinutes) {
         busy.current = true;
         end(session, minutes).finally(() => {
           busy.current = false;
@@ -137,12 +146,22 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
     return () => clearInterval(timer);
   }, [active, session, key, minuteMs, deliver, end]);
 
-  // Once ended, watch for the escrow to be spent on-chain.
+  // While it runs, hear what the seller's agent reports (accepted, paired,
+  // ended). Skipped while a receipt is on its way, whose answer is newer.
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => {
+      if (!busy.current) api.fetchSession(lockTxHash).then(take, () => undefined);
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [active, lockTxHash, take]);
+
+  // Once ended, watch for the claim and for the escrow to be spent on-chain.
   useEffect(() => {
     if (session?.status !== "ended") return;
     const timer = setInterval(() => {
       api.fetchSession(lockTxHash, true).then(take, () => undefined);
-    }, 20_000);
+    }, 10_000);
     return () => clearInterval(timer);
   }, [session?.status, lockTxHash, take]);
 
@@ -199,6 +218,10 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
     ? Math.min(elapsed, session.maxMinutes * minuteMs)
     : (session.endedAt ?? session.startedAt) - session.startedAt;
   const intoMinute = active && due < session.maxMinutes ? minuteMs - (elapsed % minuteMs) : 0;
+
+  const refusal = events.find((event) => event.kind === "refused");
+  const closing = events.find((event) => event.kind === "ended");
+  const claim = events.findLast((event) => event.kind === "claimed");
 
   return (
     <section className="meter-page">
@@ -259,9 +282,41 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
       {receiptProblem && <p className="problem">{receiptProblem}</p>}
 
       {active && (
+        <Pairing
+          lockTxHash={lockTxHash}
+          secretKey={typeof key === "object" ? key.secretKey : undefined}
+          events={events}
+          pinSubmittedAt={pinSubmittedAt}
+          onAnswer={take}
+        />
+      )}
+
+      {active && typeof key === "object" && (
         <button type="button" className="button big" disabled={ending} onClick={() => end(session, due)}>
           {ending ? "Ending" : "End session"}
         </button>
+      )}
+      {active && key === "missing" && (
+        <p className="fine">
+          Ending a session takes its key too. Without it, the seller&apos;s agent closes the
+          session when no receipt arrives for the next minute.
+        </p>
+      )}
+
+      {refusal && (
+        <p className="problem">
+          The seller&apos;s agent refused this lock: {refusal.detail}. It will not be served or
+          claimed.
+        </p>
+      )}
+      {closing && <p className="outcome">The seller&apos;s agent closed the session: {closing.detail}.</p>}
+      {claim && (
+        <p className="outcome">
+          The seller&apos;s agent submitted the claim:{" "}
+          <a href={explorerTx(network, claim.detail)} target="_blank" rel="noreferrer" className="mono">
+            {shorten(claim.detail, 10, 8)}
+          </a>
+        </p>
       )}
 
       {session.status === "ended" && (

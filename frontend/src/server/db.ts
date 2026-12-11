@@ -48,6 +48,25 @@ const SCHEMA = `
     received_at      INTEGER NOT NULL,
     PRIMARY KEY (lock_tx_hash, minutes)
   );
+  -- The Moonlight PIN the buyer typed, signed with the session key; the
+  -- latest one is the one the agent hands to Sunshine.
+  CREATE TABLE IF NOT EXISTS pins (
+    lock_tx_hash     TEXT NOT NULL REFERENCES sessions (lock_tx_hash),
+    pin              TEXT NOT NULL,
+    signature        TEXT NOT NULL,
+    submitted_at     INTEGER NOT NULL,
+    PRIMARY KEY (lock_tx_hash, submitted_at)
+  );
+  -- What happened to a session besides receipts: the agent's signed reports
+  -- (kind as the agent names it, "at" by the agent's clock) and the buyer's
+  -- signed end signal (kind "end-signal", detail: the signature).
+  CREATE TABLE IF NOT EXISTS session_events (
+    lock_tx_hash     TEXT NOT NULL REFERENCES sessions (lock_tx_hash),
+    kind             TEXT NOT NULL,
+    detail           TEXT NOT NULL,
+    at               INTEGER NOT NULL,
+    PRIMARY KEY (lock_tx_hash, kind, at)
+  );
 `;
 
 /** Open (and create, if needed) a database; ":memory:" gives a throwaway one. */

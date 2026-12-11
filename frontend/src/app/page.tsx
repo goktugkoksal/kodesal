@@ -85,7 +85,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
                     <Link href={`/listings/${listing.id}`}>{listing.title}</Link>
                   </h3>
                   <p className={listing.online ? "presence online" : "presence"}>
-                    {listing.online ? "Online" : "Offline"}, {listing.city}, {listing.country}
+                    {!listing.online ? "Offline" : listing.inUse ? "In use" : "Online"}, {listing.city}, {listing.country}
                   </p>
                   <dl className="specs">
                     <dt>GPU</dt>

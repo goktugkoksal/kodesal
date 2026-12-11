@@ -107,12 +107,14 @@ export function RentPanel(props: { listing: Listing; network: Network; settingsP
         type="button"
         className="button big"
         onClick={lock}
-        disabled={step !== "idle" || !listing.online}
+        disabled={step !== "idle" || !listing.online || listing.inUse}
       >
         {step !== "idle"
           ? STEP_LABEL[step]
           : !listing.online
             ? "Offline right now"
+            : listing.inUse
+              ? "In use right now"
             : wallet === undefined
               ? "Connect wallet to rent"
               : `Lock ${ada(total)} ADA and start`}

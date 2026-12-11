@@ -1,0 +1,36 @@
+# Agent component (TypeScript / Node): the Cafe Agent that runs on the
+# seller's machine, next to Sunshine
+# Part of kodesal
+#
+# It uses the off-chain library as the package `kodesal-off-chain`, linked
+# from ../off-chain, so that library is built first. Its settings come from
+# .env.local (see .env.example); the network from ../.env.
+#
+# On Windows, run these from Git Bash (just needs `sh`), or skip just: build
+# ../off-chain with `npm install && npm run build`, then `npm install` and
+# `npm start` here.
+
+_off-chain:
+    @just -f ../off-chain/Justfile build
+
+_install: _off-chain
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Type-check. The agent runs from source with tsx; there is nothing to emit.
+build: _install
+    @npm run --silent typecheck
+
+test: _install
+    @npm run --silent test
+
+# Serve: watch for escrows, pair buyers, claim. Long-running: Ctrl-C to stop.
+dev: _install
+    @npm run --silent start
+
+# Show the agent's address and claim key, and whether the chain provider, the
+# backend and Sunshine answer. Changes nothing.
+check: _install
+    @npm run --silent start check
+
+clean:
+    @rm -rf node_modules

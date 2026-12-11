@@ -3,6 +3,7 @@ import {
   applyParamsToScript,
   BuiltTx,
   Data,
+  deserializeAddress,
   deserializeDatum,
   guard,
   hexToString,
@@ -451,4 +452,12 @@ export function escrowRefOf(escrowUtxo: UTxO): EscrowRef {
 export function lovelaceOf(utxo: UTxO): bigint {
   const lovelace = utxo.output.amount.find((asset) => asset.unit === "lovelace");
   return BigInt(lovelace?.quantity ?? "0");
+}
+
+/**
+ * The claim key of an agent's hot wallet: the payment key hash of its
+ * address, as listings publish it and escrow datums carry it.
+ */
+export function claimKeyOf(agentAddress: string): string {
+  return deserializeAddress(agentAddress).pubKeyHash;
 }

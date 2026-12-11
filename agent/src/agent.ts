@@ -1,0 +1,236 @@
+import {
+  verifyPin,
+  type AgentReport,
+  type AgentReportKind,
+  type AgentSignature,
+} from "kodesal-off-chain";
+
+import type { AgentView, Backend } from "./backend.js";
+import { checkEscrow, type Escrow } from "./checks.js";
+import { sessionEnd, trustedReceipt, type SignedReceipt, type Timing } from "./session.js";
+import type { Sunshine } from "./sunshine.js";
+
+// The agent's loop. Each tick it looks at the escrows locked for its claim
+// key and moves every one a step along:
+//
+//   new escrow     check it; accept it (or refuse it, saying why)
+//   PIN arrived    hand it to Sunshine; report the outcome
+//   session over   unpair, then claim with the latest receipt
+//
+// It keeps next to nothing in memory. What it has done is read back from its
+// own reports at the backend and from the chain, so it can be stopped and
+// started at any point of a session.
+
+export type AgentDeps = {
+  chain: {
+    /** Every unspent output at the escrow address with a readable datum. */
+    escrows(): Promise<Escrow[]>;
+    /** Submit the claim; resolves to its transaction hash. */
+    claim(escrow: Escrow, receipt: SignedReceipt): Promise<string>;
+  };
+  backend: Backend;
+  sunshine: Sunshine;
+  /** Sign a report with the claim key. */
+  sign(report: AgentReport): Promise<AgentSignature>;
+  own: {
+    claimKey: string;
+    /** Where the seller is paid. */
+    seller: string;
+    /** The address buyers add in Moonlight. */
+    streamHost: string;
+  };
+  timing: Timing;
+  /** This machine's clock, used until the backend's is known for a session. */
+  now(): number;
+  log(line: string): void;
+};
+
+/** A PIN older than this is not tried: Sunshine drops a waiting client after five minutes. */
+const PIN_MAX_AGE_MS = 4 * 60_000;
+/** A submitted claim is given this long to reach a block before it is built again. */
+const CLAIM_RETRY_MS = 4 * 60_000;
+/** No claim is built this close to the deadline: it could not land in time. */
+const DEADLINE_MARGIN_MS = 2 * 60_000;
+
+type Subject = { escrow: Escrow; view: AgentView | undefined };
+
+const has = (view: AgentView | undefined, kind: AgentReportKind) =>
+  view?.events.some((event) => event.kind === kind) ?? false;
+
+const short = (lockTxHash: string) => lockTxHash.slice(0, 8);
+
+export class Agent {
+  /** Escrows there is nothing more to do for, so they are not looked at again. */
+  private readonly settledWith = new Set<string>();
+  /** When the claim of an escrow was last submitted, by the backend's clock. */
+  private readonly claimedAt = new Map<string, number>();
+  /** The session on the machine as of the last tick. */
+  private serving: string | undefined;
+  /** Sunshine could not be reached when a session ended. */
+  private cleanupOwed = false;
+
+  constructor(private readonly deps: AgentDeps) {}
+
+  async tick(): Promise<void> {
+    const { chain, backend, own, log } = this.deps;
+    if (this.cleanupOwed && this.serving === undefined) await this.close("retry");
+
+    const escrows = (await chain.escrows()).filter(
+      (escrow) => escrow.datum.claimKey === own.claimKey && !this.settledWith.has(escrow.lockTxHash),
+    );
+    const subjects: Subject[] = [];
+    for (const escrow of escrows) {
+      try {
+        subjects.push({ escrow, view: await backend.view(escrow.lockTxHash) });
+      } catch (error) {
+        log(`${short(escrow.lockTxHash)}: ${(error as Error).message}`);
+      }
+    }
+    // The session already accepted comes first, so that it keeps the machine.
+    subjects.sort((a, b) => Number(has(b.view, "accepted")) - Number(has(a.view, "accepted")));
+
+    let serving: string | undefined;
+    for (const subject of subjects) {
+      try {
+        if (await this.advance(subject, serving)) serving = subject.escrow.lockTxHash;
+      } catch (error) {
+        log(`${short(subject.escrow.lockTxHash)}: ${(error as Error).message}`);
+        // Whatever failed, a session that was running still holds the machine.
+        if (has(subject.view, "accepted") && !has(subject.view, "ended")) {
+          serving ??= subject.escrow.lockTxHash;
+        }
+      }
+    }
+    this.serving = serving;
+  }
+
+  /** Move one escrow a step along. Resolves to whether its session holds the machine. */
+  private async advance(subject: Subject, serving: string | undefined): Promise<boolean> {
+    const { backend, own, timing, log } = this.deps;
+    const { escrow } = subject;
+    const { lockTxHash, datum } = escrow;
+    const id = short(lockTxHash);
+    let { view } = subject;
+    if (has(view, "refused")) return this.drop(lockTxHash);
+
+    if (!has(view, "accepted")) {
+      const listing = await backend.listing(datum.listingId);
+      const at = view?.session.startedAt ?? this.deps.now();
+      const problem = checkEscrow(escrow, listing, { ...own, at });
+      if (problem !== undefined) {
+        log(`${id}: refused, ${problem}`);
+        if (view !== undefined) await this.report(lockTxHash, "refused", problem, view.now);
+        return this.drop(lockTxHash);
+      }
+      if (view === undefined) {
+        const registration = await backend.register(lockTxHash, datum.listingId);
+        if (registration === "not-yet") return false;
+        if (registration !== "registered") {
+          log(`${id}: the backend will not register it: ${registration.refused}`);
+          return this.drop(lockTxHash);
+        }
+        view = await backend.view(lockTxHash);
+        if (view === undefined) return false;
+      }
+      if (serving !== undefined) {
+        log(`${id}: refused, the machine is in use`);
+        await this.report(lockTxHash, "refused", "the machine is in use by another session", view.now);
+        return this.drop(lockTxHash);
+      }
+      await this.report(lockTxHash, "accepted", own.streamHost, view.now);
+      log(`${id}: accepted, ${datum.maxMinutes} minutes at most for listing "${datum.listingId}"`);
+    }
+    if (view === undefined) return false;
+    const now = view.now;
+
+    const terms = {
+      lockTxHash,
+      outputIndex: escrow.outputIndex,
+      sessionVk: datum.sessionVk,
+      maxMinutes: datum.maxMinutes,
+    };
+    const receipt = trustedReceipt(terms, view.receipt);
+    const closed = view.events.find((event) => event.kind === "ended");
+
+    if (closed === undefined) {
+      const why = sessionEnd(
+        { ...terms, startedAt: view.session.startedAt, minutes: receipt?.minutes ?? 0, endSignal: view.endSignal },
+        timing,
+        now,
+      );
+      if (why === undefined) {
+        await this.pairIfAsked(lockTxHash, datum.sessionVk, view);
+        return true;
+      }
+      log(`${id}: session over, ${why}`);
+      await this.close(id);
+      await this.report(lockTxHash, "ended", why, now);
+    }
+
+    if (receipt === undefined) {
+      log(`${id}: no receipt was signed, so there is nothing to claim`);
+      return this.drop(lockTxHash);
+    }
+    if (now > datum.deadline - DEADLINE_MARGIN_MS) {
+      log(`${id}: too close to the deadline to claim; the buyer can refund it`);
+      return this.drop(lockTxHash);
+    }
+    const submitted = this.claimedAt.get(lockTxHash);
+    if (submitted !== undefined && now - submitted <= CLAIM_RETRY_MS) return false;
+    const txHash = await this.deps.chain.claim(escrow, receipt);
+    this.claimedAt.set(lockTxHash, now);
+    log(`${id}: claimed ${receipt.minutes} minutes in transaction ${txHash}`);
+    await this.report(lockTxHash, "claimed", txHash, now);
+    return false;
+  }
+
+  /** Hand a PIN the buyer signed to Sunshine, unless that PIN was tried before. */
+  private async pairIfAsked(lockTxHash: string, sessionVk: string, view: AgentView): Promise<void> {
+    const { pin } = view;
+    if (pin === null || view.now - pin.submittedAt > PIN_MAX_AGE_MS) return;
+    const tried = view.events.some(
+      (event) =>
+        (event.kind === "paired" || event.kind === "pairing-failed") && event.at >= pin.submittedAt,
+    );
+    if (tried || !verifyPin(sessionVk, lockTxHash, pin.pin, pin.signature)) return;
+    const id = short(lockTxHash);
+    let result;
+    try {
+      result = await this.deps.sunshine.pair(pin.pin, `cafe-${id}`);
+    } catch (error) {
+      result = { ok: false as const, why: (error as Error).message };
+    }
+    this.deps.log(result.ok ? `${id}: paired the buyer's device` : `${id}: pairing failed, ${result.why}`);
+    await this.report(
+      lockTxHash,
+      result.ok ? "paired" : "pairing-failed",
+      result.ok ? "" : result.why.slice(0, 300),
+      view.now,
+    );
+  }
+
+  /**
+   * Stop the stream and unpair. A failure does not hold up the claim: the
+   * session is over either way, and this is tried again on later ticks.
+   */
+  private async close(id: string): Promise<void> {
+    try {
+      await this.deps.sunshine.closeSession();
+      this.cleanupOwed = false;
+      this.deps.log(`${id}: stream closed, clients unpaired`);
+    } catch (error) {
+      this.cleanupOwed = true;
+      this.deps.log(`${id}: could not unpair, will try again: ${(error as Error).message}`);
+    }
+  }
+
+  private async report(lockTxHash: string, kind: AgentReportKind, detail: string, at: number) {
+    const report: AgentReport = { lockTxHash, kind, detail, at };
+    await this.deps.backend.report({ ...report, signature: await this.deps.sign(report) });
+  }
+
+  private drop(lockTxHash: string): false {
+    this.settledWith.add(lockTxHash);
+    return false;
+  }
+}

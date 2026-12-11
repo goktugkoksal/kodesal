@@ -1,4 +1,4 @@
-import { generateSessionKey, signReceipt, type EscrowDatum } from "kodesal-off-chain";
+import { generateSessionKey, signEnd, signReceipt, type EscrowDatum } from "kodesal-off-chain";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ChainReader, EscrowOnChain } from "./chain";
@@ -7,7 +7,7 @@ import { ApiError } from "./errors";
 import { seedListings } from "./listings";
 import {
   addReceipt,
-  endSession,
+  endSession as endSessionSigned,
   getSession,
   latestReceipt,
   refreshSettlement,
@@ -248,6 +248,10 @@ describe("receipts", () => {
 });
 
 describe("ending a session", () => {
+  const signed = { signature: signEnd(key.secretKey, LOCK) };
+  const endSession = (db: Db, lockTxHash: string, now: number, by = signed) =>
+    endSessionSigned(db, lockTxHash, by, now);
+
   beforeEach(async () => {
     await register();
     addReceipt(db, LOCK, receipt(2), NOW + 120_000);
@@ -262,6 +266,14 @@ describe("ending a session", () => {
   it("keeps the first end time when ended twice", () => {
     endSession(db, LOCK, NOW + 150_000);
     expect(endSession(db, LOCK, NOW + 999_000).endedAt).toBe(NOW + 150_000);
+  });
+
+  it("refuses an end the session key did not sign", async () => {
+    const stranger = { signature: signEnd(generateSessionKey().secretKey, LOCK) };
+    expect(await refusal(() => endSession(db, LOCK, NOW + 150_000, stranger))).toBe(422);
+    const otherSession = { signature: signEnd(key.secretKey, "6c".repeat(32)) };
+    expect(await refusal(() => endSession(db, LOCK, NOW + 150_000, otherSession))).toBe(422);
+    expect(getSession(db, LOCK)?.status).toBe("active");
   });
 
   it("takes no more receipts afterwards", async () => {

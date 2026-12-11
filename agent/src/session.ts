@@ -1,0 +1,62 @@
+import { verifyEnd, verifyReceipt } from "kodesal-off-chain";
+
+// When a session is over, and which receipt it is settled with. The backend
+// only relays what the buyer's browser sent; whatever the agent acts on, it
+// first verifies against the session key in the escrow datum.
+
+export type SignedReceipt = { minutes: number; signature: string };
+
+export type Timing = {
+  /** How long a billed minute lasts: 60 s, or less on a demo clock. */
+  intervalMs: number;
+  /** How late a receipt may be before the session counts as abandoned. */
+  toleranceMs: number;
+};
+
+type Terms = {
+  lockTxHash: string;
+  outputIndex: number;
+  sessionVk: string;
+  maxMinutes: number;
+};
+
+/** The relayed receipt, if the validator would accept it on a claim. */
+export function trustedReceipt(
+  terms: Terms,
+  receipt: SignedReceipt | null,
+): SignedReceipt | undefined {
+  if (receipt === null) return undefined;
+  const { minutes, signature } = receipt;
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > terms.maxMinutes) return undefined;
+  const escrowRef = { txHash: terms.lockTxHash, outputIndex: terms.outputIndex };
+  if (!verifyReceipt(terms.sessionVk, { escrowRef, minutes }, signature)) return undefined;
+  return { minutes, signature };
+}
+
+/**
+ * Why the session is over, or undefined while it runs:
+ *
+ *   the buyer signed its end,
+ *   the receipt for the last rented minute is in, or
+ *   the next receipt is overdue by more than the tolerance.
+ *
+ * `minutes` is that of the trusted receipt, 0 before the first.
+ */
+export function sessionEnd(
+  session: Terms & { startedAt: number; minutes: number; endSignal: string | null },
+  timing: Timing,
+  now: number,
+): string | undefined {
+  const { endSignal, minutes, maxMinutes } = session;
+  if (endSignal !== null && verifyEnd(session.sessionVk, session.lockTxHash, endSignal)) {
+    return "the buyer ended it";
+  }
+  if (minutes >= maxMinutes) return "the rented time is used up";
+  const due = session.startedAt + (minutes + 1) * timing.intervalMs;
+  if (now > due + timing.toleranceMs) {
+    return minutes === 0
+      ? "no receipt arrived for the first minute"
+      : `no receipt arrived for minute ${minutes + 1}`;
+  }
+  return undefined;
+}

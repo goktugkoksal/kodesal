@@ -1,0 +1,461 @@
+import {
+  generateSessionKey,
+  signEnd,
+  signPin,
+  signReceipt,
+  type AgentReport,
+  type AgentSignature,
+} from "kodesal-off-chain";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { Agent, type AgentDeps } from "./agent.js";
+import type { AgentView, Backend, Registration } from "./backend.js";
+import type { Escrow, ListingTerms } from "./checks.js";
+import type { PairResult, Sunshine } from "./sunshine.js";
+
+const START = 1_800_000_000_000;
+const CLAIM_KEY = "ab".repeat(28);
+const SELLER = "addr_test1seller";
+const LOCK = "5b".repeat(32);
+const LOCK_2 = "6c".repeat(32);
+const key = generateSessionKey();
+
+const listing: ListingTerms = {
+  id: "t4",
+  seller: SELLER,
+  claimKey: CLAIM_KEY,
+  pricePerMinute: 200_000,
+  maxMinutes: 180,
+};
+
+const escrow = (lockTxHash = LOCK, over: Partial<Escrow> = {}, datum: Partial<Escrow["datum"]> = {}): Escrow => ({
+  lockTxHash,
+  outputIndex: 0,
+  lovelace: 2_000_000n,
+  onlyAda: true,
+  datum: {
+    buyer: "addr_test1buyer",
+    seller: SELLER,
+    sessionVk: key.publicKey,
+    claimKey: CLAIM_KEY,
+    pricePerMinute: 200_000n,
+    maxMinutes: 10,
+    deadline: START + 40 * 60_000,
+    listingId: "t4",
+    ...datum,
+  },
+  ...over,
+});
+
+/** The world around the agent: a chain, a backend, a Sunshine and a clock. */
+class World {
+  now = START;
+  escrows: Escrow[] = [];
+  claims: { lockTxHash: string; minutes: number; signature: string }[] = [];
+  claimFails = false;
+  /** Sessions the backend holds; undefined until registered. */
+  views = new Map<string, Omit<AgentView, "now">>();
+  registration: Registration = "registered";
+  backendDown = new Set<string>();
+  reports: AgentReport[] = [];
+  /** What happened at Sunshine, in order. */
+  sunshineLog: string[] = [];
+  pairResult: PairResult = { ok: true };
+  sunshineDown = false;
+  log: string[] = [];
+
+  /** The buyer's browser registered the session. */
+  open(lockTxHash = LOCK) {
+    this.views.set(lockTxHash, {
+      session: { startedAt: this.now },
+      receipt: null,
+      pin: null,
+      endSignal: null,
+      events: [],
+    });
+  }
+
+  receipt(minutes: number, lockTxHash = LOCK, secretKey = key.secretKey) {
+    this.views.get(lockTxHash)!.receipt = {
+      minutes,
+      signature: signReceipt(secretKey, { escrowRef: { txHash: lockTxHash, outputIndex: 0 }, minutes }),
+    };
+  }
+
+  pin(digits: string, secretKey = key.secretKey) {
+    this.views.get(LOCK)!.pin = {
+      pin: digits,
+      signature: signPin(secretKey, LOCK, digits),
+      submittedAt: this.now,
+    };
+  }
+
+  kinds(lockTxHash = LOCK) {
+    return this.reports.filter((report) => report.lockTxHash === lockTxHash).map((report) => report.kind);
+  }
+
+  deps(): AgentDeps {
+    const backend: Backend = {
+      listing: async (id) => (id === listing.id ? listing : undefined),
+      register: async (lockTxHash) => {
+        if (this.registration === "registered") this.open(lockTxHash);
+        return this.registration;
+      },
+      view: async (lockTxHash) => {
+        if (this.backendDown.has(lockTxHash)) throw new Error("The backend cannot be reached");
+        const view = this.views.get(lockTxHash);
+        return view && structuredClone({ ...view, now: this.now });
+      },
+      report: async ({ signature, ...report }) => {
+        expect(signature).toEqual({ key: "agent", signature: JSON.stringify(report) });
+        this.reports.push(report);
+        this.views.get(report.lockTxHash)!.events.push({ kind: report.kind, detail: report.detail, at: report.at });
+      },
+    };
+    const sunshine: Sunshine = {
+      version: async () => "test",
+      pair: async (pin, name) => {
+        this.sunshineLog.push(`pair ${pin} ${name}`);
+        return this.pairResult;
+      },
+      closeSession: async () => {
+        if (this.sunshineDown) throw new Error("Sunshine: no connection");
+        this.sunshineLog.push("close");
+      },
+    };
+    return {
+      chain: {
+        escrows: async () => this.escrows,
+        claim: async (subject, receipt) => {
+          if (this.claimFails) throw new Error("the transaction was rejected");
+          this.sunshineLog.push("claim");
+          this.claims.push({ lockTxHash: subject.lockTxHash, ...receipt });
+          return "c1".repeat(32);
+        },
+      },
+      backend,
+      sunshine,
+      sign: async (report): Promise<AgentSignature> => ({ key: "agent", signature: JSON.stringify(report) }),
+      own: { claimKey: CLAIM_KEY, seller: SELLER, streamHost: "cafe-t4.example" },
+      timing: { intervalMs: 60_000, toleranceMs: 30_000 },
+      now: () => this.now,
+      log: (line) => this.log.push(line),
+    };
+  }
+}
+
+let world: World;
+let agent: Agent;
+beforeEach(() => {
+  world = new World();
+  agent = new Agent(world.deps());
+  world.escrows = [escrow()];
+});
+
+/** A session the agent has accepted, `minutes` into it with receipts up to date. */
+async function running(minutes = 0) {
+  await agent.tick();
+  if (minutes > 0) {
+    world.now = START + minutes * 60_000;
+    world.receipt(minutes);
+    await agent.tick();
+  }
+}
+
+describe("a new escrow", () => {
+  it("is registered with the backend and accepted, naming the host to connect to", async () => {
+    await agent.tick();
+    expect(world.views.has(LOCK)).toBe(true);
+    expect(world.reports).toEqual([{ lockTxHash: LOCK, kind: "accepted", detail: "cafe-t4.example", at: START }]);
+  });
+
+  it("is accepted once, however often the agent looks", async () => {
+    await agent.tick();
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+  });
+
+  it("is accepted when the buyer's browser registered it first", async () => {
+    world.open();
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+  });
+
+  it("is left alone when it names another agent's claim key", async () => {
+    world.escrows = [escrow(LOCK, {}, { claimKey: "ef".repeat(28) })];
+    await agent.tick();
+    expect(world.views.size).toBe(0);
+    expect(world.reports).toEqual([]);
+    expect(world.log).toEqual([]);
+  });
+
+  it("is not registered when it fails a check", async () => {
+    world.escrows = [escrow(LOCK, { onlyAda: false })];
+    await agent.tick();
+    expect(world.views.size).toBe(0);
+    expect(world.log.join("\n")).toMatch(/only ADA/);
+  });
+
+  it("is refused, with the reason, when it fails a check and the buyer's browser registered it", async () => {
+    world.open();
+    world.escrows = [escrow(LOCK, { lovelace: 1_999_999n })];
+    await agent.tick();
+    await agent.tick();
+    expect(world.reports).toEqual([
+      { lockTxHash: LOCK, kind: "refused", detail: "it locks less than its full duration costs", at: START },
+    ]);
+    expect(world.sunshineLog).toEqual([]);
+  });
+
+  it("waits while the backend cannot see the lock yet", async () => {
+    world.registration = "not-yet";
+    await agent.tick();
+    expect(world.reports).toEqual([]);
+    world.registration = "registered";
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+  });
+
+  it("is dropped when the backend refuses to register it", async () => {
+    world.registration = { refused: "This escrow was locked for another listing" };
+    await agent.tick();
+    expect(world.reports).toEqual([]);
+    expect(world.log.join("\n")).toMatch(/another listing/);
+  });
+});
+
+describe("pairing", () => {
+  beforeEach(() => running());
+
+  it("hands the buyer's PIN to Sunshine and reports the pairing", async () => {
+    world.now += 20_000;
+    world.pin("4821");
+    await agent.tick();
+    expect(world.sunshineLog).toEqual([`pair 4821 cafe-${LOCK.slice(0, 8)}`]);
+    expect(world.reports.at(-1)).toEqual({ lockTxHash: LOCK, kind: "paired", detail: "", at: world.now });
+  });
+
+  it("hands a PIN over only once", async () => {
+    world.pin("4821");
+    await agent.tick();
+    await agent.tick();
+    expect(world.sunshineLog).toHaveLength(1);
+  });
+
+  it("reports why pairing failed, and tries the next PIN the buyer sends", async () => {
+    world.pairResult = { ok: false, why: "Sunshine did not accept the PIN" };
+    world.pin("0000");
+    await agent.tick();
+    expect(world.reports.at(-1)).toMatchObject({ kind: "pairing-failed", detail: "Sunshine did not accept the PIN" });
+    world.pairResult = { ok: true };
+    world.now += 10_000;
+    world.pin("4821");
+    await agent.tick();
+    expect(world.reports.at(-1)).toMatchObject({ kind: "paired" });
+    expect(world.sunshineLog).toHaveLength(2);
+  });
+
+  it("ignores a PIN the session key did not sign", async () => {
+    world.pin("4821", generateSessionKey().secretKey);
+    await agent.tick();
+    expect(world.sunshineLog).toEqual([]);
+    expect(world.kinds()).toEqual(["accepted"]);
+  });
+
+  it("ignores a PIN that has been lying around for more than four minutes", async () => {
+    world.pin("4821");
+    world.receipt(4);
+    world.now += 4 * 60_000 + 1;
+    await agent.tick();
+    expect(world.sunshineLog).toEqual([]);
+  });
+
+  it("does not pair for an escrow it refused", async () => {
+    world.escrows = [escrow(), escrow(LOCK_2)];
+    world.open(LOCK_2);
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["refused"]);
+    world.views.get(LOCK_2)!.pin = { pin: "4821", signature: signPin(key.secretKey, LOCK_2, "4821"), submittedAt: world.now };
+    await agent.tick();
+    expect(world.sunshineLog).toEqual([]);
+  });
+});
+
+describe("the end of a session", () => {
+  it("on the buyer's signal: unpairs, then claims with the latest receipt", async () => {
+    await running(3);
+    world.now += 20_000;
+    world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["close", "claim"]);
+    expect(world.claims).toEqual([{ lockTxHash: LOCK, ...world.views.get(LOCK)!.receipt! }]);
+    expect(world.reports.slice(1)).toEqual([
+      { lockTxHash: LOCK, kind: "ended", detail: "the buyer ended it", at: world.now },
+      { lockTxHash: LOCK, kind: "claimed", detail: "c1".repeat(32), at: world.now },
+    ]);
+  });
+
+  it("does not come from an end signal somebody else signed", async () => {
+    await running(3);
+    world.views.get(LOCK)!.endSignal = signEnd(generateSessionKey().secretKey, LOCK);
+    await agent.tick();
+    expect(world.sunshineLog).toEqual([]);
+  });
+
+  it("when receipts stop: unpairs and claims what was signed", async () => {
+    await running(3);
+    world.now = START + 4 * 60_000 + 30_000;
+    await agent.tick();
+    expect(world.claims).toEqual([]);
+    world.now += 1;
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["close", "claim"]);
+    expect(world.claims[0].minutes).toBe(3);
+    expect(world.reports[1]).toMatchObject({ kind: "ended", detail: "no receipt arrived for minute 4" });
+  });
+
+  it("when the rented time is used up: unpairs and claims all of it", async () => {
+    await running(10);
+    expect(world.sunshineLog).toEqual(["close", "claim"]);
+    expect(world.claims[0].minutes).toBe(10);
+  });
+
+  it("without any receipt: unpairs and claims nothing", async () => {
+    await running();
+    world.now = START + 90_001;
+    await agent.tick();
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["close"]);
+    expect(world.claims).toEqual([]);
+    expect(world.kinds()).toEqual(["accepted", "ended"]);
+  });
+
+  it("does not claim with a receipt the session key did not sign", async () => {
+    await running();
+    world.now = START + 60_000;
+    world.receipt(1, LOCK, generateSessionKey().secretKey);
+    world.now = START + 90_001;
+    await agent.tick();
+    expect(world.claims).toEqual([]);
+    expect(world.reports.at(-1)).toMatchObject({ kind: "ended", detail: "no receipt arrived for the first minute" });
+  });
+
+  it("claims once while the claim is on its way to a block", async () => {
+    await running(10);
+    world.now += 30_000;
+    await agent.tick();
+    expect(world.claims).toHaveLength(1);
+  });
+
+  it("claims again when the escrow is still there four minutes later", async () => {
+    await running(10);
+    world.now += 4 * 60_000 + 1;
+    await agent.tick();
+    expect(world.claims).toHaveLength(2);
+    expect(world.sunshineLog).toEqual(["close", "claim", "claim"]);
+  });
+
+  it("tries the claim again after a failure", async () => {
+    world.claimFails = true;
+    await running(10);
+    expect(world.kinds()).toEqual(["accepted", "ended"]);
+    world.claimFails = false;
+    await agent.tick();
+    expect(world.claims).toHaveLength(1);
+    expect(world.sunshineLog).toEqual(["close", "claim"]);
+  });
+
+  it("does not claim once the deadline is too close", async () => {
+    world.escrows = [escrow(LOCK, {}, { deadline: START + 20 * 60_000 })];
+    await running(3);
+    world.now = START + 20 * 60_000 - 60_000;
+    await agent.tick();
+    expect(world.claims).toEqual([]);
+    expect(world.log.join("\n")).toMatch(/deadline/);
+  });
+
+  it("claims even when Sunshine cannot be reached, and unpairs as soon as it can", async () => {
+    world.sunshineDown = true;
+    await running(10);
+    expect(world.claims).toHaveLength(1);
+    expect(world.sunshineLog).toEqual(["claim"]);
+    world.escrows = [];
+    world.sunshineDown = false;
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["claim", "close"]);
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["claim", "close"]);
+  });
+});
+
+describe("one machine, one session", () => {
+  it("refuses a second escrow while a session runs", async () => {
+    await running(1);
+    world.escrows = [escrow(LOCK_2), escrow()];
+    await agent.tick();
+    expect(world.reports.at(-1)).toMatchObject({ lockTxHash: LOCK_2, kind: "refused", detail: expect.stringMatching(/in use/) });
+    expect(world.sunshineLog).toEqual([]);
+  });
+
+  it("accepts the next escrow once the session is over", async () => {
+    await running(10);
+    world.escrows = [escrow(LOCK_2, {}, { deadline: world.now + 40 * 60_000 })];
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["accepted"]);
+  });
+});
+
+describe("a restarted agent", () => {
+  const restart = () => (agent = new Agent(world.deps()));
+
+  it("carries on with the session it had accepted", async () => {
+    await running(2);
+    restart();
+    world.escrows = [escrow(LOCK_2), escrow()];
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+    expect(world.kinds(LOCK_2)).toEqual(["refused"]);
+    expect(world.sunshineLog).toEqual([]);
+  });
+
+  it("does not take up an escrow it had refused, even with the machine free", async () => {
+    await running(1);
+    world.escrows = [escrow(), escrow(LOCK_2)];
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["refused"]);
+    restart();
+    world.escrows = [escrow(LOCK_2)];
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["refused"]);
+  });
+
+  it("claims a session it had closed, without touching Sunshine again", async () => {
+    world.claimFails = true;
+    await running(10);
+    world.claimFails = false;
+    restart();
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["close", "claim"]);
+    expect(world.kinds()).toEqual(["accepted", "ended", "claimed"]);
+  });
+
+  it("leaves a closed session without a receipt alone", async () => {
+    await running();
+    world.now = START + 90_001;
+    await agent.tick();
+    restart();
+    await agent.tick();
+    expect(world.sunshineLog).toEqual(["close"]);
+    expect(world.kinds()).toEqual(["accepted", "ended"]);
+  });
+});
+
+describe("trouble with one escrow", () => {
+  it("does not keep the agent from the others", async () => {
+    world.escrows = [escrow(LOCK_2), escrow()];
+    world.backendDown.add(LOCK_2);
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+    expect(world.log.join("\n")).toMatch(/cannot be reached/);
+  });
+});

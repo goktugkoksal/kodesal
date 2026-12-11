@@ -1,0 +1,22 @@
+{
+  "name": "kodesal-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Cafe Agent: serves and settles rental sessions on the seller's machine",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.0",
+    "kodesal-off-chain": "file:../off-chain",
+    "tsx": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0"
+  }
+}

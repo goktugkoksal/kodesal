@@ -1,4 +1,7 @@
+import type { SessionAnswer } from "@/server/relay";
 import type { Session } from "@/server/sessions";
+
+export type { SessionAnswer };
 
 /** A refusal from the backend, with its HTTP status. */
 export class BackendError extends Error {
@@ -9,8 +12,6 @@ export class BackendError extends Error {
     super(message);
   }
 }
-
-export type SessionAnswer = { session: Session; now: number };
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -35,5 +36,8 @@ export const fetchSession = (lockTxHash: string, checkSettlement = false) =>
 export const postReceipt = (lockTxHash: string, minutes: number, signature: string) =>
   call<SessionAnswer>(`/api/sessions/${lockTxHash}/receipts`, { minutes, signature });
 
-export const endSession = (lockTxHash: string) =>
-  call<SessionAnswer>(`/api/sessions/${lockTxHash}/end`, {});
+export const postPin = (lockTxHash: string, pin: string, signature: string) =>
+  call<SessionAnswer>(`/api/sessions/${lockTxHash}/pin`, { pin, signature });
+
+export const endSession = (lockTxHash: string, signature: string) =>
+  call<SessionAnswer>(`/api/sessions/${lockTxHash}/end`, { signature });

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "./contract.js";
 import {
+  claimKeyOf,
   defaultDeadline,
   EscrowContract,
   escrowDatumFromCbor,
@@ -221,7 +222,7 @@ describe("preprod deployment record", () => {
   // the fee split.
   it.runIf(recorded)("names a seller, and the agent whose key is the claim key", () => {
     const { parties, treasury } = deployment();
-    expect(deserializeAddress(parties.agent).pubKeyHash).toBe(parties.claimKey);
+    expect(claimKeyOf(parties.agent)).toBe(parties.claimKey);
     expect(deserializeAddress(parties.seller).pubKeyHash).toHaveLength(56);
     expect(parties.seller).not.toBe(treasury);
     expect(parties.seller).not.toBe(parties.agent);

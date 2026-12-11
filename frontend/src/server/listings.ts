@@ -25,6 +25,8 @@ export type Listing = ListingSeed & {
   seller: string;
   /** Payment key hash of the seller's agent: the only key that can claim. */
   claimKey: string;
+  /** Somebody's session is running on the machine right now. */
+  inUse: boolean;
 };
 
 export type ListingFilters = {
@@ -54,6 +56,7 @@ type Row = {
   claim_key: string;
   online: number;
   description: string;
+  in_use: number;
 };
 
 const fromRow = (row: Row): Listing => ({
@@ -73,6 +76,7 @@ const fromRow = (row: Row): Listing => ({
   description: row.description,
   seller: row.seller,
   claimKey: row.claim_key,
+  inUse: row.in_use === 1,
 });
 
 /**
@@ -109,10 +113,21 @@ export function seedListings(
   })();
 }
 
+// A session holds its machine from registration until it ends, and at most
+// for the minutes it rented: one nobody ended does not block the station.
+const SELECT_LISTING = `
+  SELECT listings.*, EXISTS (
+    SELECT 1 FROM sessions
+    WHERE sessions.listing_id = listings.id AND sessions.status = 'active'
+      AND sessions.started_at + sessions.max_minutes * 60000 > ?
+  ) AS in_use
+  FROM listings
+`;
+
 /** The listings that pass every filter that is set, cheapest first. */
-export function listListings(db: Db, filters: ListingFilters): Listing[] {
+export function listListings(db: Db, filters: ListingFilters, now = Date.now()): Listing[] {
   const where: string[] = [];
-  const values: (string | number)[] = [];
+  const values: (string | number)[] = [now];
   if (filters.gpu) {
     where.push("gpu = ?");
     values.push(filters.gpu);
@@ -131,15 +146,15 @@ export function listListings(db: Db, filters: ListingFilters): Listing[] {
   }
   const rows = db
     .prepare(
-      `SELECT * FROM listings ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+      `${SELECT_LISTING} ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
        ORDER BY price_per_minute, id`,
     )
     .all(...values) as Row[];
   return rows.map(fromRow);
 }
 
-export function getListing(db: Db, id: string): Listing | undefined {
-  const row = db.prepare("SELECT * FROM listings WHERE id = ?").get(id) as Row | undefined;
+export function getListing(db: Db, id: string, now = Date.now()): Listing | undefined {
+  const row = db.prepare(`${SELECT_LISTING} WHERE id = ?`).get(now, id) as Row | undefined;
   return row && fromRow(row);
 }
 

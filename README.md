@@ -11,6 +11,7 @@ kodesal/
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # MeshJS (TypeScript)
 ├── frontend/                   # Next.js: marketplace pages + backend (API routes, SQLite)
+├── agent/                      # Cafe Agent (TypeScript / Node): runs on the rented machine
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
@@ -30,14 +31,48 @@ What you can do there:
 
 1. Browse the stations and filter them by GPU, location, price and installed game.
 2. Open a station, pick the longest you might play, and lock that much ADA in the escrow with your wallet. The browser makes a session key pair for the rental; only the public half goes on-chain, and the secret half stays in the browser's storage.
-3. Watch the meter. For every full minute the browser signs a receipt with the session key and posts it to the backend.
-4. End the session. The backend keeps the receipts; the seller's side claims with the latest one:
+3. Once the seller's agent has accepted the lock, the page names the host to add in [Moonlight](https://moonlight-stream.org). Moonlight shows a four-digit PIN; type it into the page and the agent pairs your device.
+4. Watch the meter. For every full minute the browser signs a receipt with the session key and posts it to the backend.
+5. End the session. The agent unpairs your device and claims with your latest receipt: the seller is paid for the minutes used, and the rest returns to your wallet in the same transaction.
+
+Without an agent running, a session still starts and collects receipts, and the seller's side can settle it by hand:
 
 ```bash
 just -f off-chain/Justfile escrow claim <lockTxHash>   # asks the backend for the latest receipt
 ```
 
-The Cafe Agent that will do this claim on its own, and start the game stream, is not part of the app yet; until then the CLI settles a session. The demo station is seeded from [`frontend/seed/listings.json`](frontend/seed/listings.json) and is paid out to the seller and agent recorded in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json).
+The demo station is seeded from [`frontend/seed/listings.json`](frontend/seed/listings.json) and is paid out to the seller and agent recorded in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json).
+
+## Run the Cafe Agent
+
+The agent runs on the machine that is rented out, next to [Sunshine](https://github.com/LizardByte/Sunshine). It needs Node.js 20 or later, and Sunshine with a user created in its web UI.
+
+```bash
+cp agent/.env.example agent/.env.local   # then fill it in
+just agent check                         # shows the claim key and whether the provider, backend and Sunshine answer
+just agent                               # serve (long-running)
+```
+
+`agent/.env.local` holds the mnemonic of the agent's hot wallet (account 3; its key hash is the claim key in the listing), a Demeter key, `BACKEND_URL`, Sunshine's URL, user and password, and `STREAM_HOST`, the address buyers add in Moonlight. The backend can be on another machine: set `BACKEND_URL` to the address it has from the agent's side, for example its Tailscale address, `http://100.x.y.z:3000`.
+
+On Windows, run `just` from Git Bash (it needs `sh`), or use npm directly:
+
+```bash
+cd off-chain && npm install && npm run build
+cd ../agent && npm install && npm start        # or: npm start check
+```
+
+What the agent does, every few seconds:
+
+1. Reads the escrows locked at the script address and keeps those whose datum carries its claim key.
+2. Checks each new one before serving it: it pays the seller, at the listing's price, for a duration the listing allows; it locks at least price x minutes, in ADA only; its session key is 32 bytes; its deadline leaves time to claim and is at most a day after the session. An escrow that fails is refused with the reason, and can be refunded after its deadline.
+3. Registers the session with the backend and reports that it accepted it. One session runs at a time; a second lock is refused while the machine is in use.
+4. When the buyer sends a PIN, hands it to Sunshine and reports whether the device was paired.
+5. Ends the session when the buyer ends it, when the receipt for the next minute is more than 30 seconds late, or when the rented time is used up. It then disables and unpairs every Sunshine client, closes the running app, and submits `Claim` with the latest receipt. With no receipt there is nothing to claim.
+
+The agent trusts the backend with nothing: the PIN, the end signal and every receipt carry the session key's signature, which the agent verifies against the key in the escrow datum. Its own reports to the backend are signed with the claim key (CIP-8). It keeps no state of its own, so it can be restarted in the middle of a session.
+
+The Sunshine calls were written against the source of Sunshine v2026.914.233613 (`src/confighttp.cpp`) and also cover the older pairing call of v2025.924; they are tested against a stand-in server, not yet against a real installation. `just agent check` reads the version and the paired clients from the installed Sunshine without changing anything.
 
 ## Preprod deployment
 
@@ -79,6 +114,13 @@ A rental started from the marketplace page (driven by an automated browser with 
 |---|---|---|
 | Lock | [`7d757c0e…4fb57b`](https://preprod.cardanoscan.io/transaction/7d757c0e2c8dcb9c36ab4581ffb8ddd6fa81235f64199d5621beeb1d9d4fb57b) | 3 ADA locked from the page for up to 15 minutes at 0.2 ADA per minute |
 | Claim | [`43711ce6…4266e0`](https://preprod.cardanoscan.io/transaction/43711ce69e7a51c4147988fe2afb09cd52deddf212bb15d17629f0478c4266e0) | Closed at 1 minute: 2.8 ADA back to the buyer |
+
+A rental started the same way and settled by the Cafe Agent on its own. Sunshine was replaced by a stand-in server here, and a billed minute was shortened to 10 seconds:
+
+| Step | Transaction | What happened |
+|---|---|---|
+| Lock | [`3cd0fb99…6f3cbc`](https://preprod.cardanoscan.io/transaction/3cd0fb99003888d40f980ece6095fe4dd02bb1d871d8cfaa4902f46a096f3cbc) | 3 ADA locked from the page; the agent accepted it and paired the buyer's device after the PIN was typed into the page |
+| Claim | [`fde0fcf3…ae6a19`](https://preprod.cardanoscan.io/transaction/fde0fcf37266b04af31a8ac240c4268af02206846289eeb8f6c87ede7eae6a19) | The buyer ended the session; the agent unpaired and claimed 2 minutes: 2.6 ADA back to the buyer |
 
 ### Run it yourself
 
@@ -143,13 +185,27 @@ just test-frontend
 | `GET /api/listings?gpu=&location=&maxPrice=&game=` | Listings and the available filter values (`maxPrice` in ADA per hour) |
 | `GET /api/listings/<id>` | One listing |
 | `POST /api/sessions` `{lockTxHash, listingId}` | Register the session of a lock transaction; 404 until the lock is in a block |
-| `GET /api/sessions/<lockTxHash>` | The session; `?settlement=check` also looks whether the escrow has been spent |
+| `GET /api/sessions/<lockTxHash>` | The session and the agent's reports about it; `?settlement=check` also looks whether the escrow has been spent |
 | `POST /api/sessions/<lockTxHash>/receipts` `{minutes, signature}` | A signed receipt from the buyer's browser |
 | `GET /api/sessions/<lockTxHash>/receipts/latest` | The receipt a claim should use |
-| `POST /api/sessions/<lockTxHash>/end` | Stop taking receipts |
+| `POST /api/sessions/<lockTxHash>/pin` `{pin, signature}` | The Moonlight PIN, signed with the session key, held for the agent |
+| `POST /api/sessions/<lockTxHash>/end` `{signature}` | The buyer ends the session, signed with the session key; no more receipts are taken |
+| `GET /api/agent/sessions/<lockTxHash>` | What the agent needs: latest receipt, signed PIN and end signal, its earlier reports, the server's clock |
+| `POST /api/agent/sessions/<lockTxHash>/reports` | A report from the agent (accepted, refused, paired, pairing-failed, ended, claimed), signed with the claim key of the session's listing |
 | `/api/chain/...` | Read-through to the chain provider, so its key stays on the server |
 
 The app talks to the public network named in `.env`; it does not use the local devnet.
+
+## Agent: Node
+
+The `agent/` directory is the Cafe Agent described under "Run the Cafe Agent". It uses the off-chain library as a package and runs from source with tsx.
+
+```bash
+just agent            # start it (long-running)
+just agent check      # show its settings and what answers
+just build-agent
+just test-agent
+```
 
 ## Devnet: Yaci DevKit
 
@@ -166,7 +222,7 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 ```bash
 CARDANO_NETWORK=preprod
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also need a provider key for that network. Keys are secrets and never go in `.env`: the off-chain CLI reads `DEMETER_API_KEY` from `off-chain/.env.local`, the frontend reads its key from `frontend/.env.local`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also need a provider key for that network. Keys are secrets and never go in `.env`: the off-chain CLI reads `DEMETER_API_KEY` from `off-chain/.env.local`, the frontend reads its key from `frontend/.env.local`, the agent from `agent/.env.local`.
 
 ## Open-source components
 
@@ -184,7 +240,9 @@ This project builds on the following work by others:
 | [Next.js](https://nextjs.org) 15 and [React](https://react.dev) 19 | The marketplace pages and the backend's API routes |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | The backend's SQLite database |
 | [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), [Instrument Sans](https://github.com/Instrument/instrument-sans), [Martian Mono](https://github.com/evilmartians/mono) via [Fontsource](https://fontsource.org) | Typefaces of the pages (SIL Open Font License) |
-| [Vitest](https://vitest.dev) | Test runner of the off-chain library and the backend |
+| [Sunshine](https://github.com/LizardByte/Sunshine) and [Moonlight](https://moonlight-stream.org) | The game stream host the agent controls through its configuration API, and the client buyers connect with; neither is bundled |
+| [tsx](https://tsx.is) | Runs the agent and the CLI from TypeScript source |
+| [Vitest](https://vitest.dev) | Test runner of the off-chain library, the backend and the agent |
 | [Yaci DevKit](https://devkit.yaci.xyz) | The local devnet the end-to-end tests run on |
 | [Demeter](https://demeter.run) | Blockfrost-compatible API used to reach preprod |
 
