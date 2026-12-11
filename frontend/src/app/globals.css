@@ -747,6 +747,28 @@ main {
   text-align: center;
 }
 
+.invite-pin {
+  margin: 0 0.35rem;
+  font-size: 1.25rem;
+  letter-spacing: 0.2em;
+}
+
+.pairing a.button {
+  display: inline-block;
+  margin-bottom: 0.7rem;
+  text-decoration: none;
+}
+
+.link-button {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .pairing-status {
   margin: 0.9rem 0 0 !important;
   min-height: 1.4em;

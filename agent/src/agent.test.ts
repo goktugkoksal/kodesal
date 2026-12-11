@@ -8,6 +8,8 @@ import {
 } from "kodesal-off-chain";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { MoonlightApp } from "./access.js";
+import { FakeAccess } from "./access.fake.js";
 import { Agent, type AgentDeps } from "./agent.js";
 import type { AgentView, Backend, Registration } from "./backend.js";
 import type { Escrow, ListingTerms } from "./checks.js";
@@ -64,6 +66,8 @@ class World {
   /** How long Sunshine takes to answer a pairing. */
   pairTakesMs = 0;
   sunshineDown = false;
+  /** Set to have buyers play in the browser instead of pairing Moonlight. */
+  browser: FakeAccess | undefined;
   log: string[] = [];
 
   /** The buyer's browser registered the session. */
@@ -111,7 +115,9 @@ class World {
       report: async ({ signature, ...report }) => {
         expect(signature).toEqual({ key: "agent", signature: JSON.stringify(report) });
         this.reports.push(report);
-        this.views.get(report.lockTxHash)!.events.push({ kind: report.kind, detail: report.detail, at: report.at });
+        // As the backend does, the invitation itself is kept out of the events.
+        const detail = report.kind === "invite" ? "" : report.detail;
+        this.views.get(report.lockTxHash)!.events.push({ kind: report.kind, detail, at: report.at });
       },
     };
     const sunshine: Sunshine = {
@@ -132,12 +138,13 @@ class World {
         claim: async (subject, receipt) => {
           if (this.claimFails) throw new Error("the transaction was rejected");
           this.sunshineLog.push("claim");
+          this.browser?.asked.push("claim");
           this.claims.push({ lockTxHash: subject.lockTxHash, ...receipt });
           return "c1".repeat(32);
         },
       },
       backend,
-      sunshine,
+      access: this.browser ?? new MoonlightApp(sunshine),
       sign: async (report): Promise<AgentSignature> => ({ key: "agent", signature: JSON.stringify(report) }),
       own: { claimKey: CLAIM_KEY, seller: SELLER, streamHost: "cafe-t4.example" },
       timing: { intervalMs: 60_000, toleranceMs: 30_000, pairingMs: 300_000 },
@@ -508,5 +515,147 @@ describe("trouble with one escrow", () => {
     await agent.tick();
     expect(world.kinds()).toEqual(["accepted"]);
     expect(world.log.join("\n")).toMatch(/cannot be reached/);
+  });
+});
+
+describe("playing in the browser", () => {
+  let access: FakeAccess;
+  beforeEach(() => {
+    access = new FakeAccess();
+    world.browser = access;
+    agent = new Agent(world.deps());
+  });
+  const invites = () => world.reports.filter((report) => report.kind === "invite");
+
+  /** The buyer opened the link and their stream runs; `minutes` later, receipts are up to date. */
+  async function playing(minutes = 0) {
+    await agent.tick();
+    access.buyerJoined = true;
+    await agent.tick();
+    access.asked = [];
+    if (minutes > 0) {
+      world.now = START + minutes * 60_000;
+      world.receipt(minutes);
+      await agent.tick();
+    }
+  }
+
+  it("accepts an escrow without naming a Moonlight host", async () => {
+    await agent.tick();
+    expect(world.reports[0]).toMatchObject({ kind: "accepted", detail: "" });
+  });
+
+  it("makes an invitation for the session's rented time and reports it to the buyer", async () => {
+    await agent.tick();
+    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10"]);
+    expect(invites()).toEqual([
+      { lockTxHash: LOCK, kind: "invite", detail: JSON.stringify(access.next), at: START },
+    ]);
+  });
+
+  it("makes one invitation, however often the agent looks", async () => {
+    await agent.tick();
+    await agent.tick();
+    await agent.tick();
+    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10"]);
+    expect(invites()).toHaveLength(1);
+  });
+
+  it("tries again when the invitation could not be made, keeping the machine for the session", async () => {
+    access.inviteFails = true;
+    world.escrows.push(escrow(LOCK_2));
+    await agent.tick();
+    expect(invites()).toHaveLength(0);
+    expect(world.kinds(LOCK_2)).toEqual(["refused"]);
+
+    access.inviteFails = false;
+    await agent.tick();
+    expect(invites()).toHaveLength(1);
+  });
+
+  it("makes none for an escrow it refused", async () => {
+    world.escrows = [escrow(LOCK, { lovelace: 1n })];
+    world.open();
+    await agent.tick();
+    expect(world.kinds()).toEqual(["refused"]);
+    expect(access.asked).toEqual([]);
+  });
+
+  it("starts the clock when the buyer's stream runs, not when the invitation is made", async () => {
+    await agent.tick();
+    world.now += 90_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "invite"]);
+
+    access.buyerJoined = true;
+    await agent.tick();
+    expect(world.reports.at(-1)).toEqual({ lockTxHash: LOCK, kind: "paired", detail: "", at: START + 90_000 });
+  });
+
+  it("reports the buyer's arrival once", async () => {
+    await playing();
+    await agent.tick();
+    expect(world.kinds().filter((kind) => kind === "paired")).toHaveLength(1);
+  });
+
+  it("frees the machine, unbilled, when nobody joins in five minutes", async () => {
+    await agent.tick();
+    world.now += 300_001;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "invite", "ended"]);
+    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10", "close"]);
+    expect(world.claims).toEqual([]);
+  });
+
+  it("does not hand a PIN the buyer sends to anything", async () => {
+    await agent.tick();
+    world.pin("4821");
+    await agent.tick();
+    expect(access.asked).toEqual(["invite cafe-5b5b5b5b 10"]);
+    expect(world.kinds()).toEqual(["accepted", "invite"]);
+  });
+
+  it("at the end: revokes the invitation and stops the stream, then claims", async () => {
+    await playing(3);
+    world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+    await agent.tick();
+    expect(access.asked).toEqual(["close", "claim"]);
+    expect(access.live).toBeUndefined();
+    expect(world.claims).toMatchObject([{ lockTxHash: LOCK, minutes: 3 }]);
+  });
+
+  it("claims even when the invitation cannot be revoked, and revokes as soon as it can", async () => {
+    await playing(3);
+    access.closeFails = true;
+    world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+    await agent.tick();
+    expect(world.claims).toMatchObject([{ lockTxHash: LOCK, minutes: 3 }]);
+    expect(access.live).toBeDefined();
+
+    access.closeFails = false;
+    world.escrows = [];
+    await agent.tick();
+    expect(access.live).toBeUndefined();
+  });
+
+  it("carries on after a restart without a second invitation", async () => {
+    await agent.tick();
+    agent = new Agent(world.deps());
+    await agent.tick();
+    access.buyerJoined = true;
+    await agent.tick();
+    expect(invites()).toHaveLength(1);
+    expect(world.kinds()).toEqual(["accepted", "invite", "paired"]);
+  });
+
+  it("never writes the link or the PIN to its log", async () => {
+    await playing(2);
+    world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+    await agent.tick();
+    const lines = world.log.join("\n");
+    expect(world.log.length).toBeGreaterThan(2);
+    expect(lines).not.toContain(access.next.pin);
+    expect(lines).not.toContain("s3cr3t");
+    expect(lines).not.toContain("play.example");
   });
 });

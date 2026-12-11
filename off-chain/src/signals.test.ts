@@ -6,9 +6,11 @@ import {
   type AgentReport,
   signAgentReport,
   signEnd,
+  signInviteRequest,
   signPin,
   verifyAgentReport,
   verifyEnd,
+  verifyInviteRequest,
   verifyPin,
 } from "./signals.js";
 
@@ -50,6 +52,34 @@ describe("the buyer's end signal", () => {
     const signature = signEnd(key.secretKey, LOCK);
     expect(verifyEnd(stranger.publicKey, LOCK, signature)).toBe(false);
     expect(verifyEnd(key.publicKey, OTHER_LOCK, signature)).toBe(false);
+  });
+});
+
+describe("the buyer's request for the invite", () => {
+  const AT = 1_800_000_000_000;
+
+  it("verifies against the session key that signed it", () => {
+    const signature = signInviteRequest(key.secretKey, LOCK, AT);
+    expect(verifyInviteRequest(key.publicKey, LOCK, AT, signature)).toBe(true);
+  });
+
+  it("is not another key's, another session's or another moment's", () => {
+    const signature = signInviteRequest(key.secretKey, LOCK, AT);
+    expect(verifyInviteRequest(stranger.publicKey, LOCK, AT, signature)).toBe(false);
+    expect(verifyInviteRequest(key.publicKey, OTHER_LOCK, AT, signature)).toBe(false);
+    expect(verifyInviteRequest(key.publicKey, LOCK, AT + 1, signature)).toBe(false);
+  });
+
+  it("is not an end signal or a PIN under another name", () => {
+    expect(verifyInviteRequest(key.publicKey, LOCK, AT, signEnd(key.secretKey, LOCK))).toBe(false);
+    expect(verifyEnd(key.publicKey, LOCK, signInviteRequest(key.secretKey, LOCK, AT))).toBe(false);
+  });
+
+  it("carries a whole number of milliseconds", () => {
+    for (const at of [1.5, -1, Number.NaN]) {
+      expect(() => signInviteRequest(key.secretKey, LOCK, at)).toThrow(/time/);
+      expect(verifyInviteRequest(key.publicKey, LOCK, at, "00".repeat(64))).toBe(false);
+    }
   });
 });
 

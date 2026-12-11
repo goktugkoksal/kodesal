@@ -199,6 +199,8 @@ export function closeSession(db: Db, lockTxHash: string, at: number): Session {
     `UPDATE sessions SET status = 'ended', ended_at = ?
      WHERE lock_tx_hash = ? AND status = 'active'`,
   ).run(at, lockTxHash);
+  // The buyer's invite to the stream is of no use from here on.
+  db.prepare("DELETE FROM invites WHERE lock_tx_hash = ?").run(lockTxHash);
   return requireSession(db, lockTxHash);
 }
 
@@ -219,6 +221,7 @@ export async function refreshSettlement(
       `UPDATE sessions SET status = 'settled', ended_at = COALESCE(ended_at, ?)
        WHERE lock_tx_hash = ?`,
     ).run(Date.now(), lockTxHash);
+    db.prepare("DELETE FROM invites WHERE lock_tx_hash = ?").run(lockTxHash);
   }
   return getSession(db, lockTxHash);
 }

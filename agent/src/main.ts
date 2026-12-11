@@ -19,18 +19,22 @@ import {
   type Deployment,
 } from "kodesal-off-chain/node";
 
+import { MoonlightApp, type BuyerAccess } from "./access.js";
 import { Agent } from "./agent.js";
 import { HttpBackend } from "./backend.js";
 import type { Escrow } from "./checks.js";
 import { agentSettings } from "./config.js";
 import { withAgentKey } from "./keyfile.js";
+import { MoonlightWeb } from "./moonlightweb.js";
 import { SunshineApi } from "./sunshine.js";
 
-// The Cafe Agent: runs on the seller's machine, next to Sunshine.
+// The Cafe Agent: runs on the seller's machine, next to Sunshine (and, when
+// buyers play in the browser, MoonlightWeb).
 //
-//   npm start          serve: watch for escrows, pair buyers, claim
+//   npm start          serve: watch for escrows, let buyers in, claim
 //   npm start check    show what the agent would run with, and whether the
-//                      backend and Sunshine answer; changes nothing
+//                      backend and the streaming software answer; changes
+//                      nothing
 //   npm start keygen   generate the agent's own key into .env.local
 //
 // Settings come from .env.local (see .env.example) and the shared ../.env.
@@ -112,11 +116,15 @@ async function check({ settings, name, wallet, contract, address, claimKey, sell
   say("Agent address", address);
   say("Claim key", claimKey);
   say("Seller address", seller);
-  say("Stream host", settings.streamHost);
+  if (settings.buyerAccess === "moonlight") {
+    say("Buyers use", `the Moonlight app, adding the host ${settings.streamHost}`);
+  } else {
+    say("Buyers use", `a browser, at ${settings.moonlightWeb.publicUrl ?? "the address MoonlightWeb puts in its links"}`);
+  }
   say(
     "Receipts",
-    `every ${settings.timing.intervalMs / 1000} s from the pairing, ${settings.timing.toleranceMs / 1000} s tolerance; ` +
-      `${settings.timing.pairingMs / 1000} s to pair`,
+    `every ${settings.timing.intervalMs / 1000} s from the buyer's arrival, ${settings.timing.toleranceMs / 1000} s tolerance; ` +
+      `${settings.timing.pairingMs / 1000} s to arrive`,
   );
 
   const results = [
@@ -143,24 +151,40 @@ async function check({ settings, name, wallet, contract, address, claimKey, sell
       const mine = (listings ?? []).filter((one) => one.claimKey === claimKey && one.seller === seller);
       return `${settings.backendUrl}, listings of this agent: ${mine.map((one) => one.id).join(", ") || "none"}`;
     }),
-    await attempt("Sunshine", async () => {
-      const sunshine = new SunshineApi(settings.sunshine);
-      const version = await sunshine.version();
-      const clients = await sunshine.clients();
-      return `${settings.sunshine.url}, version ${version}, ${clients.length} paired client(s)`;
-    }),
+    settings.buyerAccess === "moonlight"
+      ? await attempt("Sunshine", async () => {
+          const sunshine = new SunshineApi(settings.sunshine);
+          const version = await sunshine.version();
+          const clients = await sunshine.clients();
+          return `${settings.sunshine.url}, version ${version}, ${clients.length} paired client(s)`;
+        })
+      : await attempt("MoonlightWeb", async () => {
+          const moonlightWeb = new MoonlightWeb(settings.moonlightWeb);
+          const version = await moonlightWeb.version();
+          const { host, app } = await moonlightWeb.target();
+          const busy = (await moonlightWeb.joined()) ? "; a guest is streaming right now" : "";
+          return `${settings.moonlightWeb.url}, version ${version}, buyers get "${app.name}" on host "${host.name}"${busy}`;
+        }),
   ];
   if (results.includes(false)) process.exitCode = 1;
 }
 
 async function serve({ settings, name, log, wallet, contract, address, claimKey, seller }: Setup) {
-  const sunshine = new SunshineApi(settings.sunshine);
+  const access: BuyerAccess =
+    settings.buyerAccess === "moonlight"
+      ? new MoonlightApp(new SunshineApi(settings.sunshine))
+      : new MoonlightWeb(settings.moonlightWeb);
   log(`Cafe Agent on ${name}: claim key ${claimKey}, escrow address ${contract.address}`);
-  log(`Backend ${settings.backendUrl}; Sunshine ${settings.sunshine.url}; buyers connect to ${settings.streamHost}`);
+  log(
+    settings.buyerAccess === "moonlight"
+      ? `Backend ${settings.backendUrl}; Sunshine ${settings.sunshine.url}; buyers add ${settings.streamHost} in Moonlight`
+      : `Backend ${settings.backendUrl}; MoonlightWeb ${settings.moonlightWeb.url}; buyers play in the browser`,
+  );
+  const software = settings.buyerAccess === "moonlight" ? "Sunshine" : "MoonlightWeb";
   try {
-    log(`Sunshine version ${await sunshine.version()}`);
+    log(`${software} version ${await access.version()}`);
   } catch (error) {
-    log(`${(error as Error).message}. Sessions will be accepted, but nobody can be paired until it answers.`);
+    log(`${(error as Error).message}. Sessions will be accepted, but nobody gets in until it answers.`);
   }
 
   // The UTxOs behind the escrows of the latest look at the chain.
@@ -200,7 +224,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
       },
     },
     backend: new HttpBackend(settings.backendUrl),
-    sunshine,
+    access,
     sign: (report) => signAgentReport(wallet, address, report),
     own: { claimKey, seller, streamHost: settings.streamHost },
     timing: settings.timing,

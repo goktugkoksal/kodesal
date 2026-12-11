@@ -1,6 +1,7 @@
 import {
   AGENT_REPORT_KINDS,
   verifyAgentReport,
+  verifyInviteRequest,
   verifyPin,
   type AgentReport,
   type AgentReportKind,
@@ -24,10 +25,19 @@ import {
 // receipts. The backend carries it and vouches for none of it: the buyer's
 // PIN is signed with the session key, the agent's reports with its claim key,
 // and each side checks the other's signature again on arrival.
+//
+// One thing it carries is a secret: the invite that lets the buyer play in
+// the browser, a link and a PIN the agent made. Everything else here can be
+// read by anyone who knows a lock transaction's hash, which is public. The
+// invite is kept apart from all of that and handed only to a request signed
+// with the session key.
 
 export type AgentEvent = { kind: AgentReportKind; detail: string; at: number };
 
 export type SignedPin = { pin: string; signature: string };
+
+/** The buyer's way into the stream from a browser. */
+export type Invite = { url: string; pin: string };
 
 /** What the page is told about a session. */
 export type SessionAnswer = {
@@ -50,6 +60,8 @@ export type AgentView = {
   now: number;
 };
 
+/** A signed request for the invite is good for this long around its time. */
+export const INVITE_REQUEST_WINDOW_MS = 60_000;
 /** An agent's clock may differ from the server's by this much. */
 export const REPORT_WINDOW_MS = 5 * 60_000;
 const MAX_DETAIL = 300;
@@ -125,9 +137,51 @@ export function submitPin(db: Db, lockTxHash: string, request: SignedPin, now: n
   ).run(lockTxHash, pin, signature, now);
 }
 
+/** The invite in an agent's report, if it is a web link and a PIN of digits. */
+function parseInvite(detail: string): Invite | undefined {
+  try {
+    const { url, pin } = JSON.parse(detail) as Partial<Invite>;
+    if (typeof url !== "string" || typeof pin !== "string") return undefined;
+    // The page opens this link: nothing but a web address may get that far.
+    if (!["https:", "http:"].includes(new URL(url).protocol)) return undefined;
+    return /^[0-9]{4,12}$/.test(pin) ? { url, pin } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The invite of a session, for its buyer: the request carries the time it was
+ * made at and the session key's signature over it. The answers do not tell a
+ * stranger whether an invite exists.
+ */
+export function readInvite(
+  db: Db,
+  lockTxHash: string,
+  request: { at: number; signature: string },
+  now: number,
+): Invite {
+  const session = requireSession(db, lockTxHash);
+  const { at, signature } = request ?? {};
+  if (
+    typeof at !== "number" ||
+    typeof signature !== "string" ||
+    Math.abs(now - at) > INVITE_REQUEST_WINDOW_MS ||
+    !verifyInviteRequest(session.sessionVk, lockTxHash, at, signature)
+  ) {
+    throw new ApiError(403, "The invite is shown only to a fresh request signed with this session's key");
+  }
+  const invite = db
+    .prepare("SELECT url, pin FROM invites WHERE lock_tx_hash = ?")
+    .get(lockTxHash) as Invite | undefined;
+  if (invite === undefined) throw new ApiError(404, "There is no invite for this session right now");
+  return invite;
+}
+
 /**
  * Take a report from the agent of the session's listing. "refused" and
- * "ended" close the session: the agent is not serving it (any more).
+ * "ended" close the session: the agent is not serving it (any more). An
+ * "invite" is kept apart; the events only show that there is one.
  */
 export async function addAgentReport(
   db: Db,
@@ -160,9 +214,25 @@ export async function addAgentReport(
   if (listing === undefined || !(await verify(report, signature, listing.claimKey))) {
     throw new ApiError(403, "The report is not signed with the claim key of this session's listing");
   }
+  let shown = detail;
+  if (kind === "invite") {
+    const invite = parseInvite(detail);
+    if (invite === undefined) {
+      throw new ApiError(400, 'The detail of an "invite" report is JSON { url (http or https), pin (digits) }');
+    }
+    if (session.status !== "active") {
+      throw new ApiError(409, "This session is over; nobody is invited to it any more");
+    }
+    db.prepare(
+      `INSERT INTO invites VALUES (?, ?, ?, ?)
+       ON CONFLICT (lock_tx_hash) DO UPDATE SET
+         url = excluded.url, pin = excluded.pin, made_at = excluded.made_at`,
+    ).run(lockTxHash, invite.url, invite.pin, at);
+    shown = "";
+  }
   db.prepare(
     `INSERT INTO session_events VALUES (?, ?, ?, ?)
      ON CONFLICT (lock_tx_hash, kind, at) DO NOTHING`,
-  ).run(lockTxHash, kind, detail, at);
+  ).run(lockTxHash, kind, shown, at);
   if (kind === "refused" || kind === "ended") closeSession(db, lockTxHash, at);
 }

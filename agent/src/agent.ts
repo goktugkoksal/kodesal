@@ -5,17 +5,19 @@ import {
   type AgentSignature,
 } from "kodesal-off-chain";
 
+import type { BuyerAccess } from "./access.js";
 import type { AgentView, Backend } from "./backend.js";
 import { checkEscrow, type Escrow } from "./checks.js";
 import { sessionEnd, trustedReceipt, type SignedReceipt, type Timing } from "./session.js";
-import type { Sunshine } from "./sunshine.js";
 
 // The agent's loop. Each tick it looks at the escrows locked for its claim
 // key and moves every one a step along:
 //
 //   new escrow     check it; accept it (or refuse it, saying why)
-//   PIN arrived    hand it to Sunshine; report the outcome
-//   session over   unpair, then claim with the latest receipt
+//   accepted       let the buyer in: make their invitation to play in the
+//                  browser and watch for them to join, or hand the PIN their
+//                  Moonlight shows to Sunshine; report the outcome
+//   session over   shut the buyer out, then claim with the latest receipt
 //
 // It keeps next to nothing in memory. What it has done is read back from its
 // own reports at the backend and from the chain, so it can be stopped and
@@ -29,14 +31,15 @@ export type AgentDeps = {
     claim(escrow: Escrow, receipt: SignedReceipt): Promise<string>;
   };
   backend: Backend;
-  sunshine: Sunshine;
+  /** How buyers get onto the machine: a browser tab, or the Moonlight app. */
+  access: BuyerAccess;
   /** Sign a report with the claim key. */
   sign(report: AgentReport): Promise<AgentSignature>;
   own: {
     claimKey: string;
     /** Where the seller is paid. */
     seller: string;
-    /** The address buyers add in Moonlight. */
+    /** The address buyers add in Moonlight; unused when they play in the browser. */
     streamHost: string;
   };
   timing: Timing;
@@ -66,7 +69,7 @@ export class Agent {
   private readonly claimedAt = new Map<string, number>();
   /** The session on the machine as of the last tick. */
   private serving: string | undefined;
-  /** Sunshine could not be reached when a session ended. */
+  /** The buyer could not be shut out when a session ended. */
   private cleanupOwed = false;
 
   constructor(private readonly deps: AgentDeps) {}
@@ -137,7 +140,11 @@ export class Agent {
         await this.report(lockTxHash, "refused", "the machine is in use by another session", view.now);
         return this.drop(lockTxHash);
       }
-      await this.report(lockTxHash, "accepted", own.streamHost, view.now);
+      const host = this.deps.access.mode === "moonlight" ? own.streamHost : "";
+      await this.report(lockTxHash, "accepted", host, view.now);
+      // From here on the session holds the machine, whatever fails next.
+      view.events.push({ kind: "accepted", detail: host, at: view.now });
+      subject.view = view;
       log(`${id}: accepted, ${datum.maxMinutes} minutes at most for listing "${datum.listingId}"`);
     }
     if (view === undefined) return false;
@@ -167,7 +174,11 @@ export class Agent {
         now,
       );
       if (why === undefined) {
-        await this.pairIfAsked(lockTxHash, datum.sessionVk, view);
+        if (this.deps.access.mode === "moonlight") {
+          await this.pairIfAsked(lockTxHash, datum.sessionVk, view);
+        } else {
+          await this.admit(lockTxHash, datum.maxMinutes, view);
+        }
         return true;
       }
       log(`${id}: session over, ${why}`);
@@ -192,6 +203,25 @@ export class Agent {
     return false;
   }
 
+  /**
+   * Playing in the browser: make the session's invitation, then wait for the
+   * buyer's stream to run, which is when the clock starts. The invitation is
+   * a secret between the agent and the buyer, so it goes into the report and
+   * nowhere else: not into the log, not into an error.
+   */
+  private async admit(lockTxHash: string, maxMinutes: number, view: AgentView): Promise<void> {
+    const id = short(lockTxHash);
+    if (!has(view, "invite")) {
+      const invite = await this.deps.access.invite({ name: `cafe-${id}`, minutes: maxMinutes });
+      await this.report(lockTxHash, "invite", JSON.stringify(invite), view.now);
+      this.deps.log(`${id}: invitation to play in the browser made and sent to the buyer`);
+      return;
+    }
+    if (has(view, "paired") || !(await this.deps.access.joined())) return;
+    await this.report(lockTxHash, "paired", "", view.now);
+    this.deps.log(`${id}: the buyer's stream is running; the clock starts`);
+  }
+
   /** Hand a PIN the buyer signed to Sunshine, unless that PIN was tried before. */
   private async pairIfAsked(lockTxHash: string, sessionVk: string, view: AgentView): Promise<void> {
     const { pin } = view;
@@ -207,7 +237,7 @@ export class Agent {
     const asked = this.deps.now();
     let result;
     try {
-      result = await this.deps.sunshine.pair(pin.pin, `cafe-${id}`);
+      result = await this.deps.access.pair(pin.pin, `cafe-${id}`);
     } catch (error) {
       result = { ok: false as const, why: (error as Error).message };
     }
@@ -221,17 +251,18 @@ export class Agent {
   }
 
   /**
-   * Stop the stream and unpair. A failure does not hold up the claim: the
-   * session is over either way, and this is tried again on later ticks.
+   * Shut the buyer out: revoke their invitation or unpair their device, and
+   * stop the stream. A failure does not hold up the claim: the session is
+   * over either way, and this is tried again on later ticks.
    */
   private async close(id: string): Promise<void> {
     try {
-      await this.deps.sunshine.closeSession();
+      await this.deps.access.close();
       this.cleanupOwed = false;
-      this.deps.log(`${id}: stream closed, clients unpaired`);
+      this.deps.log(`${id}: stream closed, the buyer's access revoked`);
     } catch (error) {
       this.cleanupOwed = true;
-      this.deps.log(`${id}: could not unpair, will try again: ${(error as Error).message}`);
+      this.deps.log(`${id}: could not revoke the buyer's access, will try again: ${(error as Error).message}`);
     }
   }
 

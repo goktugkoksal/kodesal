@@ -1,3 +1,4 @@
+import type { AccessMode } from "./access.js";
 import type { Timing } from "./session.js";
 
 // The agent's own settings, from agent/.env.local. The key (AGENT_MNEMONIC), the
@@ -7,8 +8,13 @@ import type { Timing } from "./session.js";
 export type AgentSettings = {
   /** Where the marketplace backend runs. */
   backendUrl: string;
+  /** How buyers get onto the machine. */
+  buyerAccess: AccessMode;
+  /** For "browser": MoonlightWeb on this machine and what buyers get of it. */
+  moonlightWeb: { url: string; app: string; host: string | undefined; publicUrl: string | undefined };
+  /** For "moonlight": Sunshine's own API. */
   sunshine: { url: string; user: string; password: string };
-  /** The address buyers add in Moonlight to reach this machine. */
+  /** For "moonlight": the address buyers add in Moonlight to reach this machine. */
   streamHost: string;
   /** Where the seller is paid; the deployment's demo seller when unset. */
   seller: string | undefined;
@@ -37,6 +43,27 @@ export function agentSettings(env: Env = process.env): SettingsResult {
     }
     return value.replace(/\/+$/, "");
   };
+  const mode = env.BUYER_ACCESS?.trim() || "browser";
+  if (mode !== "browser" && mode !== "moonlight") problems.push('BUYER_ACCESS must be "browser" or "moonlight"');
+  const moonlight = mode === "moonlight";
+  /** A setting only the Moonlight way in needs. */
+  const forMoonlight = (name: string) => (moonlight ? text(name) : (env[name]?.trim() ?? ""));
+  const optionalUrl = (name: string) => (env[name]?.trim() ? url(name) : undefined);
+  // MoonlightWeb gives its owner's rights to callers on its own machine that
+  // name it as such, and to nobody else without a browser login.
+  const ownMachine = (name: string, fallback: string): string => {
+    const value = url(name, fallback);
+    let host = "";
+    try {
+      host = new URL(value).hostname;
+    } catch {
+      return value;
+    }
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
+      problems.push(`${name} must be this machine's own address, https://localhost with its port`);
+    }
+    return value;
+  };
   const seconds = (name: string, fallback: number): number => {
     const raw = env[name]?.trim();
     if (!raw) return fallback * 1000;
@@ -49,12 +76,19 @@ export function agentSettings(env: Env = process.env): SettingsResult {
 
   const settings: AgentSettings = {
     backendUrl: url("BACKEND_URL"),
+    buyerAccess: moonlight ? "moonlight" : "browser",
+    moonlightWeb: {
+      url: ownMachine("MOONLIGHTWEB_URL", "https://localhost"),
+      app: env.MOONLIGHTWEB_APP?.trim() || "Desktop",
+      host: env.MOONLIGHTWEB_HOST?.trim() || undefined,
+      publicUrl: optionalUrl("PUBLIC_PLAY_URL"),
+    },
     sunshine: {
       url: url("SUNSHINE_URL", "https://localhost:47990"),
-      user: text("SUNSHINE_USER"),
-      password: text("SUNSHINE_PASSWORD"),
+      user: forMoonlight("SUNSHINE_USER"),
+      password: forMoonlight("SUNSHINE_PASSWORD"),
     },
-    streamHost: text("STREAM_HOST"),
+    streamHost: forMoonlight("STREAM_HOST"),
     seller: env.SELLER_ADDRESS?.trim() || undefined,
     timing: {
       intervalMs: seconds("RECEIPT_INTERVAL_SECONDS", 60),

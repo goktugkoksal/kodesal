@@ -54,7 +54,7 @@ export function Pairing({ lockTxHash, secretKey, events, pinSubmittedAt, onAnswe
   if (accepted === undefined) {
     return (
       <section className="pairing" aria-labelledby="pairing-title">
-        <h2 id="pairing-title">Connect with Moonlight</h2>
+        <h2 id="pairing-title">Getting you connected</h2>
         <p role="status">
           Waiting for the seller&apos;s agent to check your lock. It answers a few seconds after
           the lock is on-chain.

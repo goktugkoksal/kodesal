@@ -1,7 +1,7 @@
-import type { SessionAnswer } from "@/server/relay";
+import type { Invite, SessionAnswer } from "@/server/relay";
 import type { Session } from "@/server/sessions";
 
-export type { SessionAnswer };
+export type { Invite, SessionAnswer };
 
 /** A refusal from the backend, with its HTTP status. */
 export class BackendError extends Error {
@@ -41,3 +41,7 @@ export const postPin = (lockTxHash: string, pin: string, signature: string) =>
 
 export const endSession = (lockTxHash: string, signature: string) =>
   call<SessionAnswer>(`/api/sessions/${lockTxHash}/end`, { signature });
+
+/** The buyer's invite to the stream; `signature` is the session key's over `at`. */
+export const fetchInvite = (lockTxHash: string, at: number, signature: string) =>
+  call<Invite>(`/api/sessions/${lockTxHash}/invite`, { at, signature });

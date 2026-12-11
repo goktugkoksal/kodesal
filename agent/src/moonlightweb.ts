@@ -1,0 +1,231 @@
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+
+import type { BuyerAccess, Invite } from "./access.js";
+import type { PairResult } from "./sunshine.js";
+
+// The buyer plays in a browser tab: MoonlightWeb
+// (https://github.com/linckosz/moonlight-web, GPL-3.0, run as released) sits
+// next to Sunshine on the rented machine and streams it to a web page. Its
+// "session sharing" makes an invitation, a link and a six-digit PIN, that
+// lets one device into one app. The agent makes one per session.
+//
+// The agent talks to the API MoonlightWeb's own pages use, as read from the
+// sources of v0.5.0:
+//
+//   GET  /api/health                         { version }
+//   GET  /api/hosts                          { hosts: [{ uuid, name, customName, pairState, isLocalHost }] }
+//   GET  /api/hosts/<uuid>/apps              { apps: [{ id, name }] }
+//   POST /api/share/slots/2/permissions      { gamepad, keyboardMouse, hid }
+//   POST /api/share/slots/2/activate         { ttl_secs, host_uuid, app_id } -> { url, pin, permissions }
+//   GET  /api/share/status                   { slots: [{ slot, state, streaming }] }
+//   POST /api/share/slots/2/deactivate       revokes link, PIN and the guest's cookie
+//   POST /api/hosts/<uuid>/stop-session      ends every stream on the host and closes the app
+//
+// (backend/src/server/routes/HostRoutes.cpp, ShareRoutes.cpp, ShareManager.cpp
+// and the stop-session route in backend/src/main.cpp.)
+//
+// There is nothing to log in with. MoonlightWeb gives a caller on the machine
+// itself, asking under the name localhost, the rights of its owner
+// (RequestGuard.cpp), and asks a browser's key proof only of sessions that
+// have one. So the agent must run on the same machine, and MOONLIGHTWEB_URL
+// must say localhost. No Origin header is sent: with one, the request would be
+// judged as a web page's.
+//
+// What the API does not have:
+//   - a way to start a stream without a viewer: /api/hosts/<uuid>/start sets up
+//     the caller's own WebRTC session. Instead the invitation names the app,
+//     and the guest's arrival launches it.
+//   - a lifetime of the agent's choosing: 1, 4, 8, 24 or 48 hours, or none.
+//     The agent takes the shortest that covers the session and revokes the
+//     invitation itself when the session ends.
+
+/** The first of MoonlightWeb's four player slots; one session, one slot. */
+const SLOT = 2;
+const LIFETIMES_S = [3600, 4 * 3600, 8 * 3600, 24 * 3600, 48 * 3600];
+const KEYBOARD_AND_MOUSE = { gamepad: false, keyboardMouse: true, hid: false };
+const TIMEOUT_MS = 15_000;
+/** Stopping waits for Sunshine to close the app. */
+const STOP_TIMEOUT_MS = 45_000;
+
+type Json = Record<string, unknown>;
+type Host = { uuid: string; name: string; customName: string; pairState: string; isLocalHost: boolean };
+
+export type MoonlightWebOptions = {
+  /** MoonlightWeb on this machine, e.g. https://localhost:8443 */
+  url: string;
+  /** The name of the app buyers get, as Sunshine lists it. */
+  app: string;
+  /** Which host, by name, when MoonlightWeb knows several. */
+  host?: string;
+  /** The address buyers reach MoonlightWeb at; its own link when unset. */
+  publicUrl?: string;
+};
+
+export class MoonlightWeb implements BuyerAccess {
+  readonly mode = "browser";
+  private readonly base: URL;
+
+  constructor(private readonly options: MoonlightWebOptions) {
+    this.base = new URL(options.url);
+  }
+
+  async version(): Promise<string> {
+    const json = await this.call("GET", "/api/health");
+    return typeof json.version === "string" ? json.version : "unknown";
+  }
+
+  /** The host and app buyers are let into; throws when either is missing. */
+  async target(): Promise<{ host: Host; app: { id: number; name: string } }> {
+    const host = await this.host();
+    const json = await this.call("GET", `/api/hosts/${encodeURIComponent(host.uuid)}/apps`);
+    const apps = (Array.isArray(json.apps) ? json.apps : []) as { id: number; name: string }[];
+    const wanted = this.options.app.toLowerCase();
+    const app = apps.find((one) => String(one.name).toLowerCase() === wanted);
+    if (app === undefined) {
+      throw this.problem(
+        `host "${host.name}" has no app "${this.options.app}". It has: ${apps.map((one) => one.name).join(", ") || "none"}`,
+      );
+    }
+    return { host, app };
+  }
+
+  async invite(session: { name: string; minutes: number }): Promise<Invite> {
+    const { host, app } = await this.target();
+    // An invitation is minted with the permissions its slot remembers, so
+    // they are set first: it never exists with any others.
+    await this.call("POST", `/api/share/slots/${SLOT}/permissions`, KEYBOARD_AND_MOUSE);
+    const needed = session.minutes * 60;
+    const lifetime = LIFETIMES_S.find((choice) => choice > needed) ?? LIFETIMES_S.at(-1);
+    const answer = await this.call("POST", `/api/share/slots/${SLOT}/activate`, {
+      ttl_secs: lifetime,
+      host_uuid: host.uuid,
+      app_id: app.id,
+    });
+
+    const granted = answer.permissions as Partial<typeof KEYBOARD_AND_MOUSE> | undefined;
+    const token = typeof answer.url === "string" ? tokenOf(answer.url) : undefined;
+    const pin = typeof answer.pin === "string" ? answer.pin : "";
+    let wrong: string | undefined;
+    if (granted?.keyboardMouse !== true || granted.gamepad === true || granted.hid === true) {
+      wrong = "the invitation did not come out with keyboard and mouse only";
+    } else if (token === undefined || !/^\d{4,12}$/.test(pin)) {
+      // Not quoted: what did come back may be half of a way in.
+      wrong = "the invitation came without a link and PIN this agent can read";
+    }
+    if (wrong !== undefined) {
+      await this.call("POST", `/api/share/slots/${SLOT}/deactivate`).catch(() => undefined);
+      throw this.problem(wrong);
+    }
+    const { publicUrl } = this.options;
+    return {
+      url: publicUrl ? `${publicUrl.replace(/\/+$/, "")}/p/${token}` : (answer.url as string),
+      pin,
+    };
+  }
+
+  async joined(): Promise<boolean> {
+    const json = await this.call("GET", "/api/share/status");
+    const slots = (Array.isArray(json.slots) ? json.slots : []) as { slot?: unknown; streaming?: unknown }[];
+    return slots.some((slot) => slot.slot === SLOT && slot.streaming === true);
+  }
+
+  pair(): Promise<PairResult> {
+    return Promise.resolve({ ok: false, why: "this machine is played in the browser, without a Moonlight PIN" });
+  }
+
+  async close(): Promise<void> {
+    const failures: Error[] = [];
+    // The way in goes first, so that nobody rejoins a stream being stopped.
+    await this.call("POST", `/api/share/slots/${SLOT}/deactivate`).catch((error) => failures.push(error));
+    try {
+      const host = await this.host();
+      await this.call("POST", `/api/hosts/${encodeURIComponent(host.uuid)}/stop-session`, {}, STOP_TIMEOUT_MS);
+    } catch (error) {
+      failures.push(error as Error);
+    }
+    if (failures[0] !== undefined) throw failures[0];
+  }
+
+  private async host(): Promise<Host> {
+    const json = await this.call("GET", "/api/hosts");
+    const hosts = (Array.isArray(json.hosts) ? json.hosts : []) as Host[];
+    const named = this.options.host?.toLowerCase();
+    const paired = hosts.filter((host) => host.pairState === "paired");
+    const candidates =
+      named === undefined
+        ? paired
+        : paired.filter((host) => [host.name, host.customName, host.uuid].some((name) => name?.toLowerCase() === named));
+    const host = candidates.find((one) => one.isLocalHost) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    if (host !== undefined) return host;
+    if (candidates.length > 1) {
+      throw this.problem(
+        `several hosts are paired (${candidates.map((one) => one.name).join(", ")}): name one in MOONLIGHTWEB_HOST`,
+      );
+    }
+    throw this.problem(
+      named === undefined
+        ? "no host is paired: open its page on this machine and pair it with Sunshine"
+        : `no paired host is called "${this.options.host}"`,
+    );
+  }
+
+  private problem(why: string): Error {
+    return new Error(`MoonlightWeb at ${this.base.origin}: ${why}`);
+  }
+
+  /**
+   * One request. The certificate is MoonlightWeb's own, self-signed, so it is
+   * not verified; the address is this machine's.
+   */
+  private call(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<Json> {
+    const url = new URL(path, this.base);
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const headers: Record<string, string> = {};
+    if (payload !== undefined) {
+      headers["content-type"] = "application/json";
+      headers["content-length"] = String(Buffer.byteLength(payload));
+    }
+    return new Promise<Json>((resolve, reject) => {
+      const fail = (why: string) => reject(this.problem(why));
+      const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+      const request = send(url, { method, headers, timeout: timeoutMs, rejectUnauthorized: false }, (response) => {
+        let raw = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => (raw += chunk));
+        response.on("end", () => {
+          const status = response.statusCode ?? 0;
+          let json: Json = {};
+          try {
+            json = JSON.parse(raw) as Json;
+          } catch {
+            // An answer that is not JSON has nothing the agent reads.
+          }
+          if (status >= 200 && status <= 299) return resolve(json);
+          if (status === 401) {
+            return fail("wants a login. The agent has none: it must run on the same machine and call it as localhost");
+          }
+          if (status >= 300 && status <= 399) return fail("redirects: MOONLIGHTWEB_URL must be its https address");
+          // Only its short error code is quoted, never a whole answer.
+          const code = [json.code, json.error].find((one) => typeof one === "string" && one.length <= 80);
+          fail(`${method} ${path} answered ${status}${code ? ` (${code as string})` : ""}`);
+        });
+      });
+      request.on("timeout", () => request.destroy(new Error("no answer in time")));
+      request.on("error", (error) => fail(`${method} ${path} failed: ${error.message || "no connection"}`));
+      request.end(payload);
+    });
+  }
+}
+
+/** The invitation's token: MoonlightWeb writes links as …/p/<token> or …#t=<token>. */
+function tokenOf(link: string): string | undefined {
+  try {
+    const url = new URL(link);
+    const token =
+      /^\/p\/([^/]+)$/.exec(url.pathname)?.[1] ?? new URLSearchParams(url.hash.replace(/^#/, "")).get("t") ?? "";
+    return /^[A-Za-z0-9_-]{16,}$/.test(token) ? token : undefined;
+  } catch {
+    return undefined;
+  }
+}

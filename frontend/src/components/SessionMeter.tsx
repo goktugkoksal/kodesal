@@ -7,6 +7,7 @@ import * as api from "@/client/api";
 import { readSessionKey, type StoredSessionKey } from "@/client/session-key";
 import { loadLibrary } from "@/client/wallet";
 import { Pairing } from "@/components/Pairing";
+import { PlayInBrowser } from "@/components/PlayInBrowser";
 import type { AgentEvent } from "@/server/relay";
 import type { Session } from "@/server/sessions";
 import { ada, clock, duration, explorerTx, shorten } from "@/shared/units";
@@ -26,9 +27,11 @@ const when = (ms: number) =>
 
 /**
  * The running session: a clock, the amount spent, and one signed receipt per
- * billed minute. The clock starts when the seller's agent has paired the
- * buyer's device, not when the lock lands: time spent connecting is free. Receipts are signed here with the session key this browser
- * kept at lock time, then handed to the backend for the seller to claim with.
+ * billed minute. The clock starts when the buyer is on the machine (their
+ * stream runs in the browser, or their Moonlight device is paired), not when
+ * the lock lands: time spent connecting is free. Receipts are signed here
+ * with the session key this browser kept at lock time, then handed to the
+ * backend for the seller to claim with.
  */
 export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }: Props) {
   const [session, setSession] = useState<Session | undefined>(initial?.session);
@@ -43,6 +46,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   const skew = useRef(0);
   const busy = useRef(false);
   const retryAt = useRef(0);
+  const serverNow = useCallback(() => Date.now() + skew.current, []);
 
   const take = useCallback((answer: api.SessionAnswer) => {
     skew.current = answer.now - Date.now();
@@ -205,7 +209,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
           <p className="meter-note">
             {listing === undefined
               ? "No session is known for this transaction. Start one from a station's page."
-              : "This usually takes under a minute. Nothing is billed until your device is paired."}
+              : "This usually takes under a minute. Nothing is billed until you are connected."}
           </p>
         </div>
         <p>Lock transaction {lockLink}</p>
@@ -227,6 +231,8 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   const refusal = events.find((event) => event.kind === "refused");
   const closing = events.find((event) => event.kind === "ended");
   const claim = events.findLast((event) => event.kind === "claimed");
+  // An agent that has buyers play in the browser names no Moonlight host.
+  const inBrowser = events.find((event) => event.kind === "accepted")?.detail === "";
 
   return (
     <section className="meter-page">
@@ -279,12 +285,14 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
         {active && (
           <p className="meter-note" role="status">
             {pairedAt === null
-              ? "The clock starts when your device is paired. Until then nothing is billed."
+              ? inBrowser
+                ? "The clock starts when your stream does. Until then nothing is billed."
+                : "The clock starts when your device is paired. Until then nothing is billed."
               : key === "missing"
-              ? "This browser does not hold the session key, so it cannot sign receipts. Open the session in the browser that locked it."
-              : session.minutes === 0
-                ? `First receipt in ${clock(intoMinute)}.`
-                : `Receipt for minute ${session.minutes} signed and delivered. Next in ${clock(intoMinute)}.`}
+                ? "This browser does not hold the session key, so it cannot sign receipts. Open the session in the browser that locked it."
+                : session.minutes === 0
+                  ? `First receipt in ${clock(intoMinute)}.`
+                  : `Receipt for minute ${session.minutes} signed and delivered. Next in ${clock(intoMinute)}.`}
           </p>
         )}
         {minuteMs !== 60_000 && (
@@ -294,15 +302,23 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
 
       {receiptProblem && <p className="problem">{receiptProblem}</p>}
 
-      {active && (
-        <Pairing
-          lockTxHash={lockTxHash}
-          secretKey={typeof key === "object" ? key.secretKey : undefined}
-          events={events}
-          pinSubmittedAt={pinSubmittedAt}
-          onAnswer={take}
-        />
-      )}
+      {active &&
+        (inBrowser ? (
+          <PlayInBrowser
+            lockTxHash={lockTxHash}
+            secretKey={typeof key === "object" ? key.secretKey : undefined}
+            events={events}
+            serverNow={serverNow}
+          />
+        ) : (
+          <Pairing
+            lockTxHash={lockTxHash}
+            secretKey={typeof key === "object" ? key.secretKey : undefined}
+            events={events}
+            pinSubmittedAt={pinSubmittedAt}
+            onAnswer={take}
+          />
+        ))}
 
       {active && typeof key === "object" && (
         <button type="button" className="button big" disabled={ending} onClick={() => end(session, due)}>

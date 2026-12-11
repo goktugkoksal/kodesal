@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { agentSettings } from "./config.js";
 
 const complete = {
+  BUYER_ACCESS: "moonlight",
   BACKEND_URL: "http://100.64.0.2:3000/",
   SUNSHINE_USER: "cafe",
   SUNSHINE_PASSWORD: "secret",
@@ -15,6 +16,8 @@ describe("the agent's settings", () => {
       ok: true,
       settings: {
         backendUrl: "http://100.64.0.2:3000",
+        buyerAccess: "moonlight",
+        moonlightWeb: { url: "https://localhost", app: "Desktop", host: undefined, publicUrl: undefined },
         sunshine: { url: "https://localhost:47990", user: "cafe", password: "secret" },
         streamHost: "100.64.0.9",
         seller: undefined,
@@ -46,7 +49,7 @@ describe("the agent's settings", () => {
   });
 
   it("name everything that is missing", () => {
-    expect(agentSettings({})).toEqual({
+    expect(agentSettings({ BUYER_ACCESS: "moonlight" })).toEqual({
       ok: false,
       problems: [
         "BACKEND_URL is not set",
@@ -73,6 +76,66 @@ describe("the agent's settings", () => {
         "RECEIPT_INTERVAL_SECONDS must be a number of seconds from 1 to 3600",
         "POLL_SECONDS must be a number of seconds from 1 to 3600",
       ],
+    });
+  });
+
+  describe("for playing in the browser", () => {
+    const browser = { BACKEND_URL: "http://100.64.0.2:3000" };
+
+    it("are the default, and need nothing of Sunshine or Moonlight", () => {
+      expect(agentSettings(browser)).toMatchObject({
+        ok: true,
+        settings: {
+          buyerAccess: "browser",
+          moonlightWeb: { url: "https://localhost", app: "Desktop", host: undefined, publicUrl: undefined },
+          streamHost: "",
+        },
+      });
+    });
+
+    it("take MoonlightWeb's address, app and host, and the address buyers open", () => {
+      const result = agentSettings({
+        ...browser,
+        BUYER_ACCESS: "browser",
+        MOONLIGHTWEB_URL: "https://127.0.0.1:8443/",
+        MOONLIGHTWEB_APP: "Steam Big Picture",
+        MOONLIGHTWEB_HOST: "CAFE-T4",
+        PUBLIC_PLAY_URL: "https://100.64.0.9:8443/",
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        settings: {
+          moonlightWeb: {
+            url: "https://127.0.0.1:8443",
+            app: "Steam Big Picture",
+            host: "CAFE-T4",
+            publicUrl: "https://100.64.0.9:8443",
+          },
+        },
+      });
+    });
+
+    it("refuse a MoonlightWeb on another machine: it only obeys callers on its own", () => {
+      for (const url of ["https://100.64.0.9:8443", "https://cafe-t4.tailnet.ts.net", "https://localhost.example"]) {
+        expect(agentSettings({ ...browser, MOONLIGHTWEB_URL: url })).toEqual({
+          ok: false,
+          problems: ["MOONLIGHTWEB_URL must be this machine's own address, https://localhost with its port"],
+        });
+      }
+    });
+
+    it("refuse an address for buyers that is not a URL", () => {
+      expect(agentSettings({ ...browser, PUBLIC_PLAY_URL: "100.64.0.9:8443" })).toEqual({
+        ok: false,
+        problems: ["PUBLIC_PLAY_URL must be an http(s) URL"],
+      });
+    });
+  });
+
+  it("refuse a way in that does not exist", () => {
+    expect(agentSettings({ BACKEND_URL: "http://localhost:3000", BUYER_ACCESS: "vnc" })).toEqual({
+      ok: false,
+      problems: ['BUYER_ACCESS must be "browser" or "moonlight"'],
     });
   });
 });

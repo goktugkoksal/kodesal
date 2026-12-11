@@ -6,8 +6,9 @@ import { Ed25519PublicKey, getPublicKeyFromCoseKey } from "@meshsdk/core-cst";
 // agent tell each other through the backend. The backend only carries these
 // messages, so each one is signed by the party it comes from:
 //
-//   the buyer   signs the Moonlight pairing PIN and the end of the session
-//               with the session key, the same key that signs receipts;
+//   the buyer   signs the Moonlight pairing PIN, the request for the invite
+//               to play in the browser and the end of the session with the
+//               session key, the same key that signs receipts;
 //   the agent   signs what it reports about a session with its claim key,
 //               the key the escrow datum names (CIP-8 message signing).
 //
@@ -41,6 +42,13 @@ function pinMessage(lockTxHash: string, pin: string): Uint8Array {
 }
 
 const endMessage = (lockTxHash: string) => text(`cafe/end/${lock(lockTxHash)}`);
+
+function inviteMessage(lockTxHash: string, at: number): Uint8Array {
+  if (!Number.isSafeInteger(at) || at < 0) {
+    throw new Error("The time of a request is a whole number of milliseconds");
+  }
+  return text(`cafe/invite/${lock(lockTxHash)}/${at}`);
+}
 
 function verify(publicKey: string, message: () => Uint8Array, signature: string): boolean {
   try {
@@ -80,11 +88,33 @@ export function verifyEnd(publicKey: string, lockTxHash: string, signature: stri
 }
 
 /**
+ * Sign "show me the invite of this session", asked at `at` (POSIX
+ * milliseconds). The time keeps an overheard request from working later.
+ */
+export function signInviteRequest(secretKey: string, lockTxHash: string, at: number): string {
+  return bytesToHex(ed25519.sign(inviteMessage(lockTxHash, at), hexToBytes(secretKey)));
+}
+
+/** Whether the session key asked for this session's invite at that time. */
+export function verifyInviteRequest(
+  publicKey: string,
+  lockTxHash: string,
+  at: number,
+  signature: string,
+): boolean {
+  return verify(publicKey, () => inviteMessage(lockTxHash, at), signature);
+}
+
+/**
  * What an agent reports about a session:
  *
- *   accepted        the escrow passed its checks; detail: the host to add in Moonlight
+ *   accepted        the escrow passed its checks; detail: the host to add in
+ *                   Moonlight, or nothing when the buyer plays in the browser
  *   refused         it did not; detail: why
- *   paired          Sunshine took the buyer's PIN
+ *   invite          the buyer's way into the stream from a browser; detail:
+ *                   JSON { url, pin }, a secret between agent and buyer
+ *   paired          the buyer is in: Sunshine took their PIN, or their
+ *                   browser joined the stream
  *   pairing-failed  it did not; detail: why
  *   ended           the agent closed the session; detail: why
  *   claimed         the claim is submitted; detail: its transaction hash
@@ -92,6 +122,7 @@ export function verifyEnd(publicKey: string, lockTxHash: string, signature: stri
 export const AGENT_REPORT_KINDS = [
   "accepted",
   "refused",
+  "invite",
   "paired",
   "pairing-failed",
   "ended",

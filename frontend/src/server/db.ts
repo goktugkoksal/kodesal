@@ -67,6 +67,15 @@ const SCHEMA = `
     at               INTEGER NOT NULL,
     PRIMARY KEY (lock_tx_hash, kind, at)
   );
+  -- The buyer's way into the stream from a browser, as the agent made it:
+  -- a link and a PIN. A secret: read only for a request the session key
+  -- signed, and deleted when the session is over.
+  CREATE TABLE IF NOT EXISTS invites (
+    lock_tx_hash     TEXT PRIMARY KEY REFERENCES sessions (lock_tx_hash),
+    url              TEXT NOT NULL,
+    pin              TEXT NOT NULL,
+    made_at          INTEGER NOT NULL
+  );
 `;
 
 /** Open (and create, if needed) a database; ":memory:" gives a throwaway one. */

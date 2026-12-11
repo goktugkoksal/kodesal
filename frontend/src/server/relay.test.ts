@@ -1,6 +1,7 @@
 import {
   generateSessionKey,
   signEnd,
+  signInviteRequest,
   signPin,
   signReceipt,
   type AgentReport,
@@ -13,7 +14,7 @@ import type { ChainReader } from "./chain";
 import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
 import { getListing, listListings, seedListings } from "./listings";
-import { addAgentReport, agentView, sessionAnswer, submitPin } from "./relay";
+import { addAgentReport, agentView, readInvite, sessionAnswer, submitPin } from "./relay";
 import { addReceipt, endSession, getSession, registerSession } from "./sessions";
 
 const LOCK = "5b".repeat(32);
@@ -264,5 +265,125 @@ describe("a station with a running session", () => {
   it("is free again once the rented time is over, even if nobody ended it", () => {
     expect(getListing(db, "t4", NOW + 60 * 60_000 - 1)?.inUse).toBe(true);
     expect(getListing(db, "t4", NOW + 60 * 60_000)?.inUse).toBe(false);
+  });
+});
+
+describe("the invite to play in the browser", () => {
+  const TOKEN = "Zk3v9Qw1".repeat(5);
+  const invite = { url: `https://100.64.0.9:8443/p/${TOKEN}`, pin: "493027" };
+  const made = (of = invite, at = NOW + 1_000) => report("invite", JSON.stringify(of), at);
+  const ask = (at: number, secretKey = key.secretKey, lock = LOCK) => ({
+    at,
+    signature: signInviteRequest(secretKey, lock, at),
+  });
+  /** Everything a request without the session key can be answered with. */
+  const publicAnswers = (now: number) =>
+    JSON.stringify([sessionAnswer(db, LOCK, now), agentView(db, LOCK, now), listListings(db, {}, now), getListing(db, "t4", now)]);
+
+  it("is handed to a request the session key signed", async () => {
+    await deliver(made());
+    expect(readInvite(db, LOCK, ask(NOW + 2_000), NOW + 2_000)).toEqual(invite);
+  });
+
+  it("appears in nothing that is answered without the session key", async () => {
+    await deliver(made());
+    const answers = publicAnswers(NOW + 2_000);
+    expect(answers).not.toContain(TOKEN);
+    expect(answers).not.toContain(invite.pin);
+    expect(answers).not.toContain("100.64.0.9");
+  });
+
+  it("shows only as the fact that there is one", async () => {
+    await deliver(made());
+    expect(sessionAnswer(db, LOCK, NOW + 2_000)?.events).toEqual([{ kind: "invite", detail: "", at: NOW + 1_000 }]);
+    expect(agentView(db, LOCK, NOW + 2_000).events).toEqual([{ kind: "invite", detail: "", at: NOW + 1_000 }]);
+  });
+
+  it("is refused to a request another key signed", async () => {
+    await deliver(made());
+    const stranger = generateSessionKey();
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW + 2_000, stranger.secretKey), NOW + 2_000))).toBe(403);
+  });
+
+  it("is refused to a signature made for another session, or for another time", async () => {
+    await deliver(made());
+    const other = ask(NOW + 2_000, key.secretKey, "6c".repeat(32));
+    expect(await refusal(() => readInvite(db, LOCK, other, NOW + 2_000))).toBe(403);
+    const moved = { at: NOW + 3_000, signature: ask(NOW + 2_000).signature };
+    expect(await refusal(() => readInvite(db, LOCK, moved, NOW + 3_000))).toBe(403);
+  });
+
+  it("is refused to a request without a signature", async () => {
+    await deliver(made());
+    for (const request of [{}, { at: NOW }, { at: NOW, signature: 7 }, { at: "now", signature: "00".repeat(64) }]) {
+      expect(await refusal(() => readInvite(db, LOCK, request as never, NOW))).toBe(403);
+    }
+  });
+
+  it("is refused to a signed request that is more than a minute old or ahead", async () => {
+    await deliver(made());
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW + 2_000), NOW + 62_001))).toBe(403);
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW + 62_001), NOW))).toBe(403);
+    expect(readInvite(db, LOCK, ask(NOW + 2_000), NOW + 62_000)).toEqual(invite);
+  });
+
+  it("says so when the agent has not made one yet, to the buyer only", async () => {
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW), NOW))).toBe(404);
+    const stranger = generateSessionKey();
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW, stranger.secretKey), NOW))).toBe(403);
+  });
+
+  it("is the latest the agent made", async () => {
+    await deliver(made());
+    const second = { url: "https://100.64.0.9:8443/p/another-token-entirely", pin: "118204" };
+    await deliver(made(second, NOW + 5_000));
+    expect(readInvite(db, LOCK, ask(NOW + 6_000), NOW + 6_000)).toEqual(second);
+  });
+
+  it("is taken only from the agent of the session's listing", async () => {
+    const forged = made();
+    const signature = signatureFor(forged, "cd".repeat(28));
+    expect(await refusal(() => addAgentReport(db, LOCK, { ...forged, signature }, forged.at, verify))).toBe(403);
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW + 2_000), NOW + 2_000))).toBe(404);
+  });
+
+  it("must be a web link and a PIN of digits", async () => {
+    const bad = [
+      "not json",
+      JSON.stringify({ url: invite.url }),
+      JSON.stringify({ url: "javascript:alert(1)", pin: "493027" }),
+      JSON.stringify({ url: "file:///etc/passwd", pin: "493027" }),
+      JSON.stringify({ url: invite.url, pin: "<b>1</b>" }),
+      JSON.stringify([invite.url, invite.pin]),
+    ];
+    for (const detail of bad) {
+      expect(await refusal(() => deliver(report("invite", detail)))).toBe(400);
+    }
+    expect(sessionAnswer(db, LOCK, NOW + 2_000)?.events).toEqual([]);
+  });
+
+  it("is forgotten when the session ends", async () => {
+    await deliver(made());
+    await deliver(report("ended", "the buyer ended the session", NOW + 9_000));
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW + 10_000), NOW + 10_000))).toBe(404);
+    expect(JSON.stringify(db.prepare("SELECT * FROM invites").all())).not.toContain(TOKEN);
+  });
+
+  it("is forgotten when the buyer ends the session", async () => {
+    await deliver(made());
+    endSession(db, LOCK, { signature: signEnd(key.secretKey, LOCK) }, NOW + 9_000);
+    expect(await refusal(() => readInvite(db, LOCK, ask(NOW + 10_000), NOW + 10_000))).toBe(404);
+  });
+
+  it("is not taken for a session that is over", async () => {
+    endSession(db, LOCK, { signature: signEnd(key.secretKey, LOCK) }, NOW + 500);
+    expect(await refusal(() => deliver(made()))).toBe(409);
+  });
+
+  it("is kept out of the table the public events are read from", async () => {
+    await deliver(made());
+    const events = JSON.stringify(db.prepare("SELECT * FROM session_events").all());
+    expect(events).not.toContain(TOKEN);
+    expect(events).not.toContain(invite.pin);
   });
 });
