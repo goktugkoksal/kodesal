@@ -16,6 +16,55 @@ kodesal/
 └── README.md
 ```
 
+## Preprod deployment
+
+The protocol is live on the Cardano **preprod** testnet. The same values are recorded in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json), which the off-chain code reads.
+
+| What | Value |
+|---|---|
+| Escrow script hash | `a4d8856a0808d617b61f091a38aa98ee9242a129f905462f23434a3b` |
+| Escrow script address | `addr_test1wzjd3pt2pqydv9akruy35w92nrhfys4p98us2330ydp55wcum8ae3` |
+| Settings policy ID | `e6703057bd83e6ecde23ba920de0a4e44c650240e475c89c3cc3ed23` |
+| Settings NFT | policy ID + asset name `settings` (`73657474696e6773`) |
+| Settings script address | `addr_test1wrn8qvzhhkp7dmx7ywafyr0q5njycegzgrj8tjyu8np76gc2wmxdl` |
+| Protocol fee | 500 basis points (5%) of the amount used |
+| Treasury address | `addr_test1qzp0crc3u2sj0xpcjzfx90f2auflzsq2rqh508255dlz3h44xtejz5d4kmvtfmyn9ey5l2qu57hf94dgydp6dqpwtclqv9nycm` |
+
+The Settings policy ID is the escrow validator's only parameter, so the escrow address above belongs to this Settings instance. The Settings UTxO is held by the contracts-library `settings_typed` validator; a change to the fee or the treasury must be proposed and can only be applied one day later.
+
+### A real rental on preprod
+
+One session, locked for 60 minutes at 1 ADA per minute and closed after 30:
+
+| Step | Transaction | What happened |
+|---|---|---|
+| Launch Settings | [`97d39c7e…f2e037`](https://preprod.cardanoscan.io/transaction/97d39c7e66cb304a4e0309d33faf6cfe27a7fde568a4bbfc51c7704ce2f2e037) | Minted the Settings NFT and stored the fee rate and treasury |
+| Lock | [`5baab3e5…c95cc1`](https://preprod.cardanoscan.io/transaction/5baab3e50886486ec1b95d951d374a48f966a53a28462e4f543079dda0c95cc1) | The buyer locked 60 ADA at the escrow address |
+| Claim | [`b5dec226…7520a2`](https://preprod.cardanoscan.io/transaction/b5dec2269cfdb78ae37761119e1294dc00eb08ce733de22a151e9c69827520a2) | The seller's agent closed the session with the buyer's signed receipt for 30 minutes |
+
+The claim paid all three parties in one transaction: **28.5 ADA** to the seller, **1.5 ADA** to the treasury and **30 ADA** back to the buyer. The agent paid only the network fee.
+
+| Party | Address |
+|---|---|
+| Buyer | `addr_test1qpg8c0wl0zmr8vah8paedwq32m8uwlnruld2d0tzmwvvepaw59rqn86fhancapf04e9d5070pnxkaj7l47l0n5vduw9q5aq45d` |
+| Seller (payout) | `addr_test1qqvac68wn9x4ejqj605hq5ldcaera5y95x8p7l584cy6j4l534lvluaqh5xljx3akufsgmfctjn4c6elsxpekhfln42q8ykfpn` |
+| Seller's agent (claim key) | `addr_test1qqlku6mrcr27zyk8edsplssz2yf4qm8rpskq5vflp8rru5a7au49d4qh04nzyxhnr9dkgtjn899x9ahpdl9mkjv6038q2razyv` |
+
+### Run it yourself
+
+The off-chain CLI drives every step. Copy `off-chain/.env.example` to `off-chain/.env.local`, set a Demeter API key for preprod and the mnemonic of a funded test wallet, then:
+
+```bash
+just -f off-chain/Justfile escrow accounts                 # addresses and balances of every party
+just -f off-chain/Justfile escrow fund-agent 20            # give the agent fees and collateral
+just -f off-chain/Justfile escrow lock 1000000 60          # lovelace per minute, minutes
+just -f off-chain/Justfile escrow receipt <lockTxHash> 30  # the buyer signs for 30 minutes
+just -f off-chain/Justfile escrow claim <lockTxHash> 30 <signature>
+just -f off-chain/Justfile escrow refund <lockTxHash>      # only after the deadline
+```
+
+The four parties are accounts 0 to 3 of the one mnemonic, so a single funded wallet is enough. `escrow settings` and `escrow escrow-address` print the deployment; `escrow deploy-settings` launches a new Settings instance (on a network that has none yet).
+
 ## Quick Start
 
 ```bash
@@ -64,3 +113,21 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 CARDANO_NETWORK=preview
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+
+## Open-source components
+
+This project builds on the following work by others:
+
+| Component | Used for |
+|---|---|
+| [cardano-init](https://github.com/input-output-hk/cardano-init) | The project scaffold: repository layout, `just` tasks, and the gift card example still present in `on-chain/validators/giftcard.ak` and `off-chain/src/contract.ts` |
+| [contracts-library-aiken](https://github.com/input-output-hk/contracts-library-aiken) v0.2.0 | On-chain: the escrow reads the fee and treasury through the library's Settings datum and `get_settings_datum` |
+| [@contracts-library/meshjs](https://github.com/input-output-hk/contracts-library) 0.2.0 | Off-chain: the compiled `settings_typed` validator and the transaction parts that launch a Settings instance |
+| [Aiken](https://aiken-lang.org) and its [stdlib](https://github.com/aiken-lang/stdlib) v4.0.0 | Language and standard library of the validators |
+| [aiken-lang/fuzz](https://github.com/aiken-lang/fuzz) v3.0.0 | Generators for the validators' property-based tests (tests only) |
+| [MeshJS](https://meshjs.dev) (`@meshsdk/core`, `@meshsdk/core-cst`) 2.0.1 | Building, signing and submitting transactions |
+| [@noble/curves](https://github.com/paulmillr/noble-curves) 1.9.7 | ed25519 session keys and receipt signatures |
+| [Yaci DevKit](https://devkit.yaci.xyz) | The local devnet the end-to-end tests run on |
+| [Demeter](https://demeter.run) | Blockfrost-compatible API used to reach preprod |
+
+The escrow validator, its tests, the receipt format, and the off-chain escrow and Settings code are original work for this project.

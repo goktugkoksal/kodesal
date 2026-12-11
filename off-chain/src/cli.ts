@@ -1,3 +1,4 @@
+import { ESCROW_USAGE, runEscrowCommand } from "./cli-escrow.js";
 import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
 import { createGiftCardContractFromEnv, loadEnv, topupOnDevnet } from "./node.js";
 
@@ -10,6 +11,9 @@ import { createGiftCardContractFromEnv, loadEnv, topupOnDevnet } from "./node.js
 //   npm start                       # status: blueprint + env readiness
 //   npx tsx src/cli.ts create <name> <lovelace>
 //   npx tsx src/cli.ts redeem <createTxHash>
+//
+// The escrow commands (deploy-settings, lock, receipt, claim, refund, ...) live
+// in cli-escrow.ts; `npm start` lists them.
 
 function printStatus(): void {
   if (!hasBundledBlueprint()) {
@@ -32,6 +36,8 @@ function printStatus(): void {
     console.log("Run a transaction:");
     console.log("  npx tsx src/cli.ts create <tokenName> <lovelace>");
     console.log("  npx tsx src/cli.ts redeem <createTxHash>");
+    console.log("Escrow commands (npx tsx src/cli.ts <command>):");
+    for (const line of ESCROW_USAGE) console.log(`  ${line}`);
   } else {
     console.log("To submit transactions, set the following (see .env.example):");
     for (const key of env.missing) console.log(`  - ${key}`);
@@ -117,11 +123,28 @@ async function main(): Promise<void> {
       await redeem(args[0]!);
       break;
     default:
-      throw new Error(`Unknown command "${command}". Use: status | create | redeem`);
+      if (!(await runEscrowCommand(command, args))) {
+        throw new Error(
+          `Unknown command "${command}". Use: status | create | redeem | ` +
+            ESCROW_USAGE.map((line) => line.split(" ")[0]).join(" | "),
+        );
+      }
   }
 }
 
+/**
+ * Error text with the secrets of the environment taken out. A provider error
+ * can quote the request URL, and Demeter's carries the API key in its hostname.
+ */
+function redact(text: string): string {
+  const secrets = [
+    (process.env.DEMETER_API_KEY ?? "").trim(),
+    (process.env.MNEMONIC ?? "").trim(),
+  ].filter((secret) => secret.length > 0);
+  return secrets.reduce((clean, secret) => clean.split(secret).join("<redacted>"), text);
+}
+
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  console.error(redact(err instanceof Error ? err.message : String(err)));
   process.exit(1);
 });

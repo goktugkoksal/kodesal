@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -9,7 +10,11 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import type { SettingsParams } from "@contracts-library/meshjs";
+
 import { GiftCardContract } from "./contract.js";
+import { EscrowContract } from "./escrow.js";
+import { SettingsContract } from "./settings.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
@@ -209,4 +214,121 @@ export async function topupOnDevnet(
     return true;
   }
   return false;
+}
+
+// ------------------------------------------------------------------ Escrow
+
+/**
+ * The parties of a rental, each a separate account of the one mnemonic in
+ * `.env.local`, so a full round trip can be run from a single funded wallet
+ * while every payout still lands at its own address:
+ *
+ *   main      account 0: deploys Settings and, as the buyer, locks and refunds
+ *   treasury  account 1: receives the protocol fee
+ *   seller    account 2: receives the payout; never signs
+ *   agent     account 3: the seller's hot wallet, whose key is the claim key
+ */
+export const ROLES = { main: 0, treasury: 1, seller: 2, agent: 3 } as const;
+export type Role = keyof typeof ROLES;
+
+/** A provider and the network to build for, per the environment. */
+export async function connect(env: GiftCardEnv): Promise<{
+  provider: ChainProvider;
+  network: NetworkInput;
+}> {
+  const provider = createProvider(env.provider);
+  return { provider, network: await resolveNetwork(env, provider) };
+}
+
+/**
+ * The wallet of a role: the role's account of the mnemonic. Give every wallet
+ * and contract of one process the same provider object (see
+ * `createGiftCardContractFromEnv`).
+ */
+export async function createRoleWallet(
+  env: GiftCardEnv,
+  provider: ChainProvider,
+  role: Role,
+): Promise<MeshWallet> {
+  const wallet = new MeshWallet({
+    networkId: env.networkId,
+    fetcher: provider,
+    submitter: provider,
+    key: { type: "mnemonic", words: env.mnemonic },
+    accountIndex: ROLES[role],
+  });
+  await wallet.init();
+  return wallet;
+}
+
+/** A SettingsContract and an EscrowContract factory sharing one provider. */
+export async function createProtocolFromEnv(options: {
+  env: GiftCardEnv;
+  role: Role;
+}): Promise<{
+  provider: ChainProvider;
+  network: NetworkInput;
+  wallet: MeshWallet;
+  settings: SettingsContract;
+  escrow: (settingsPolicyId: string) => EscrowContract;
+}> {
+  const { env, role } = options;
+  const { provider, network } = await connect(env);
+  const wallet = await createRoleWallet(env, provider, role);
+  return {
+    provider,
+    network,
+    wallet,
+    settings: new SettingsContract({ provider, network, wallet }),
+    escrow: (settingsPolicyId) =>
+      new EscrowContract({ provider, network, wallet, settingsPolicyId }),
+  };
+}
+
+/**
+ * What a deployment is made of: public identifiers only. The record of a
+ * public network is committed, so the frontend, the agent and the README all
+ * name the same scripts; a devnet's is local and thrown away with it.
+ */
+export type Deployment = {
+  /** "preprod", "preview", "mainnet", or "devnet". */
+  network: string;
+  settings: {
+    /** Policy id of the Settings NFT: the parameter of the escrow script. */
+    policyId: string;
+    /** Where the Settings UTxO lives. */
+    address: string;
+    /** The parameters baked into the Settings script; needed to propose or apply. */
+    params: SettingsParams;
+    /** The transaction that launched the instance. */
+    deployTx: string;
+  };
+  escrow: {
+    scriptHash: string;
+    address: string;
+  };
+  /** The treasury address written into the initial settings. */
+  treasury: string;
+  /** The fee rate written into the initial settings, in basis points. */
+  feeBps: number;
+};
+
+/** The name a deployment is filed under: a local devnet is not the public network. */
+export function deploymentName(env: GiftCardEnv): string {
+  return env.provider.kind === "yaci" ? "devnet" : env.network;
+}
+
+const deploymentPath = (name: string) => `deployments/${name}.json`;
+
+export function readDeployment(name: string): Deployment | undefined {
+  const path = deploymentPath(name);
+  if (!existsSync(path)) return undefined;
+  return JSON.parse(readFileSync(path, "utf-8")) as Deployment;
+}
+
+export function writeDeployment(deployment: Deployment): string {
+  const path = deploymentPath(deployment.network);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(deployment, null, 2)}\n`);
+  return path;
 }

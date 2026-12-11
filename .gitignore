@@ -28,3 +28,8 @@ Thumbs.db
 devnet/.yaci-devnet*
 devnet/yaci-cli.history
 devnet/logs/
+
+# Session keys kept by the off-chain CLI's `lock`, and the record of a
+# throwaway devnet deployment. deployments/<public network>.json is committed.
+off-chain/.sessions/
+off-chain/deployments/devnet.json

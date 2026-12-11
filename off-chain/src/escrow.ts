@@ -409,10 +409,16 @@ export class EscrowContract {
     );
   };
 
-  /** The escrow output of a `lock` transaction, once it is on-chain. */
+  /**
+   * The escrow output of a `lock` transaction, while it is locked: undefined
+   * before the transaction is on-chain, and again once the escrow is claimed
+   * or refunded.
+   */
   getEscrowUtxo = async (txHash: string): Promise<UTxO | undefined> => {
-    const utxos = await this.provider.fetchUTxOs(txHash);
-    return utxos.find((utxo) => utxo.output.address === this.address);
+    // Looked up among the unspent outputs at the script address: a
+    // transaction's own outputs are still served after they are spent.
+    const utxos = await this.getEscrowUtxos();
+    return utxos.find((utxo) => utxo.input.txHash === txHash);
   };
 
   /** Every escrow currently locked at the script address. */

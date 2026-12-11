@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+
 import { settingsDatumToData } from "@contracts-library/meshjs";
 import { serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
@@ -11,10 +13,12 @@ import {
   payouts,
   type EscrowDatum,
 } from "./escrow.js";
+import type { Deployment } from "./node.js";
 import {
   protocolSettingsFromData,
   protocolSettingsToData,
   settingsDatumFromCbor,
+  settingsInstance,
 } from "./settings.js";
 
 // Pure checks: no wallet, no network. The blueprint is bundled before tests
@@ -181,5 +185,34 @@ describe("escrow script", () => {
           settingsPolicyId: "ab",
         }),
     ).toThrow(/policy id/);
+  });
+});
+
+// The addresses published in the README come from this record. If the
+// validator changes, the escrow gets a new hash and has to be deployed again:
+// this fails until the record (and the README) match the code once more.
+describe("preprod deployment record", () => {
+  const path = "deployments/preprod.json";
+  const recorded = existsSync(path);
+  const deployment = (): Deployment => JSON.parse(readFileSync(path, "utf-8"));
+
+  it.runIf(recorded && bundled)("names the escrow script this code builds", () => {
+    const { settings, escrow } = deployment();
+    const contract = new EscrowContract({
+      provider: undefined as never,
+      wallet: undefined as never,
+      network: "preprod",
+      settingsPolicyId: settings.policyId,
+    });
+    expect(contract.scriptHash).toBe(escrow.scriptHash);
+    expect(contract.address).toBe(escrow.address);
+    expect(contract.settingsAddress).toBe(settings.address);
+  });
+
+  it.runIf(recorded)("names the Settings policy its parameters give", () => {
+    const { settings } = deployment();
+    const instance = settingsInstance(settings.params, 0);
+    expect(instance.policyId).toBe(settings.policyId);
+    expect(instance.address).toBe(settings.address);
   });
 });
