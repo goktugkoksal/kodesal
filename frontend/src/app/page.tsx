@@ -151,7 +151,12 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
   return (
     <>
       <section className="hero">
-        <div>
+        {/* Decorative: the wide picture lies behind the text, the phone's crop above it. */}
+        <picture>
+          <source media="(max-width: 720px)" srcSet="/hero-phone.webp" width={960} height={746} />
+          <img className="hero-art" src="/hero.webp" width={1920} height={1080} alt="" fetchPriority="high" />
+        </picture>
+        <div className="hero-text">
           <p className="eyebrow">Pay per minute · on Cardano</p>
           <h1>
             Rent a gaming PC.
@@ -162,8 +167,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
             Lock ADA, play, end anytime. You pay only for the minutes you use; the rest comes
             straight back to your wallet.
           </p>
-        </div>
-        <dl className="hero-stats">
+          <dl className="hero-stats">
           <div className="online">
             <dt>{online === 1 ? "Machine online" : "Machines online"}</dt>
             <dd>{online}</dd>
@@ -172,7 +176,8 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
             <dt>Installs for buyers</dt>
             <dd>0</dd>
           </div>
-        </dl>
+          </dl>
+        </div>
       </section>
 
       {config.deployment === undefined && (

@@ -4,6 +4,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -12,11 +13,20 @@ import { Nav, SiteTags } from "@/components/Nav";
 import { Logo } from "@/components/ui";
 import { WalletButton } from "@/components/WalletButton";
 
-export const metadata = {
-  title: { default: "PlayMeter", template: "%s · PlayMeter" },
-  description:
-    "Rent a gaming PC by the minute and play in your browser. Lock ADA, play, end anytime: you pay only for the minutes you use.",
+const TITLE = "PlayMeter · Play by the minute";
+const DESCRIPTION =
+  "Rent a gaming PC by the minute and play in your browser. Lock ADA, play, end anytime: you pay only for the minutes you use.";
+
+// The share image is app/opengraph-image.png (and twitter-image.png), which
+// Next links by itself. Link previews need its full address: SITE_URL is where
+// this site is reached from outside.
+export const metadata: Metadata = {
+  metadataBase: process.env.SITE_URL ? new URL(process.env.SITE_URL) : undefined,
+  title: { default: TITLE, template: "%s · PlayMeter" },
+  description: DESCRIPTION,
   applicationName: "PlayMeter",
+  openGraph: { type: "website", siteName: "PlayMeter", title: TITLE, description: DESCRIPTION },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
 };
 
 export const viewport = { themeColor: "#07080B" };

@@ -352,6 +352,7 @@ This project builds on the following work by others:
 | [Next.js](https://nextjs.org) 15 and [React](https://react.dev) 19 | The marketplace pages and the backend's API routes |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | The backend's SQLite database |
 | [Rajdhani](https://github.com/itfoundry/rajdhani), [Inter](https://github.com/rsms/inter), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) via [Fontsource](https://fontsource.org) | Typefaces of the pages (SIL Open Font License) |
+| Hero image (`frontend/public/hero.webp`, `hero-phone.webp`) | Hero image generated with Google Gemini |
 | [Sunshine](https://github.com/LizardByte/Sunshine) and [Moonlight](https://moonlight-stream.org) | The game stream host the agent controls through its configuration API, and the client buyers connect with; neither is bundled |
 | [MoonlightWeb](https://github.com/linckosz/moonlight-web) v0.5.0 (GPL-3.0) | Streams Sunshine to the buyer's browser. Installed separately on the rented machine and used unmodified; the agent calls its HTTP API, and none of its code is in this repository |
 | [Steam](https://store.steampowered.com) | What buyers play on a Steam-only machine; installed separately, started as the account's shell and signed out by the agent. Not bundled |
