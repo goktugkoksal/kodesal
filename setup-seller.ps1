@@ -995,7 +995,7 @@ function Step-Kiosk {
     Invoke-Step -Name 'Folder for the Steam pause file' -Done {
         if (-not (Test-Path $SteamPauseDir)) { return $false }
         return (Get-Acl -Path $SteamPauseDir).AreAccessRulesProtected
-    } -Plan "create $SteamPauseDir: SYSTEM and Administrators in full, everybody else only to read" -Do {
+    } -Plan "create ${SteamPauseDir}: SYSTEM and Administrators in full, everybody else only to read" -Do {
         [void](New-Item -ItemType Directory -Path $SteamPauseDir -Force)
         [void](Invoke-Tool -Exe 'icacls.exe' -Arguments @($SteamPauseDir, '/inheritance:r', '/grant:r',
                 '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX'))
