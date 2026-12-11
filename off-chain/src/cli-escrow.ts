@@ -3,11 +3,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { BuiltTx, deserializeAddress, output, toMeshUtxo, TxBuilder } from "@meshsdk/core";
 
 import { hasBundledBlueprint } from "./contract.js";
-import { escrowRefOf, lovelaceOf } from "./escrow.js";
+import { claimKeyOf, EscrowContract, escrowRefOf, lovelaceOf } from "./escrow.js";
 import {
   connect,
   createProtocolFromEnv,
   createRoleWallet,
+  createWallet,
   deploymentName,
   type Deployment,
   type GiftCardEnv,
@@ -26,10 +27,14 @@ import { generateSessionKey, type SessionKey, signReceipt } from "./receipt.js";
 //
 // The parties are accounts of the one mnemonic in .env.local (see ROLES in
 // node.ts), so a whole rental can be walked through from a single wallet.
+// The seller's agent may also have a key of its own (`just agent keygen`):
+// `set-agent` records its address in the deployment, `fund-agent` sends it
+// ada, and `claim` signs with it when ../agent/.env.local is on this machine.
 
 export const ESCROW_USAGE = [
   "accounts                                  addresses and balances of every party",
   "fund-agent [ada]                          send ada from the main wallet to the agent",
+  "set-agent <address>                       record the agent's own address and claim key",
   "deploy-settings [feeBps]                  launch the protocol Settings (default 500 = 5%)",
   "settings                                  the Settings currently in force",
   "escrow-address                            the escrow script hash and address",
@@ -127,23 +132,61 @@ function sessionPath(lockTxHash: string): string {
   return `${SESSIONS_DIR}/${lockTxHash}.json`;
 }
 
+/**
+ * Where the seller's agent is funded and which key claims: the address the
+ * deployment records, or account 3 of the mnemonic until one is recorded.
+ */
+async function agentAddress(env: GiftCardEnv, provider: Provider): Promise<string> {
+  return readDeployment(deploymentName(env))?.parties.agent ?? addressOf(env, provider, "agent");
+}
+
 async function accounts(): Promise<void> {
   const env = requireEnv();
   const { provider } = await connect(env);
   console.log(`Network: ${deploymentName(env)}`);
-  for (const role of Object.keys(ROLES) as Role[]) {
-    const address = await addressOf(env, provider, role);
+  const show = async (label: string, address: string) => {
     const utxos = await provider.fetchAddressUTxOs(address);
     const total = utxos.reduce((sum, utxo) => sum + lovelaceOf(utxo), 0n);
-    console.log(`  ${role.padEnd(9)} ${address}`);
+    console.log(`  ${label.padEnd(9)} ${address}`);
     console.log(`  ${"".padEnd(9)} ${ada(total)} in ${utxos.length} UTxO(s)`);
+  };
+  for (const role of Object.keys(ROLES) as Role[]) {
+    await show(role, await addressOf(env, provider, role));
   }
+  const recorded = await agentAddress(env, provider);
+  if (recorded !== (await addressOf(env, provider, "agent"))) {
+    console.log("The deployment records an agent with a key of its own:");
+    await show("agent key", recorded);
+  }
+}
+
+function setAgent(address: string | undefined): void {
+  const env = requireEnv();
+  const deployment = requireDeployment(env);
+  if (address === undefined) throw new Error("usage: set-agent <address>");
+  let claimKey: string;
+  try {
+    claimKey = claimKeyOf(address);
+  } catch {
+    throw new Error(`"${address}" is not a Cardano address`);
+  }
+  if (!claimKey || address.startsWith("addr_test") !== (env.networkId === 0)) {
+    throw new Error(`"${address}" is not a key address of ${deployment.network}`);
+  }
+  const path = writeDeployment({
+    ...deployment,
+    parties: { ...deployment.parties, agent: address, claimKey },
+  });
+  console.log(`Agent recorded in ${path}:`);
+  console.log(`  Address:    ${address}`);
+  console.log(`  Claim key:  ${claimKey}`);
+  console.log("Listings seeded from this deployment carry the new claim key after the marketplace restarts.");
 }
 
 async function fundAgent(amount: string | undefined): Promise<void> {
   const env = requireEnv();
   const { provider, network, wallet } = await createProtocolFromEnv({ env, role: "main" });
-  const agent = await addressOf(env, provider, "agent");
+  const agent = await agentAddress(env, provider);
   const funds = BigInt(parseWhole(amount ?? "20", "The amount in ada")) * 1_000_000n;
   await topupOnDevnet(provider, await wallet.getChangeAddress(), "10000");
 
@@ -337,12 +380,31 @@ async function claim(
   const latest = signature === undefined ? await latestReceipt(lockTxHash) : undefined;
   const minutes = latest?.minutes ?? parseWhole(minutesArg, "The minutes");
   signature = latest?.signature ?? signature!;
-  const { provider, escrow } = await createProtocolFromEnv({ env, role: "agent" });
-  const contract = escrow(deployment.settings.policyId);
-  const escrowUtxo = await contract.getEscrowUtxo(lockTxHash);
+  const { provider, network } = await connect(env);
+  // Only the key named in the datum can claim: account 3 of the mnemonic, or
+  // the agent's own key when its .env.local is on this machine.
+  const wallets = [await createRoleWallet(env, provider, "agent")];
+  const own = loadEnv(["../agent/.env.local"], "AGENT_MNEMONIC");
+  if (own.ok) wallets.push(await createWallet(own.env, provider));
+  const contractOf = (wallet: (typeof wallets)[number]) =>
+    new EscrowContract({ provider, network, wallet, settingsPolicyId: deployment.settings.policyId });
+  const reader = contractOf(wallets[0]);
+  const escrowUtxo = await reader.getEscrowUtxo(lockTxHash);
   if (escrowUtxo === undefined) {
     throw new Error(`No escrow UTxO found in ${lockTxHash} (spent, or not confirmed yet)`);
   }
+  const { claimKey } = reader.readDatum(escrowUtxo);
+  let claimer: (typeof wallets)[number] | undefined;
+  for (const wallet of wallets) {
+    if (claimKeyOf(await wallet.getChangeAddress()) === claimKey) claimer = wallet;
+  }
+  if (claimer === undefined) {
+    throw new Error(
+      `This escrow can only be claimed with the key ${claimKey}, which is not on this machine ` +
+        "(neither account 3 of MNEMONIC nor AGENT_MNEMONIC in ../agent/.env.local)",
+    );
+  }
+  const contract = contractOf(claimer);
 
   const built = await contract.claim({ escrowUtxo, minutes, signature });
   await send(built, "Claim");
@@ -386,6 +448,9 @@ export async function runEscrowCommand(command: string, args: string[]): Promise
       return true;
     case "fund-agent":
       await fundAgent(args[0]);
+      return true;
+    case "set-agent":
+      setAgent(args[0]);
       return true;
     case "deploy-settings":
       await deploySettings(args[0]);

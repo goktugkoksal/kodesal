@@ -1,6 +1,6 @@
 import type { Timing } from "./session.js";
 
-// The agent's own settings, from agent/.env.local. The wallet (MNEMONIC), the
+// The agent's own settings, from agent/.env.local. The key (AGENT_MNEMONIC), the
 // chain provider (DEMETER_API_KEY) and the network (../.env) are read by the
 // off-chain library, the same way its CLI reads them.
 
@@ -59,6 +59,7 @@ export function agentSettings(env: Env = process.env): SettingsResult {
     timing: {
       intervalMs: seconds("RECEIPT_INTERVAL_SECONDS", 60),
       toleranceMs: seconds("RECEIPT_TOLERANCE_SECONDS", 30),
+      pairingMs: seconds("PAIRING_TIMEOUT_SECONDS", 300),
     },
     pollMs: seconds("POLL_SECONDS", 5),
   };

@@ -6,7 +6,7 @@ import { sessionEnd, trustedReceipt, type Timing } from "./session.js";
 const LOCK = "5b".repeat(32);
 const NOW = 1_800_000_000_000;
 const key = generateSessionKey();
-const timing: Timing = { intervalMs: 60_000, toleranceMs: 30_000 };
+const timing: Timing = { intervalMs: 60_000, toleranceMs: 30_000, pairingMs: 300_000 };
 const terms = { lockTxHash: LOCK, outputIndex: 0, sessionVk: key.publicKey, maxMinutes: 10 };
 
 const receipt = (minutes: number, secretKey = key.secretKey) => ({
@@ -14,9 +14,17 @@ const receipt = (minutes: number, secretKey = key.secretKey) => ({
   signature: signReceipt(secretKey, { escrowRef: { txHash: LOCK, outputIndex: 0 }, minutes }),
 });
 
-const end = (over: { minutes?: number; endSignal?: string | null; now: number }) =>
+// Accepted at NOW - 2 minutes, paired at NOW: billing counts from NOW.
+const ACCEPTED = NOW - 120_000;
+const end = (over: { minutes?: number; endSignal?: string | null; pairedAt?: number | null; now: number }) =>
   sessionEnd(
-    { ...terms, startedAt: NOW, minutes: over.minutes ?? 0, endSignal: over.endSignal ?? null },
+    {
+      ...terms,
+      acceptedAt: ACCEPTED,
+      pairedAt: over.pairedAt === undefined ? NOW : over.pairedAt,
+      minutes: over.minutes ?? 0,
+      endSignal: over.endSignal ?? null,
+    },
     timing,
     over.now,
   );
@@ -72,9 +80,30 @@ describe("the end of a session", () => {
   });
 
   it("follows a shorter receipt interval", () => {
-    const fast: Timing = { intervalMs: 10_000, toleranceMs: 5_000 };
-    const session = { ...terms, startedAt: NOW, minutes: 2, endSignal: null };
+    const fast: Timing = { intervalMs: 10_000, toleranceMs: 5_000, pairingMs: 300_000 };
+    const session = { ...terms, acceptedAt: ACCEPTED, pairedAt: NOW, minutes: 2, endSignal: null };
     expect(sessionEnd(session, fast, NOW + 35_000)).toBeUndefined();
     expect(sessionEnd(session, fast, NOW + 35_001)).toMatch(/minute 3/);
+  });
+});
+
+describe("a session nobody has paired a device for", () => {
+  it("is not billed and not timed by receipts", () => {
+    expect(end({ pairedAt: null, now: ACCEPTED + 200_000 })).toBeUndefined();
+  });
+
+  it("ends when the time to pair runs out", () => {
+    expect(end({ pairedAt: null, now: ACCEPTED + 300_000 })).toBeUndefined();
+    expect(end({ pairedAt: null, now: ACCEPTED + 300_001 })).toMatch(/no device was paired/);
+  });
+
+  it("ends when the buyer says so", () => {
+    expect(end({ pairedAt: null, endSignal: signEnd(key.secretKey, LOCK), now: ACCEPTED + 1_000 })).toMatch(/buyer ended/);
+  });
+
+  it("counts the first minute from the pairing, however late it came", () => {
+    const pairedAt = ACCEPTED + 290_000;
+    expect(end({ pairedAt, now: pairedAt + 90_000 })).toBeUndefined();
+    expect(end({ pairedAt, now: pairedAt + 90_001 })).toMatch(/first minute/);
   });
 });

@@ -32,5 +32,10 @@ dev: _install
 check: _install
     @npm run --silent start check
 
+# Generate the agent's own key into .env.local and print its address and
+# claim key. Refuses when the file already holds a key.
+keygen: _install
+    @npm run --silent start keygen
+
 clean:
     @rm -rf node_modules

@@ -26,7 +26,8 @@ const when = (ms: number) =>
 
 /**
  * The running session: a clock, the amount spent, and one signed receipt per
- * billed minute. Receipts are signed here with the session key this browser
+ * billed minute. The clock starts when the seller's agent has paired the
+ * buyer's device, not when the lock lands: time spent connecting is free. Receipts are signed here with the session key this browser
  * kept at lock time, then handed to the backend for the seller to claim with.
  */
 export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }: Props) {
@@ -80,7 +81,8 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   }, [session, refused, listing, lockTxHash, take]);
 
   const active = session?.status === "active";
-  const elapsed = session ? Date.now() + skew.current - session.startedAt : 0;
+  const pairedAt = session?.pairedAt ?? null;
+  const elapsed = pairedAt === null ? 0 : Math.max(0, Date.now() + skew.current - pairedAt);
   const due = session ? Math.min(Math.floor(elapsed / minuteMs), session.maxMinutes) : 0;
 
   /** Sign and deliver the receipt for `minutes`. */
@@ -119,11 +121,12 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   // The meter: repaint four times a second; whenever another minute is
   // complete, sign its receipt; at the last minute, end.
   useEffect(() => {
-    if (!active || session === undefined) return;
+    if (!active || session === undefined || session.pairedAt === null) return;
+    const from = session.pairedAt;
     const timer = setInterval(() => {
       repaint((n) => n + 1);
       const now = Date.now() + skew.current;
-      const minutes = Math.min(Math.floor((now - session.startedAt) / minuteMs), session.maxMinutes);
+      const minutes = Math.min(Math.max(0, Math.floor((now - from) / minuteMs)), session.maxMinutes);
       if (busy.current || Date.now() < retryAt.current) return;
       if (typeof key === "object" && minutes > session.minutes) {
         busy.current = true;
@@ -202,7 +205,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
           <p className="meter-note">
             {listing === undefined
               ? "No session is known for this transaction. Start one from a station's page."
-              : "This usually takes under a minute. The clock starts when the escrow is on-chain."}
+              : "This usually takes under a minute. Nothing is billed until your device is paired."}
           </p>
         </div>
         <p>Lock transaction {lockLink}</p>
@@ -216,7 +219,9 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   const back = session.lockedLovelace - spent;
   const shownElapsed = active
     ? Math.min(elapsed, session.maxMinutes * minuteMs)
-    : (session.endedAt ?? session.startedAt) - session.startedAt;
+    : pairedAt === null
+      ? 0
+      : Math.max(0, (session.endedAt ?? pairedAt) - pairedAt);
   const intoMinute = active && due < session.maxMinutes ? minuteMs - (elapsed % minuteMs) : 0;
 
   const refusal = events.find((event) => event.kind === "refused");
@@ -226,7 +231,13 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   return (
     <section className="meter-page">
       <h1>
-        {active ? "Session running" : session.status === "ended" ? "Session ended" : "Session settled"}
+        {active
+          ? pairedAt === null
+            ? "Session open"
+            : "Session running"
+          : session.status === "ended"
+            ? "Session ended"
+            : "Session settled"}
         {listing && (
           <>
             {" "}
@@ -235,7 +246,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
         )}
       </h1>
 
-      <div className={active ? "meter" : "meter stopped"}>
+      <div className={!active ? "meter stopped" : pairedAt === null ? "meter idle" : "meter"}>
         <p className="meter-clock mono" role="timer" aria-label="Time used">
           {clock(shownElapsed)}
         </p>
@@ -267,7 +278,9 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
         />
         {active && (
           <p className="meter-note" role="status">
-            {key === "missing"
+            {pairedAt === null
+              ? "The clock starts when your device is paired. Until then nothing is billed."
+              : key === "missing"
               ? "This browser does not hold the session key, so it cannot sign receipts. Open the session in the browser that locked it."
               : session.minutes === 0
                 ? `First receipt in ${clock(intoMinute)}.`
@@ -344,7 +357,7 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
         <dd>{ada(session.pricePerMinute)} ADA per minute</dd>
         <dt>Refundable after</dt>
         <dd>{when(session.deadline)}</dd>
-        <dt>Session key</dt>
+        <dt>Session public key</dt>
         <dd className="mono" title={session.sessionVk}>
           {shorten(session.sessionVk, 10, 8)}
         </dd>

@@ -114,12 +114,17 @@ export function seedListings(
 }
 
 // A session holds its machine from registration until it ends, and at most
-// for the minutes it rented: one nobody ended does not block the station.
+// for the minutes it rented, counted from the pairing once there is one: a
+// session nobody ended does not block the station for good.
 const SELECT_LISTING = `
   SELECT listings.*, EXISTS (
     SELECT 1 FROM sessions
     WHERE sessions.listing_id = listings.id AND sessions.status = 'active'
-      AND sessions.started_at + sessions.max_minutes * 60000 > ?
+      AND COALESCE(
+            (SELECT MIN(at) FROM session_events
+              WHERE session_events.lock_tx_hash = sessions.lock_tx_hash AND kind = 'paired'),
+            sessions.started_at
+          ) + sessions.max_minutes * 60000 > ?
   ) AS in_use
   FROM listings
 `;

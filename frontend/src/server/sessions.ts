@@ -24,7 +24,13 @@ export type Session = {
   lockedLovelace: number;
   deadline: number;
   status: SessionStatus;
+  /** When the session was registered. */
   startedAt: number;
+  /**
+   * When the seller's agent first paired the buyer's device: the moment
+   * billing counts from. Null until then, and no minute is due.
+   */
+  pairedAt: number | null;
   endedAt: number | null;
   /** The minutes of the latest receipt; 0 before the first. */
   minutes: number;
@@ -41,6 +47,8 @@ const SELECT_SESSION = `
     buyer, session_vk AS sessionVk, price_per_minute AS pricePerMinute,
     max_minutes AS maxMinutes, locked_lovelace AS lockedLovelace, deadline, status,
     started_at AS startedAt, ended_at AS endedAt,
+    (SELECT MIN(at) FROM session_events
+      WHERE session_events.lock_tx_hash = sessions.lock_tx_hash AND kind = 'paired') AS pairedAt,
     (SELECT COALESCE(MAX(minutes), 0) FROM receipts
       WHERE receipts.lock_tx_hash = sessions.lock_tx_hash) AS minutes
   FROM sessions WHERE lock_tx_hash = ?

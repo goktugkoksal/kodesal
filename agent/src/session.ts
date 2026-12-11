@@ -11,6 +11,8 @@ export type Timing = {
   intervalMs: number;
   /** How late a receipt may be before the session counts as abandoned. */
   toleranceMs: number;
+  /** How long an accepted buyer has to pair a device before the machine is freed. */
+  pairingMs: number;
 };
 
 type Terms = {
@@ -37,22 +39,36 @@ export function trustedReceipt(
  * Why the session is over, or undefined while it runs:
  *
  *   the buyer signed its end,
+ *   nobody paired a device in the time allowed after it was accepted,
  *   the receipt for the last rented minute is in, or
  *   the next receipt is overdue by more than the tolerance.
  *
- * `minutes` is that of the trusted receipt, 0 before the first.
+ * Billing starts when the buyer's device is paired: the first minute is due
+ * one interval after `pairedAt`. `minutes` is that of the trusted receipt, 0
+ * before the first.
  */
 export function sessionEnd(
-  session: Terms & { startedAt: number; minutes: number; endSignal: string | null },
+  session: Terms & {
+    acceptedAt: number;
+    /** Null until Sunshine has paired the buyer's device. */
+    pairedAt: number | null;
+    minutes: number;
+    endSignal: string | null;
+  },
   timing: Timing,
   now: number,
 ): string | undefined {
-  const { endSignal, minutes, maxMinutes } = session;
+  const { endSignal, minutes, maxMinutes, pairedAt } = session;
   if (endSignal !== null && verifyEnd(session.sessionVk, session.lockTxHash, endSignal)) {
     return "the buyer ended it";
   }
   if (minutes >= maxMinutes) return "the rented time is used up";
-  const due = session.startedAt + (minutes + 1) * timing.intervalMs;
+  if (pairedAt === null) {
+    return now > session.acceptedAt + timing.pairingMs
+      ? `no device was paired within ${Math.round(timing.pairingMs / 60_000)} minutes`
+      : undefined;
+  }
+  const due = pairedAt + (minutes + 1) * timing.intervalMs;
   if (now > due + timing.toleranceMs) {
     return minutes === 0
       ? "no receipt arrived for the first minute"

@@ -5,6 +5,7 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  deserializeAddress,
   MeshWallet,
   NetworkInput,
   YaciProvider,
@@ -64,16 +65,20 @@ export type EnvResult =
  * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
  * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
  * default preview).
+ *
+ * `mnemonicVar` names the variable the wallet comes from: the seller's agent
+ * keeps a key of its own in AGENT_MNEMONIC.
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
+  mnemonicVar = "MNEMONIC",
 ): EnvResult {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
 
   const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
-  const mnemonicRaw = process.env.MNEMONIC ?? "";
+  const mnemonicRaw = process.env[mnemonicVar] ?? "";
   const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 
   const missing: string[] = [];
@@ -95,7 +100,7 @@ export function loadEnv(
   }
 
   // A signing wallet is needed in both modes.
-  if (!mnemonicRaw.trim()) missing.push("MNEMONIC");
+  if (!mnemonicRaw.trim()) missing.push(mnemonicVar);
   if (missing.length > 0) return { ok: false, missing };
 
   return {
@@ -241,24 +246,58 @@ export async function connect(env: GiftCardEnv): Promise<{
 }
 
 /**
- * The wallet of a role: the role's account of the mnemonic. Give every wallet
- * and contract of one process the same provider object (see
- * `createGiftCardContractFromEnv`).
+ * A wallet of the environment's mnemonic: its first account unless another is
+ * named. Give every wallet and contract of one process the same provider
+ * object (see `createGiftCardContractFromEnv`).
  */
-export async function createRoleWallet(
-  env: GiftCardEnv,
+export async function createWallet(
+  env: Pick<GiftCardEnv, "networkId" | "mnemonic">,
   provider: ChainProvider,
-  role: Role,
+  accountIndex = 0,
 ): Promise<MeshWallet> {
   const wallet = new MeshWallet({
     networkId: env.networkId,
     fetcher: provider,
     submitter: provider,
     key: { type: "mnemonic", words: env.mnemonic },
-    accountIndex: ROLES[role],
+    accountIndex,
   });
   await wallet.init();
   return wallet;
+}
+
+/** The wallet of a role: the role's account of the mnemonic. */
+export function createRoleWallet(
+  env: GiftCardEnv,
+  provider: ChainProvider,
+  role: Role,
+): Promise<MeshWallet> {
+  return createWallet(env, provider, ROLES[role]);
+}
+
+/**
+ * A freshly generated wallet key: a 24-word mnemonic, with the address and
+ * the payment key hash of its first account on `network`. The mnemonic is the
+ * secret; the caller decides where it is kept.
+ */
+export async function newWalletKey(network: Network): Promise<{
+  mnemonic: string[];
+  address: string;
+  keyHash: string;
+}> {
+  const mnemonic = MeshWallet.brew() as string[];
+  const wallet = new MeshWallet({
+    networkId: NETWORK_IDS[network],
+    key: { type: "mnemonic", words: mnemonic },
+  });
+  await wallet.init();
+  const address = await wallet.getChangeAddress();
+  return { mnemonic, address, keyHash: deserializeAddress(address).pubKeyHash };
+}
+
+/** Whether `name` is a network this project can run on. */
+export function isNetwork(name: string): name is Network {
+  return name in NETWORK_IDS;
 }
 
 /** A SettingsContract and an EscrowContract factory sharing one provider. */

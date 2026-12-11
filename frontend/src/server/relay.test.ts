@@ -206,6 +206,23 @@ describe("an agent's reports", () => {
   );
 });
 
+describe("the time billing starts", () => {
+  it("is unknown until the agent reports a pairing", async () => {
+    expect(getSession(db, LOCK)?.pairedAt).toBeNull();
+    await deliver(report("accepted", "host", NOW + 1_000));
+    await deliver(report("pairing-failed", "wrong PIN", NOW + 20_000));
+    expect(getSession(db, LOCK)?.pairedAt).toBeNull();
+  });
+
+  it("is the first pairing, whatever is paired later", async () => {
+    await deliver(report("paired", "", NOW + 45_000));
+    await deliver(report("paired", "", NOW + 200_000));
+    expect(getSession(db, LOCK)?.pairedAt).toBe(NOW + 45_000);
+    expect(sessionAnswer(db, LOCK, NOW + 201_000)?.session.pairedAt).toBe(NOW + 45_000);
+    expect(agentView(db, LOCK, NOW + 201_000).session.pairedAt).toBe(NOW + 45_000);
+  });
+});
+
 describe("what the agent is told", () => {
   it("has the latest receipt, the buyer's end signal and the server's clock", () => {
     const signature = signReceipt(key.secretKey, { escrowRef: { txHash: LOCK, outputIndex: 0 }, minutes: 2 });
@@ -236,6 +253,12 @@ describe("a station with a running session", () => {
     expect(listListings(db, {}, NOW)[0].inUse).toBe(true);
     endSession(db, LOCK, { signature: signEnd(key.secretKey, LOCK) }, NOW + 1_000);
     expect(getListing(db, "t4", NOW + 2_000)?.inUse).toBe(false);
+  });
+
+  it("counts the rented time from the pairing", async () => {
+    await deliver(report("paired", "", NOW + 4 * 60_000));
+    expect(getListing(db, "t4", NOW + 64 * 60_000 - 1)?.inUse).toBe(true);
+    expect(getListing(db, "t4", NOW + 64 * 60_000)?.inUse).toBe(false);
   });
 
   it("is free again once the rented time is over, even if nobody ended it", () => {

@@ -38,7 +38,7 @@ create token lovelace: _install
 redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
-# Escrow commands: accounts | fund-agent | deploy-settings | settings |
+# Escrow commands: accounts | fund-agent | set-agent | deploy-settings | settings |
 # escrow-address | lock | receipt | claim | refund. `just dev` lists their
 # arguments. Example: just -f off-chain/Justfile escrow lock 1000000 10
 escrow +args: _install

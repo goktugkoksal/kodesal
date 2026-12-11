@@ -61,6 +61,8 @@ class World {
   /** What happened at Sunshine, in order. */
   sunshineLog: string[] = [];
   pairResult: PairResult = { ok: true };
+  /** How long Sunshine takes to answer a pairing. */
+  pairTakesMs = 0;
   sunshineDown = false;
   log: string[] = [];
 
@@ -116,6 +118,7 @@ class World {
       version: async () => "test",
       pair: async (pin, name) => {
         this.sunshineLog.push(`pair ${pin} ${name}`);
+        this.now += this.pairTakesMs;
         return this.pairResult;
       },
       closeSession: async () => {
@@ -137,7 +140,7 @@ class World {
       sunshine,
       sign: async (report): Promise<AgentSignature> => ({ key: "agent", signature: JSON.stringify(report) }),
       own: { claimKey: CLAIM_KEY, seller: SELLER, streamHost: "cafe-t4.example" },
-      timing: { intervalMs: 60_000, toleranceMs: 30_000 },
+      timing: { intervalMs: 60_000, toleranceMs: 30_000, pairingMs: 300_000 },
       now: () => this.now,
       log: (line) => this.log.push(line),
     };
@@ -152,9 +155,15 @@ beforeEach(() => {
   world.escrows = [escrow()];
 });
 
-/** A session the agent has accepted, `minutes` into it with receipts up to date. */
+/**
+ * A session the agent has accepted and paired at START, `minutes` into it
+ * with receipts up to date. What Sunshine was asked so far is forgotten.
+ */
 async function running(minutes = 0) {
   await agent.tick();
+  world.pin("4821");
+  await agent.tick();
+  world.sunshineLog = [];
   if (minutes > 0) {
     world.now = START + minutes * 60_000;
     world.receipt(minutes);
@@ -225,7 +234,7 @@ describe("a new escrow", () => {
 });
 
 describe("pairing", () => {
-  beforeEach(() => running());
+  beforeEach(() => agent.tick());
 
   it("hands the buyer's PIN to Sunshine and reports the pairing", async () => {
     world.now += 20_000;
@@ -233,6 +242,13 @@ describe("pairing", () => {
     await agent.tick();
     expect(world.sunshineLog).toEqual([`pair 4821 cafe-${LOCK.slice(0, 8)}`]);
     expect(world.reports.at(-1)).toEqual({ lockTxHash: LOCK, kind: "paired", detail: "", at: world.now });
+  });
+
+  it("times the pairing from when Sunshine confirmed it", async () => {
+    world.pairTakesMs = 7_000;
+    world.pin("4821");
+    await agent.tick();
+    expect(world.reports.at(-1)).toEqual({ lockTxHash: LOCK, kind: "paired", detail: "", at: START + 7_000 });
   });
 
   it("hands a PIN over only once", async () => {
@@ -289,7 +305,7 @@ describe("the end of a session", () => {
     await agent.tick();
     expect(world.sunshineLog).toEqual(["close", "claim"]);
     expect(world.claims).toEqual([{ lockTxHash: LOCK, ...world.views.get(LOCK)!.receipt! }]);
-    expect(world.reports.slice(1)).toEqual([
+    expect(world.reports.slice(2)).toEqual([
       { lockTxHash: LOCK, kind: "ended", detail: "the buyer ended it", at: world.now },
       { lockTxHash: LOCK, kind: "claimed", detail: "c1".repeat(32), at: world.now },
     ]);
@@ -311,7 +327,7 @@ describe("the end of a session", () => {
     await agent.tick();
     expect(world.sunshineLog).toEqual(["close", "claim"]);
     expect(world.claims[0].minutes).toBe(3);
-    expect(world.reports[1]).toMatchObject({ kind: "ended", detail: "no receipt arrived for minute 4" });
+    expect(world.reports[2]).toMatchObject({ kind: "ended", detail: "no receipt arrived for minute 4" });
   });
 
   it("when the rented time is used up: unpairs and claims all of it", async () => {
@@ -327,7 +343,7 @@ describe("the end of a session", () => {
     await agent.tick();
     expect(world.sunshineLog).toEqual(["close"]);
     expect(world.claims).toEqual([]);
-    expect(world.kinds()).toEqual(["accepted", "ended"]);
+    expect(world.kinds()).toEqual(["accepted", "paired", "ended"]);
   });
 
   it("does not claim with a receipt the session key did not sign", async () => {
@@ -358,7 +374,7 @@ describe("the end of a session", () => {
   it("tries the claim again after a failure", async () => {
     world.claimFails = true;
     await running(10);
-    expect(world.kinds()).toEqual(["accepted", "ended"]);
+    expect(world.kinds()).toEqual(["accepted", "paired", "ended"]);
     world.claimFails = false;
     await agent.tick();
     expect(world.claims).toHaveLength(1);
@@ -388,6 +404,41 @@ describe("the end of a session", () => {
   });
 });
 
+describe("the clock", () => {
+  it("does not run before a device is paired", async () => {
+    await agent.tick();
+    world.now = START + 4 * 60_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+    expect(world.sunshineLog).toEqual([]);
+  });
+
+  it("starts at the pairing: the first receipt is due a minute after it", async () => {
+    await agent.tick();
+    world.now = START + 2 * 60_000;
+    world.pin("4821");
+    await agent.tick();
+    world.now = START + 2 * 60_000 + 90_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "paired"]);
+    world.now += 1;
+    await agent.tick();
+    expect(world.reports.at(-1)).toMatchObject({ kind: "ended", detail: "no receipt arrived for the first minute" });
+  });
+
+  it("frees the machine when nobody pairs a device in five minutes", async () => {
+    await agent.tick();
+    world.now = START + 5 * 60_000 + 1;
+    await agent.tick();
+    expect(world.reports.at(-1)).toMatchObject({ kind: "ended", detail: "no device was paired within 5 minutes" });
+    expect(world.sunshineLog).toEqual(["close"]);
+    expect(world.claims).toEqual([]);
+    world.escrows = [escrow(), escrow(LOCK_2, {}, { deadline: world.now + 40 * 60_000 })];
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["accepted"]);
+  });
+});
+
 describe("one machine, one session", () => {
   it("refuses a second escrow while a session runs", async () => {
     await running(1);
@@ -413,7 +464,7 @@ describe("a restarted agent", () => {
     restart();
     world.escrows = [escrow(LOCK_2), escrow()];
     await agent.tick();
-    expect(world.kinds()).toEqual(["accepted"]);
+    expect(world.kinds()).toEqual(["accepted", "paired"]);
     expect(world.kinds(LOCK_2)).toEqual(["refused"]);
     expect(world.sunshineLog).toEqual([]);
   });
@@ -436,7 +487,7 @@ describe("a restarted agent", () => {
     restart();
     await agent.tick();
     expect(world.sunshineLog).toEqual(["close", "claim"]);
-    expect(world.kinds()).toEqual(["accepted", "ended", "claimed"]);
+    expect(world.kinds()).toEqual(["accepted", "paired", "ended", "claimed"]);
   });
 
   it("leaves a closed session without a receipt alone", async () => {
@@ -446,7 +497,7 @@ describe("a restarted agent", () => {
     restart();
     await agent.tick();
     expect(world.sunshineLog).toEqual(["close"]);
-    expect(world.kinds()).toEqual(["accepted", "ended"]);
+    expect(world.kinds()).toEqual(["accepted", "paired", "ended"]);
   });
 });
 

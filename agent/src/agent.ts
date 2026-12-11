@@ -153,8 +153,16 @@ export class Agent {
     const closed = view.events.find((event) => event.kind === "ended");
 
     if (closed === undefined) {
+      // The clock runs from the first pairing; until then only the time to pair does.
+      const at = (kind: AgentReportKind) => view.events.find((event) => event.kind === kind)?.at;
       const why = sessionEnd(
-        { ...terms, startedAt: view.session.startedAt, minutes: receipt?.minutes ?? 0, endSignal: view.endSignal },
+        {
+          ...terms,
+          acceptedAt: at("accepted") ?? now,
+          pairedAt: at("paired") ?? null,
+          minutes: receipt?.minutes ?? 0,
+          endSignal: view.endSignal,
+        },
         timing,
         now,
       );
@@ -194,6 +202,9 @@ export class Agent {
     );
     if (tried || !verifyPin(sessionVk, lockTxHash, pin.pin, pin.signature)) return;
     const id = short(lockTxHash);
+    // Sunshine answers only when Moonlight has finished its side, which can
+    // take a while; the buyer is billed from the answer, not from the request.
+    const asked = this.deps.now();
     let result;
     try {
       result = await this.deps.sunshine.pair(pin.pin, `cafe-${id}`);
@@ -205,7 +216,7 @@ export class Agent {
       lockTxHash,
       result.ok ? "paired" : "pairing-failed",
       result.ok ? "" : result.why.slice(0, 300),
-      view.now,
+      view.now + (this.deps.now() - asked),
     );
   }
 

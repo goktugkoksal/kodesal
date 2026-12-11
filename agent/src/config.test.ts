@@ -18,7 +18,7 @@ describe("the agent's settings", () => {
         sunshine: { url: "https://localhost:47990", user: "cafe", password: "secret" },
         streamHost: "100.64.0.9",
         seller: undefined,
-        timing: { intervalMs: 60_000, toleranceMs: 30_000 },
+        timing: { intervalMs: 60_000, toleranceMs: 30_000, pairingMs: 300_000 },
         pollMs: 5_000,
       },
     });
@@ -31,6 +31,7 @@ describe("the agent's settings", () => {
       SELLER_ADDRESS: "addr_test1seller",
       RECEIPT_INTERVAL_SECONDS: "10",
       RECEIPT_TOLERANCE_SECONDS: "5",
+      PAIRING_TIMEOUT_SECONDS: "120",
       POLL_SECONDS: "2",
     });
     expect(result).toMatchObject({
@@ -38,7 +39,7 @@ describe("the agent's settings", () => {
       settings: {
         sunshine: { url: "https://127.0.0.1:47990" },
         seller: "addr_test1seller",
-        timing: { intervalMs: 10_000, toleranceMs: 5_000 },
+        timing: { intervalMs: 10_000, toleranceMs: 5_000, pairingMs: 120_000 },
         pollMs: 2_000,
       },
     });
