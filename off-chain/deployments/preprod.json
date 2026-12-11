@@ -25,6 +25,11 @@
     "scriptHash": "a4d8856a0808d617b61f091a38aa98ee9242a129f905462f23434a3b",
     "address": "addr_test1wzjd3pt2pqydv9akruy35w92nrhfys4p98us2330ydp55wcum8ae3"
   },
+  "parties": {
+    "seller": "addr_test1qqvac68wn9x4ejqj605hq5ldcaera5y95x8p7l584cy6j4l534lvluaqh5xljx3akufsgmfctjn4c6elsxpekhfln42q8ykfpn",
+    "agent": "addr_test1qqlku6mrcr27zyk8edsplssz2yf4qm8rpskq5vflp8rru5a7au49d4qh04nzyxhnr9dkgtjn899x9ahpdl9mkjv6038q2razyv",
+    "claimKey": "3f6e6b63c0d5e112c7cb601fc2025113506ce30c2c0a313f09c63e53"
+  },
   "treasury": "addr_test1qzp0crc3u2sj0xpcjzfx90f2auflzsq2rqh508255dlz3h44xtejz5d4kmvtfmyn9ey5l2qu57hf94dgydp6dqpwtclqv9nycm",
   "feeBps": 500
 }

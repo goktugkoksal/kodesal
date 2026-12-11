@@ -1,0 +1,299 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import * as api from "@/client/api";
+import { readSessionKey, type StoredSessionKey } from "@/client/session-key";
+import { loadLibrary } from "@/client/wallet";
+import type { Session } from "@/server/sessions";
+import { ada, clock, duration, explorerTx, shorten } from "@/shared/units";
+
+type Props = {
+  lockTxHash: string;
+  /** The listing the lock was made for, as far as the server or the URL knows. */
+  listing: { id: string; title: string } | undefined;
+  network: string;
+  /** How long a billed minute lasts. */
+  minuteMs: number;
+  initial: api.SessionAnswer | undefined;
+};
+
+const when = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/**
+ * The running session: a clock, the amount spent, and one signed receipt per
+ * billed minute. Receipts are signed here with the session key this browser
+ * kept at lock time, then handed to the backend for the seller to claim with.
+ */
+export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }: Props) {
+  const [session, setSession] = useState<Session | undefined>(initial?.session);
+  const [refused, setRefused] = useState<string>();
+  const [receiptProblem, setReceiptProblem] = useState<string>();
+  const [ending, setEnding] = useState(false);
+  const [key, setKey] = useState<StoredSessionKey | "missing">();
+  const [, repaint] = useState(0);
+  // The server's clock minus this one's, so the meter and the backend agree.
+  const skew = useRef(0);
+  const busy = useRef(false);
+  const retryAt = useRef(0);
+
+  const take = useCallback((answer: api.SessionAnswer) => {
+    skew.current = answer.now - Date.now();
+    setSession(answer.session);
+  }, []);
+
+  useEffect(() => {
+    if (initial) skew.current = initial.now - Date.now();
+    setKey(readSessionKey(lockTxHash) ?? "missing");
+  }, [initial, lockTxHash]);
+
+  // Until the lock is in a block the backend cannot see the escrow: ask again.
+  useEffect(() => {
+    if (session !== undefined || refused !== undefined || listing === undefined) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const attempt = async () => {
+      try {
+        await api.registerSession(lockTxHash, listing.id);
+        if (!stopped) take(await api.fetchSession(lockTxHash));
+        return;
+      } catch (cause) {
+        const waiting = !(cause instanceof api.BackendError) || cause.status === 404 || cause.status >= 500;
+        if (!waiting && !stopped) return setRefused((cause as Error).message);
+      }
+      if (!stopped) timer = setTimeout(attempt, 5_000);
+    };
+    void attempt();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [session, refused, listing, lockTxHash, take]);
+
+  const active = session?.status === "active";
+  const elapsed = session ? Date.now() + skew.current - session.startedAt : 0;
+  const due = session ? Math.min(Math.floor(elapsed / minuteMs), session.maxMinutes) : 0;
+
+  /** Sign and deliver the receipt for `minutes`. */
+  const deliver = useCallback(
+    async (minutes: number, secretKey: string, of: Session) => {
+      const { signReceipt } = await loadLibrary();
+      const signature = signReceipt(secretKey, {
+        escrowRef: { txHash: of.lockTxHash, outputIndex: of.outputIndex },
+        minutes,
+      });
+      take(await api.postReceipt(of.lockTxHash, minutes, signature));
+    },
+    [take],
+  );
+
+  const end = useCallback(
+    async (of: Session, minutes: number) => {
+      setEnding(true);
+      try {
+        // The last completed minute may not have been delivered yet.
+        if (typeof key === "object" && minutes > of.minutes) {
+          await deliver(minutes, key.secretKey, of).catch(() => undefined);
+        }
+        take(await api.endSession(of.lockTxHash));
+      } catch (cause) {
+        setReceiptProblem(`The session could not be ended: ${(cause as Error).message}. Try again.`);
+      } finally {
+        setEnding(false);
+      }
+    },
+    [deliver, key, take],
+  );
+
+  // The meter: repaint four times a second; whenever another minute is
+  // complete, sign its receipt; at the last minute, end.
+  useEffect(() => {
+    if (!active || session === undefined) return;
+    const timer = setInterval(() => {
+      repaint((n) => n + 1);
+      const now = Date.now() + skew.current;
+      const minutes = Math.min(Math.floor((now - session.startedAt) / minuteMs), session.maxMinutes);
+      if (busy.current || Date.now() < retryAt.current) return;
+      if (typeof key === "object" && minutes > session.minutes) {
+        busy.current = true;
+        deliver(minutes, key.secretKey, session)
+          .then(() => setReceiptProblem(undefined))
+          .catch((cause: Error) => {
+            retryAt.current = Date.now() + 5_000;
+            setReceiptProblem(`The receipt for minute ${minutes} was not delivered (${cause.message}). Trying again.`);
+          })
+          .finally(() => {
+            busy.current = false;
+          });
+      } else if (minutes >= session.maxMinutes) {
+        busy.current = true;
+        end(session, minutes).finally(() => {
+          busy.current = false;
+        });
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [active, session, key, minuteMs, deliver, end]);
+
+  // Once ended, watch for the escrow to be spent on-chain.
+  useEffect(() => {
+    if (session?.status !== "ended") return;
+    const timer = setInterval(() => {
+      api.fetchSession(lockTxHash, true).then(take, () => undefined);
+    }, 20_000);
+    return () => clearInterval(timer);
+  }, [session?.status, lockTxHash, take]);
+
+  const lockLink = (
+    <a href={explorerTx(network, lockTxHash)} target="_blank" rel="noreferrer" className="mono">
+      {shorten(lockTxHash, 10, 8)}
+    </a>
+  );
+
+  // Clock, local times and the key are only known in the browser.
+  if (key === undefined) {
+    return (
+      <section className="meter-page">
+        <h1>Loading the session</h1>
+      </section>
+    );
+  }
+
+  if (refused !== undefined) {
+    return (
+      <section className="meter-page">
+        <h1>This lock cannot be used for a session</h1>
+        <p className="problem">{refused}</p>
+        <p>
+          The ADA in lock transaction {lockLink} is still yours: after the deadline in its datum it
+          can be refunded in full.
+        </p>
+      </section>
+    );
+  }
+
+  if (session === undefined) {
+    return (
+      <section className="meter-page">
+        <h1>Waiting for your lock to reach a block</h1>
+        <div className="meter idle" role="status">
+          <p className="meter-clock mono">--:--</p>
+          <p className="meter-note">
+            {listing === undefined
+              ? "No session is known for this transaction. Start one from a station's page."
+              : "This usually takes under a minute. The clock starts when the escrow is on-chain."}
+          </p>
+        </div>
+        <p>Lock transaction {lockLink}</p>
+      </section>
+    );
+  }
+
+  // Without the key nothing is being signed here, so only delivered receipts count.
+  const billed = active && typeof key === "object" ? Math.max(due, session.minutes) : session.minutes;
+  const spent = billed * session.pricePerMinute;
+  const back = session.lockedLovelace - spent;
+  const shownElapsed = active
+    ? Math.min(elapsed, session.maxMinutes * minuteMs)
+    : (session.endedAt ?? session.startedAt) - session.startedAt;
+  const intoMinute = active && due < session.maxMinutes ? minuteMs - (elapsed % minuteMs) : 0;
+
+  return (
+    <section className="meter-page">
+      <h1>
+        {active ? "Session running" : session.status === "ended" ? "Session ended" : "Session settled"}
+        {listing && (
+          <>
+            {" "}
+            on <Link href={`/listings/${listing.id}`}>{listing.title}</Link>
+          </>
+        )}
+      </h1>
+
+      <div className={active ? "meter" : "meter stopped"}>
+        <p className="meter-clock mono" role="timer" aria-label="Time used">
+          {clock(shownElapsed)}
+        </p>
+        <dl className="meter-figures">
+          <div>
+            <dt>Spent</dt>
+            <dd>
+              <span className="mono">{ada(spent)}</span> ADA
+            </dd>
+          </div>
+          <div>
+            <dt>Minutes billed</dt>
+            <dd>
+              <span className="mono">{billed}</span> of {session.maxMinutes}
+            </dd>
+          </div>
+          <div>
+            <dt>Comes back to you</dt>
+            <dd>
+              <span className="mono">{ada(back)}</span> ADA
+            </dd>
+          </div>
+        </dl>
+        <progress
+          className="meter-bar"
+          max={session.maxMinutes}
+          value={billed}
+          aria-label="Minutes billed out of the minutes locked"
+        />
+        {active && (
+          <p className="meter-note" role="status">
+            {key === "missing"
+              ? "This browser does not hold the session key, so it cannot sign receipts. Open the session in the browser that locked it."
+              : session.minutes === 0
+                ? `First receipt in ${clock(intoMinute)}.`
+                : `Receipt for minute ${session.minutes} signed and delivered. Next in ${clock(intoMinute)}.`}
+          </p>
+        )}
+        {minuteMs !== 60_000 && (
+          <p className="meter-note">Demo clock: a billed minute lasts {minuteMs / 1000} seconds here.</p>
+        )}
+      </div>
+
+      {receiptProblem && <p className="problem">{receiptProblem}</p>}
+
+      {active && (
+        <button type="button" className="button big" disabled={ending} onClick={() => end(session, due)}>
+          {ending ? "Ending" : "End session"}
+        </button>
+      )}
+
+      {session.status === "ended" && (
+        <p className="outcome">
+          {session.minutes === 0
+            ? `No full minute was used, so there is no receipt and the seller has nothing to claim. All ${ada(session.lockedLovelace)} ADA can be refunded to you after ${when(session.deadline)}.`
+            : `Your last receipt is for ${duration(session.minutes)}. When the seller's agent closes the escrow, ${ada(spent)} ADA is paid out and ${ada(back)} ADA returns to your wallet in the same transaction. If nobody closes it by ${when(session.deadline)}, you can refund all of it.`}
+        </p>
+      )}
+      {session.status === "settled" && (
+        <p className="outcome">
+          The escrow has been spent on-chain. Check your wallet for the {ada(back)} ADA that was
+          not used.
+        </p>
+      )}
+
+      <dl className="specs wide">
+        <dt>Lock transaction</dt>
+        <dd>{lockLink}</dd>
+        <dt>Locked</dt>
+        <dd>
+          {ada(session.lockedLovelace)} ADA for up to {duration(session.maxMinutes)}
+        </dd>
+        <dt>Rate</dt>
+        <dd>{ada(session.pricePerMinute)} ADA per minute</dd>
+        <dt>Refundable after</dt>
+        <dd>{when(session.deadline)}</dd>
+        <dt>Session key</dt>
+        <dd className="mono" title={session.sessionVk}>
+          {shorten(session.sessionVk, 10, 8)}
+        </dd>
+      </dl>
+    </section>
+  );
+}

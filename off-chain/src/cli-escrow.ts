@@ -36,6 +36,7 @@ export const ESCROW_USAGE = [
   "lock <lovelacePerMinute> <maxMinutes> [listingId]",
   "receipt <lockTxHash> <minutes>            sign a usage receipt with the session key",
   "claim <lockTxHash> <minutes> <signature>  close the session as the seller's agent",
+  "claim <lockTxHash>                        ... with the latest receipt the backend holds",
   "refund <lockTxHash>                       return an expired escrow to the buyer",
 ];
 
@@ -179,6 +180,7 @@ async function deploySettings(feeBpsArg: string | undefined): Promise<void> {
   });
   const treasury = await addressOf(env, provider, "treasury");
   const seller = await addressOf(env, provider, "seller");
+  const agent = await addressOf(env, provider, "agent");
   if (treasury === seller) {
     throw new Error("The treasury must not be the seller's address");
   }
@@ -198,6 +200,7 @@ async function deploySettings(feeBpsArg: string | undefined): Promise<void> {
       deployTx,
     },
     escrow: { scriptHash: contract.scriptHash, address: contract.address },
+    parties: { seller, agent, claimKey: deserializeAddress(agent).pubKeyHash },
     treasury,
     feeBps,
   });
@@ -295,6 +298,30 @@ async function receipt(
   console.log(`  claim ${lockTxHash} ${minutes} ${signature}`);
 }
 
+/** Where the marketplace backend runs; it holds the receipts of browser sessions. */
+const backendUrl = () => (process.env.BACKEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+
+/** The receipt for the most minutes the backend holds for a session. */
+async function latestReceipt(
+  lockTxHash: string,
+): Promise<{ minutes: number; signature: string }> {
+  sessionPath(lockTxHash); // rejects anything that is not a transaction hash
+  const url = `${backendUrl()}/api/sessions/${lockTxHash}/receipts/latest`;
+  const response = await fetch(url).catch(() => {
+    throw new Error(`The backend at ${backendUrl()} is not reachable (set BACKEND_URL)`);
+  });
+  if (response.status === 404) {
+    throw new Error(`The backend holds no receipt for ${lockTxHash}: nothing to claim`);
+  }
+  if (!response.ok) throw new Error(`The backend answered ${response.status} for ${url}`);
+  const { minutes, signature } = (await response.json()) as {
+    minutes: number;
+    signature: string;
+  };
+  console.log(`Latest receipt in the backend: ${minutes} minute(s).`);
+  return { minutes, signature };
+}
+
 async function claim(
   lockTxHash: string | undefined,
   minutesArg: string | undefined,
@@ -302,10 +329,14 @@ async function claim(
 ): Promise<void> {
   const env = requireEnv();
   const deployment = requireDeployment(env);
-  if (lockTxHash === undefined || signature === undefined) {
-    throw new Error("usage: claim <lockTxHash> <minutes> <signature>");
+  if (lockTxHash === undefined || (minutesArg === undefined) !== (signature === undefined)) {
+    throw new Error("usage: claim <lockTxHash> [<minutes> <signature>]");
   }
-  const minutes = parseWhole(minutesArg, "The minutes");
+  // Without a receipt on the command line, settle with the latest one the
+  // buyer's browser sent to the backend.
+  const latest = signature === undefined ? await latestReceipt(lockTxHash) : undefined;
+  const minutes = latest?.minutes ?? parseWhole(minutesArg, "The minutes");
+  signature = latest?.signature ?? signature!;
   const { provider, escrow } = await createProtocolFromEnv({ env, role: "agent" });
   const contract = escrow(deployment.settings.policyId);
   const escrowUtxo = await contract.getEscrowUtxo(lockTxHash);

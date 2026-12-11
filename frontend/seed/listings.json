@@ -1,0 +1,18 @@
+[
+  {
+    "id": "aws-t4-stockholm",
+    "title": "T4 cloud station",
+    "gpu": "NVIDIA Tesla T4",
+    "vramGb": 16,
+    "cpu": "Intel Xeon Platinum 8259CL, 4 vCPU",
+    "ramGb": 16,
+    "os": "Windows Server 2022",
+    "city": "Stockholm",
+    "country": "Sweden",
+    "games": ["Counter-Strike 2", "Rocket League"],
+    "pricePerMinute": 200000,
+    "maxMinutes": 180,
+    "online": true,
+    "description": "An AWS g4dn.xlarge with the NVIDIA gaming driver, streamed with Sunshine. You connect with Moonlight."
+  }
+]

@@ -1,0 +1,29 @@
+# Frontend component (Next.js): the marketplace pages and the backend
+# (API routes + SQLite) of the Virtual Internet Cafe
+# Part of kodesal
+#
+# It uses the off-chain library as the package `kodesal-off-chain`, linked
+# from ../off-chain, so that library is built first. The chain provider key
+# comes from .env.local (see .env.example); the network from ../.env.
+
+# The off-chain library's build output is what this component imports.
+_off-chain:
+    @just -f ../off-chain/Justfile build
+
+_install: _off-chain
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Type-checks, then compiles the production build into .next/.
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+# Start the marketplace on http://localhost:3000. Long-running: Ctrl-C to stop.
+dev: _install
+    @if [ ! -f .env.local ]; then echo "No .env.local yet: copy .env.example to .env.local and add a provider key."; fi
+    npm run dev
+
+clean:
+    @rm -rf node_modules .next data next-env.d.ts tsconfig.tsbuildinfo

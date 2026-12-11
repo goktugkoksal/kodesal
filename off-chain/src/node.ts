@@ -307,6 +307,16 @@ export type Deployment = {
     scriptHash: string;
     address: string;
   };
+  /**
+   * The demo seller: where its payouts go, the address of its agent's hot
+   * wallet, and that wallet's payment key hash, which listings carry as the
+   * claim key.
+   */
+  parties: {
+    seller: string;
+    agent: string;
+    claimKey: string;
+  };
   /** The treasury address written into the initial settings. */
   treasury: string;
   /** The fee rate written into the initial settings, in basis points. */

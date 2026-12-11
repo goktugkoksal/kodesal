@@ -1,0 +1,21 @@
+// The session key pair of a rental. It is generated in this browser and kept
+// in this browser's localStorage, filed under the lock transaction, so a
+// reload does not end the session. No request carries the secret half: only
+// the signatures made with it leave the page.
+
+export type StoredSessionKey = { publicKey: string; secretKey: string; listingId: string };
+
+const slot = (lockTxHash: string) => `cafe.session.${lockTxHash}`;
+
+export function saveSessionKey(lockTxHash: string, key: StoredSessionKey): void {
+  localStorage.setItem(slot(lockTxHash), JSON.stringify(key));
+}
+
+export function readSessionKey(lockTxHash: string): StoredSessionKey | undefined {
+  const stored = localStorage.getItem(slot(lockTxHash));
+  return stored === null ? undefined : (JSON.parse(stored) as StoredSessionKey);
+}
+
+export function forgetSessionKey(lockTxHash: string): void {
+  localStorage.removeItem(slot(lockTxHash));
+}

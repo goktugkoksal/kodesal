@@ -1,0 +1,190 @@
+import { verifyReceipt } from "kodesal-off-chain";
+
+import type { ChainReader } from "./chain";
+import type { Db } from "./db";
+import { ApiError } from "./errors";
+import { getListing } from "./listings";
+
+/**
+ * active   the buyer is playing and sending receipts
+ * ended    no more receipts are taken; the escrow waits to be claimed
+ * settled  the escrow is spent: claimed, or refunded after its deadline
+ */
+export type SessionStatus = "active" | "ended" | "settled";
+
+export type Session = {
+  lockTxHash: string;
+  outputIndex: number;
+  listingId: string;
+  buyer: string;
+  /** The session public key of the escrow datum; receipts must verify against it. */
+  sessionVk: string;
+  pricePerMinute: number;
+  maxMinutes: number;
+  lockedLovelace: number;
+  deadline: number;
+  status: SessionStatus;
+  startedAt: number;
+  endedAt: number | null;
+  /** The minutes of the latest receipt; 0 before the first. */
+  minutes: number;
+};
+
+export type SignedReceipt = { minutes: number; signature: string };
+
+const TX_HASH = /^[0-9a-f]{64}$/;
+const SIGNATURE = /^[0-9a-f]{128}$/;
+
+const SELECT_SESSION = `
+  SELECT
+    lock_tx_hash AS lockTxHash, output_index AS outputIndex, listing_id AS listingId,
+    buyer, session_vk AS sessionVk, price_per_minute AS pricePerMinute,
+    max_minutes AS maxMinutes, locked_lovelace AS lockedLovelace, deadline, status,
+    started_at AS startedAt, ended_at AS endedAt,
+    (SELECT COALESCE(MAX(minutes), 0) FROM receipts
+      WHERE receipts.lock_tx_hash = sessions.lock_tx_hash) AS minutes
+  FROM sessions WHERE lock_tx_hash = ?
+`;
+
+export function getSession(db: Db, lockTxHash: string): Session | undefined {
+  return db.prepare(SELECT_SESSION).get(lockTxHash) as Session | undefined;
+}
+
+function requireSession(db: Db, lockTxHash: string): Session {
+  const session = getSession(db, lockTxHash);
+  if (session === undefined) throw new ApiError(404, "No session is registered for this lock");
+  return session;
+}
+
+/**
+ * Start tracking the session of a lock transaction. Everything recorded comes
+ * from the escrow on-chain, and the escrow has to be one the listing's agent
+ * can and would claim: the terms in its datum are the listing's.
+ *
+ * 404 while the lock is not in a block yet: the caller retries.
+ */
+export async function registerSession(
+  db: Db,
+  chain: ChainReader,
+  request: { lockTxHash: string; listingId: string },
+  now: number,
+): Promise<Session> {
+  const { lockTxHash, listingId } = request;
+  if (!TX_HASH.test(lockTxHash)) {
+    throw new ApiError(400, "lockTxHash must be a transaction hash: 64 hex characters");
+  }
+  const listing = getListing(db, listingId);
+  if (listing === undefined) throw new ApiError(404, `No listing "${listingId}"`);
+
+  const known = getSession(db, lockTxHash);
+  if (known !== undefined) return known;
+
+  const escrow = await chain.findEscrow(lockTxHash);
+  if (escrow === undefined) {
+    throw new ApiError(404, "No unspent escrow from this transaction is on-chain yet");
+  }
+  const { datum, lovelace } = escrow;
+  const refuse = (why: string) => new ApiError(422, `This escrow ${why}`);
+  if (datum.listingId !== listing.id) throw refuse("was locked for another listing");
+  if (datum.seller !== listing.seller) throw refuse("does not pay the listing's seller");
+  if (datum.claimKey !== listing.claimKey) throw refuse("cannot be claimed by the listing's agent");
+  if (datum.pricePerMinute !== BigInt(listing.pricePerMinute)) {
+    throw refuse("does not carry the listing's price");
+  }
+  if (datum.maxMinutes < 1 || datum.maxMinutes > listing.maxMinutes) {
+    throw refuse(`must rent between 1 and ${listing.maxMinutes} minutes`);
+  }
+  if (lovelace < datum.pricePerMinute * BigInt(datum.maxMinutes)) {
+    throw refuse("locks less than its full duration costs");
+  }
+  if (datum.deadline < now + datum.maxMinutes * 60_000) {
+    throw refuse("could be refunded before its session is over");
+  }
+
+  db.prepare(
+    `INSERT INTO sessions VALUES (
+       @lockTxHash, @outputIndex, @listingId, @buyer, @sessionVk, @pricePerMinute,
+       @maxMinutes, @lockedLovelace, @deadline, 'active', @startedAt, NULL
+     ) ON CONFLICT (lock_tx_hash) DO NOTHING`,
+  ).run({
+    lockTxHash,
+    outputIndex: escrow.outputIndex,
+    listingId,
+    buyer: datum.buyer,
+    sessionVk: datum.sessionVk,
+    pricePerMinute: listing.pricePerMinute,
+    maxMinutes: datum.maxMinutes,
+    lockedLovelace: Number(lovelace),
+    deadline: datum.deadline,
+    startedAt: now,
+  });
+  return requireSession(db, lockTxHash);
+}
+
+/**
+ * Keep a receipt the buyer signed. Only receipts the validator would accept
+ * are kept: signed by the escrow's session key, over this escrow, for a
+ * number of minutes within the rental.
+ */
+export function addReceipt(db: Db, lockTxHash: string, receipt: SignedReceipt, now: number): Session {
+  const session = requireSession(db, lockTxHash);
+  const { minutes, signature } = receipt;
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > session.maxMinutes) {
+    throw new ApiError(422, `minutes must be a whole number from 1 to ${session.maxMinutes}`);
+  }
+  if (typeof signature !== "string" || !SIGNATURE.test(signature)) {
+    throw new ApiError(422, "signature must be an ed25519 signature: 128 hex characters");
+  }
+  const escrowRef = { txHash: session.lockTxHash, outputIndex: session.outputIndex };
+  if (!verifyReceipt(session.sessionVk, { escrowRef, minutes }, signature)) {
+    throw new ApiError(422, "The signature is not the session key's over this receipt");
+  }
+  if (session.status !== "active") {
+    throw new ApiError(409, "This session is over and takes no more receipts");
+  }
+  db.prepare(
+    `INSERT INTO receipts VALUES (?, ?, ?, ?) ON CONFLICT (lock_tx_hash, minutes) DO NOTHING`,
+  ).run(lockTxHash, minutes, signature, now);
+  return requireSession(db, lockTxHash);
+}
+
+/** The receipt a claim should use: the one for the most minutes. */
+export function latestReceipt(db: Db, lockTxHash: string): SignedReceipt | undefined {
+  return db
+    .prepare(
+      `SELECT minutes, signature FROM receipts
+       WHERE lock_tx_hash = ? ORDER BY minutes DESC LIMIT 1`,
+    )
+    .get(lockTxHash) as SignedReceipt | undefined;
+}
+
+/** Stop taking receipts. Ending twice keeps the first end time. */
+export function endSession(db: Db, lockTxHash: string, now: number): Session {
+  requireSession(db, lockTxHash);
+  db.prepare(
+    `UPDATE sessions SET status = 'ended', ended_at = ?
+     WHERE lock_tx_hash = ? AND status = 'active'`,
+  ).run(now, lockTxHash);
+  return requireSession(db, lockTxHash);
+}
+
+/**
+ * Look on-chain whether the escrow of a session is still there, and mark the
+ * session settled when it is not: it was unspent when the session was
+ * registered, so it has been claimed or refunded since.
+ */
+export async function refreshSettlement(
+  db: Db,
+  chain: ChainReader,
+  lockTxHash: string,
+): Promise<Session | undefined> {
+  const session = getSession(db, lockTxHash);
+  if (session === undefined || session.status === "settled") return session;
+  if ((await chain.findEscrow(lockTxHash)) === undefined) {
+    db.prepare(
+      `UPDATE sessions SET status = 'settled', ended_at = COALESCE(ended_at, ?)
+       WHERE lock_tx_hash = ?`,
+    ).run(Date.now(), lockTxHash);
+  }
+  return getSession(db, lockTxHash);
+}

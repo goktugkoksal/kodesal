@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 
 import { settingsDatumToData } from "@contracts-library/meshjs";
-import { serializeData } from "@meshsdk/core";
+import { deserializeAddress, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "./contract.js";
@@ -214,5 +214,16 @@ describe("preprod deployment record", () => {
     const instance = settingsInstance(settings.params, 0);
     expect(instance.policyId).toBe(settings.policyId);
     expect(instance.address).toBe(settings.address);
+  });
+
+  // Listings are seeded from these: a claim key that is not the agent's would
+  // lock funds nobody can claim, and a seller equal to the treasury would hide
+  // the fee split.
+  it.runIf(recorded)("names a seller, and the agent whose key is the claim key", () => {
+    const { parties, treasury } = deployment();
+    expect(deserializeAddress(parties.agent).pubKeyHash).toBe(parties.claimKey);
+    expect(deserializeAddress(parties.seller).pubKeyHash).toHaveLength(56);
+    expect(parties.seller).not.toBe(treasury);
+    expect(parties.seller).not.toBe(parties.agent);
   });
 });

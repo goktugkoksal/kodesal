@@ -1,0 +1,285 @@
+import { generateSessionKey, signReceipt, type EscrowDatum } from "kodesal-off-chain";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { ChainReader, EscrowOnChain } from "./chain";
+import { openDb, type Db } from "./db";
+import { ApiError } from "./errors";
+import { seedListings } from "./listings";
+import {
+  addReceipt,
+  endSession,
+  getSession,
+  latestReceipt,
+  refreshSettlement,
+  registerSession,
+} from "./sessions";
+
+const LOCK = "5b".repeat(32);
+const NOW = 1_800_000_000_000;
+const parties = { seller: "addr_test1seller", claimKey: "ab".repeat(28) };
+const key = generateSessionKey();
+
+const datum = (over: Partial<EscrowDatum> = {}): EscrowDatum => ({
+  buyer: "addr_test1buyer",
+  seller: parties.seller,
+  sessionVk: key.publicKey,
+  claimKey: parties.claimKey,
+  pricePerMinute: 200_000n,
+  maxMinutes: 60,
+  deadline: NOW + 90 * 60_000,
+  listingId: "t4",
+  ...over,
+});
+
+const onChain = (over: Partial<EscrowOnChain> = {}): EscrowOnChain => ({
+  outputIndex: 0,
+  lovelace: 12_000_000n,
+  datum: datum(),
+  ...over,
+});
+
+/** A chain that holds the given escrows, by lock transaction. */
+const chainWith = (escrows: Record<string, EscrowOnChain>): ChainReader => ({
+  findEscrow: async (lockTxHash) => escrows[lockTxHash],
+});
+
+const receipt = (minutes: number, secretKey = key.secretKey, txHash = LOCK) => ({
+  minutes,
+  signature: signReceipt(secretKey, { escrowRef: { txHash, outputIndex: 0 }, minutes }),
+});
+
+/** The status an operation is refused with. */
+async function refusal(run: () => unknown): Promise<number> {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof ApiError) return error.status;
+    throw error;
+  }
+  throw new Error("expected a refusal, but the call went through");
+}
+
+let db: Db;
+beforeEach(() => {
+  db = openDb(":memory:");
+  seedListings(
+    db,
+    [
+      {
+        id: "t4",
+        title: "T4 cloud station",
+        gpu: "NVIDIA Tesla T4",
+        vramGb: 16,
+        cpu: "4 vCPU",
+        ramGb: 16,
+        os: "Windows Server 2022",
+        city: "Stockholm",
+        country: "Sweden",
+        games: [],
+        pricePerMinute: 200_000,
+        maxMinutes: 180,
+        online: true,
+        description: "",
+      },
+    ],
+    parties,
+  );
+});
+
+/** Register the session of LOCK against a chain that holds `escrow`, or nothing. */
+const register = (escrow: EscrowOnChain | "absent" = onChain(), listingId = "t4") =>
+  registerSession(
+    db,
+    chainWith(escrow === "absent" ? {} : { [LOCK]: escrow }),
+    { lockTxHash: LOCK, listingId },
+    NOW,
+  );
+
+describe("registering a session", () => {
+  it("records what the escrow datum says, not what the caller says", async () => {
+    const session = await register();
+    expect(session).toMatchObject({
+      lockTxHash: LOCK,
+      outputIndex: 0,
+      listingId: "t4",
+      buyer: "addr_test1buyer",
+      sessionVk: key.publicKey,
+      pricePerMinute: 200_000,
+      maxMinutes: 60,
+      lockedLovelace: 12_000_000,
+      deadline: NOW + 90 * 60_000,
+      status: "active",
+      startedAt: NOW,
+      minutes: 0,
+    });
+    expect(getSession(db, LOCK)).toEqual(session);
+  });
+
+  it("is repeatable: a second registration returns the first", async () => {
+    const first = await register();
+    const again = await registerSession(
+      db,
+      chainWith({ [LOCK]: onChain() }),
+      { lockTxHash: LOCK, listingId: "t4" },
+      NOW + 5_000,
+    );
+    expect(again).toEqual(first);
+  });
+
+  it("still answers with the session after its escrow is spent", async () => {
+    const first = await register();
+    expect(await register("absent")).toEqual(first);
+  });
+
+  it("answers 404 while the lock is not on-chain yet", async () => {
+    expect(await refusal(() => register("absent"))).toBe(404);
+    expect(getSession(db, LOCK)).toBeUndefined();
+  });
+
+  it("refuses a lock hash that is not a transaction hash", async () => {
+    const run = () =>
+      registerSession(db, chainWith({}), { lockTxHash: "../etc", listingId: "t4" }, NOW);
+    expect(await refusal(run)).toBe(400);
+  });
+
+  it("refuses an unknown listing", async () => {
+    expect(await refusal(() => register(onChain(), "nope"))).toBe(404);
+  });
+
+  // Each escrow is fine in every respect but the one named: it holds plenty
+  // and its deadline is far off.
+  it.each<[string, Partial<EscrowDatum>]>([
+    ["pays another seller", { seller: "addr_test1other" }],
+    ["names another claim key", { claimKey: "cd".repeat(28) }],
+    ["sets another price", { pricePerMinute: 100_000n }],
+    ["names another listing", { listingId: "4090" }],
+    ["rents for longer than the listing allows", { maxMinutes: 181 }],
+    ["rents for no time", { maxMinutes: 0 }],
+  ])("refuses an escrow that %s", async (_, over) => {
+    const escrow = onChain({
+      lovelace: 500_000_000n,
+      datum: datum({ deadline: NOW + 24 * 60 * 60_000, ...over }),
+    });
+    expect(await refusal(() => register(escrow))).toBe(422);
+    expect(getSession(db, LOCK)).toBeUndefined();
+  });
+
+  it("accepts the longest rental the listing allows", async () => {
+    const escrow = onChain({
+      lovelace: 36_000_000n,
+      datum: datum({ maxMinutes: 180, deadline: NOW + 180 * 60_000 }),
+    });
+    expect((await register(escrow)).maxMinutes).toBe(180);
+  });
+
+  it("refuses an escrow that could be refunded before its session is over", async () => {
+    const early = onChain({ datum: datum({ deadline: NOW + 60 * 60_000 - 1 }) });
+    expect(await refusal(() => register(early))).toBe(422);
+  });
+
+  it("refuses an escrow that locks less than the whole rental costs", async () => {
+    expect(await refusal(() => register(onChain({ lovelace: 11_999_999n })))).toBe(422);
+  });
+});
+
+describe("receipts", () => {
+  beforeEach(async () => {
+    await register();
+  });
+
+  it("accepts a receipt signed with the session key", () => {
+    const session = addReceipt(db, LOCK, receipt(1), NOW + 60_000);
+    expect(session.minutes).toBe(1);
+    expect(latestReceipt(db, LOCK)).toEqual(receipt(1));
+  });
+
+  it("serves the receipt for the most minutes as the latest", () => {
+    addReceipt(db, LOCK, receipt(1), NOW);
+    addReceipt(db, LOCK, receipt(3), NOW);
+    addReceipt(db, LOCK, receipt(2), NOW);
+    expect(latestReceipt(db, LOCK)).toEqual(receipt(3));
+    expect(getSession(db, LOCK)?.minutes).toBe(3);
+  });
+
+  it("takes the same receipt twice without complaint", () => {
+    addReceipt(db, LOCK, receipt(2), NOW);
+    expect(addReceipt(db, LOCK, receipt(2), NOW).minutes).toBe(2);
+  });
+
+  it("accepts a receipt for exactly the maximum", () => {
+    expect(addReceipt(db, LOCK, receipt(60), NOW).minutes).toBe(60);
+  });
+
+  it("refuses a receipt signed with another key", async () => {
+    const other = generateSessionKey();
+    expect(await refusal(() => addReceipt(db, LOCK, receipt(1, other.secretKey), NOW))).toBe(422);
+    expect(latestReceipt(db, LOCK)).toBeUndefined();
+  });
+
+  it("refuses a signature made for other minutes", async () => {
+    const forged = { minutes: 30, signature: receipt(1).signature };
+    expect(await refusal(() => addReceipt(db, LOCK, forged, NOW))).toBe(422);
+  });
+
+  it("refuses a receipt signed for another escrow", async () => {
+    const elsewhere = receipt(1, key.secretKey, "6c".repeat(32));
+    expect(await refusal(() => addReceipt(db, LOCK, elsewhere, NOW))).toBe(422);
+  });
+
+  // Properly signed, so only the number of minutes is wrong.
+  it.each([0, 61])("refuses a signed receipt for %s minutes of a 60-minute rental", async (minutes) => {
+    expect(await refusal(() => addReceipt(db, LOCK, receipt(minutes), NOW))).toBe(422);
+    expect(latestReceipt(db, LOCK)).toBeUndefined();
+  });
+
+  it.each([-1, 1.5, Number.NaN])("refuses a receipt for %s minutes", async (minutes) => {
+    const signature = receipt(1).signature;
+    expect(await refusal(() => addReceipt(db, LOCK, { minutes, signature }, NOW))).toBe(422);
+  });
+
+  it("refuses a signature that is not 64 bytes of hex", async () => {
+    expect(await refusal(() => addReceipt(db, LOCK, { minutes: 1, signature: "zz" }, NOW))).toBe(422);
+  });
+
+  it("knows no session under another lock", async () => {
+    expect(await refusal(() => addReceipt(db, "6c".repeat(32), receipt(1), NOW))).toBe(404);
+    expect(latestReceipt(db, "6c".repeat(32))).toBeUndefined();
+  });
+});
+
+describe("ending a session", () => {
+  beforeEach(async () => {
+    await register();
+    addReceipt(db, LOCK, receipt(2), NOW + 120_000);
+  });
+
+  it("marks it ended and keeps the receipts for the claim", () => {
+    const session = endSession(db, LOCK, NOW + 150_000);
+    expect(session).toMatchObject({ status: "ended", endedAt: NOW + 150_000, minutes: 2 });
+    expect(latestReceipt(db, LOCK)).toEqual(receipt(2));
+  });
+
+  it("keeps the first end time when ended twice", () => {
+    endSession(db, LOCK, NOW + 150_000);
+    expect(endSession(db, LOCK, NOW + 999_000).endedAt).toBe(NOW + 150_000);
+  });
+
+  it("takes no more receipts afterwards", async () => {
+    endSession(db, LOCK, NOW + 150_000);
+    expect(await refusal(() => addReceipt(db, LOCK, receipt(3), NOW + 180_000))).toBe(409);
+    expect(latestReceipt(db, LOCK)).toEqual(receipt(2));
+  });
+
+  it("becomes settled once the escrow is spent", async () => {
+    endSession(db, LOCK, NOW + 150_000);
+    const stillThere = await refreshSettlement(db, chainWith({ [LOCK]: onChain() }), LOCK);
+    expect(stillThere?.status).toBe("ended");
+    const spent = await refreshSettlement(db, chainWith({}), LOCK);
+    expect(spent?.status).toBe("settled");
+  });
+
+  it("a running session whose escrow is spent is settled too", async () => {
+    const spent = await refreshSettlement(db, chainWith({}), LOCK);
+    expect(spent?.status).toBe("settled");
+  });
+});

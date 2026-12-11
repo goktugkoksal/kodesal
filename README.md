@@ -10,11 +10,34 @@ kodesal/
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # MeshJS (TypeScript)
+├── frontend/                   # Next.js: marketplace pages + backend (API routes, SQLite)
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
 └── README.md
 ```
+
+## Run the marketplace
+
+```bash
+cp frontend/.env.example frontend/.env.local   # then put one provider key in it
+just frontend                                  # http://localhost:3000, on preprod
+```
+
+`frontend/.env.local` takes either a [Blockfrost](https://blockfrost.io) project ID for preprod (`BLOCKFROST_PROJECT_ID`) or the API key of a [Demeter](https://demeter.run) Blockfrost port (`DEMETER_API_KEY`). The key stays on the server: pages reach the chain through the app's own `/api/chain`. You also need a CIP-30 browser wallet (Lace, Eternl, ...) switched to preprod and holding some test ADA.
+
+What you can do there:
+
+1. Browse the stations and filter them by GPU, location, price and installed game.
+2. Open a station, pick the longest you might play, and lock that much ADA in the escrow with your wallet. The browser makes a session key pair for the rental; only the public half goes on-chain, and the secret half stays in the browser's storage.
+3. Watch the meter. For every full minute the browser signs a receipt with the session key and posts it to the backend.
+4. End the session. The backend keeps the receipts; the seller's side claims with the latest one:
+
+```bash
+just -f off-chain/Justfile escrow claim <lockTxHash>   # asks the backend for the latest receipt
+```
+
+The Cafe Agent that will do this claim on its own, and start the game stream, is not part of the app yet; until then the CLI settles a session. The demo station is seeded from [`frontend/seed/listings.json`](frontend/seed/listings.json) and is paid out to the seller and agent recorded in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json).
 
 ## Preprod deployment
 
@@ -50,6 +73,13 @@ The claim paid all three parties in one transaction: **28.5 ADA** to the seller,
 | Seller (payout) | `addr_test1qqvac68wn9x4ejqj605hq5ldcaera5y95x8p7l584cy6j4l534lvluaqh5xljx3akufsgmfctjn4c6elsxpekhfln42q8ykfpn` |
 | Seller's agent (claim key) | `addr_test1qqlku6mrcr27zyk8edsplssz2yf4qm8rpskq5vflp8rru5a7au49d4qh04nzyxhnr9dkgtjn899x9ahpdl9mkjv6038q2razyv` |
 
+A rental started from the marketplace page (driven by an automated browser with a test wallet) and settled with the CLI from the receipt the backend held:
+
+| Step | Transaction | What happened |
+|---|---|---|
+| Lock | [`7d757c0e…4fb57b`](https://preprod.cardanoscan.io/transaction/7d757c0e2c8dcb9c36ab4581ffb8ddd6fa81235f64199d5621beeb1d9d4fb57b) | 3 ADA locked from the page for up to 15 minutes at 0.2 ADA per minute |
+| Claim | [`43711ce6…4266e0`](https://preprod.cardanoscan.io/transaction/43711ce69e7a51c4147988fe2afb09cd52deddf212bb15d17629f0478c4266e0) | Closed at 1 minute: 2.8 ADA back to the buyer |
+
 ### Run it yourself
 
 The off-chain CLI drives every step. Copy `off-chain/.env.example` to `off-chain/.env.local`, set a Demeter API key for preprod and the mnemonic of a funded test wallet, then:
@@ -60,6 +90,7 @@ just -f off-chain/Justfile escrow fund-agent 20            # give the agent fees
 just -f off-chain/Justfile escrow lock 1000000 60          # lovelace per minute, minutes
 just -f off-chain/Justfile escrow receipt <lockTxHash> 30  # the buyer signs for 30 minutes
 just -f off-chain/Justfile escrow claim <lockTxHash> 30 <signature>
+just -f off-chain/Justfile escrow claim <lockTxHash>       # or: with the latest receipt the backend holds
 just -f off-chain/Justfile escrow refund <lockTxHash>      # only after the deadline
 ```
 
@@ -97,6 +128,29 @@ just build-off-chain
 just test-off-chain
 ```
 
+## Frontend and backend: Next.js
+
+The `frontend/` directory is one Next.js app: the marketplace pages, and the backend as API routes over a SQLite file (`frontend/data/`, created on first run). It imports the off-chain library as a package, so the pages build the same `lock` transaction the CLI does. The backend holds no keys and no funds; it keeps listings, sessions and receipts, and checks every session against the escrow on-chain and every receipt against the session key in the escrow's datum.
+
+```bash
+just frontend         # start it (long-running)
+just build-frontend
+just test-frontend
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/listings?gpu=&location=&maxPrice=&game=` | Listings and the available filter values (`maxPrice` in ADA per hour) |
+| `GET /api/listings/<id>` | One listing |
+| `POST /api/sessions` `{lockTxHash, listingId}` | Register the session of a lock transaction; 404 until the lock is in a block |
+| `GET /api/sessions/<lockTxHash>` | The session; `?settlement=check` also looks whether the escrow has been spent |
+| `POST /api/sessions/<lockTxHash>/receipts` `{minutes, signature}` | A signed receipt from the buyer's browser |
+| `GET /api/sessions/<lockTxHash>/receipts/latest` | The receipt a claim should use |
+| `POST /api/sessions/<lockTxHash>/end` | Stop taking receipts |
+| `/api/chain/...` | Read-through to the chain provider, so its key stays on the server |
+
+The app talks to the public network named in `.env`; it does not use the local devnet.
+
 ## Devnet: Yaci DevKit
 
 The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test-integration` spins it up, runs an integration smoke test, and tears it down; `just -f devnet/Justfile dev` starts a persistent devnet that off-chain components connect to automatically (via `.env`).
@@ -107,12 +161,12 @@ just test-integration
 
 ## Network
 
-The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:
+The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project runs on **preprod**:
 
 ```bash
-CARDANO_NETWORK=preview
+CARDANO_NETWORK=preprod
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also need a provider key for that network. Keys are secrets and never go in `.env`: the off-chain CLI reads `DEMETER_API_KEY` from `off-chain/.env.local`, the frontend reads its key from `frontend/.env.local`.
 
 ## Open-source components
 
@@ -127,6 +181,10 @@ This project builds on the following work by others:
 | [aiken-lang/fuzz](https://github.com/aiken-lang/fuzz) v3.0.0 | Generators for the validators' property-based tests (tests only) |
 | [MeshJS](https://meshjs.dev) (`@meshsdk/core`, `@meshsdk/core-cst`) 2.0.1 | Building, signing and submitting transactions |
 | [@noble/curves](https://github.com/paulmillr/noble-curves) 1.9.7 | ed25519 session keys and receipt signatures |
+| [Next.js](https://nextjs.org) 15 and [React](https://react.dev) 19 | The marketplace pages and the backend's API routes |
+| [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | The backend's SQLite database |
+| [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), [Instrument Sans](https://github.com/Instrument/instrument-sans), [Martian Mono](https://github.com/evilmartians/mono) via [Fontsource](https://fontsource.org) | Typefaces of the pages (SIL Open Font License) |
+| [Vitest](https://vitest.dev) | Test runner of the off-chain library and the backend |
 | [Yaci DevKit](https://devkit.yaci.xyz) | The local devnet the end-to-end tests run on |
 | [Demeter](https://demeter.run) | Blockfrost-compatible API used to reach preprod |
 

@@ -1,0 +1,61 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+import Database from "better-sqlite3";
+
+export type Db = Database.Database;
+
+// Amounts are lovelace and times are POSIX milliseconds, both as integers.
+// A session is keyed by its lock transaction: with the output index that is
+// the escrow reference every receipt is signed over.
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS listings (
+    id               TEXT PRIMARY KEY,
+    title            TEXT NOT NULL,
+    gpu              TEXT NOT NULL,
+    vram_gb          INTEGER NOT NULL,
+    cpu              TEXT NOT NULL,
+    ram_gb           INTEGER NOT NULL,
+    os               TEXT NOT NULL,
+    city             TEXT NOT NULL,
+    country          TEXT NOT NULL,
+    games            TEXT NOT NULL,
+    price_per_minute INTEGER NOT NULL,
+    max_minutes      INTEGER NOT NULL,
+    seller           TEXT NOT NULL,
+    claim_key        TEXT NOT NULL,
+    online           INTEGER NOT NULL,
+    description      TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    lock_tx_hash     TEXT PRIMARY KEY,
+    output_index     INTEGER NOT NULL,
+    listing_id       TEXT NOT NULL REFERENCES listings (id),
+    buyer            TEXT NOT NULL,
+    session_vk       TEXT NOT NULL,
+    price_per_minute INTEGER NOT NULL,
+    max_minutes      INTEGER NOT NULL,
+    locked_lovelace  INTEGER NOT NULL,
+    deadline         INTEGER NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('active', 'ended', 'settled')),
+    started_at       INTEGER NOT NULL,
+    ended_at         INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS receipts (
+    lock_tx_hash     TEXT NOT NULL REFERENCES sessions (lock_tx_hash),
+    minutes          INTEGER NOT NULL,
+    signature        TEXT NOT NULL,
+    received_at      INTEGER NOT NULL,
+    PRIMARY KEY (lock_tx_hash, minutes)
+  );
+`;
+
+/** Open (and create, if needed) a database; ":memory:" gives a throwaway one. */
+export function openDb(path: string): Db {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  db.exec(SCHEMA);
+  return db;
+}

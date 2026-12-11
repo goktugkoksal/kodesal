@@ -33,3 +33,10 @@ devnet/logs/
 # throwaway devnet deployment. deployments/<public network>.json is committed.
 off-chain/.sessions/
 off-chain/deployments/devnet.json
+
+# Frontend: Next.js build output and generated types, and the backend's
+# SQLite database (listings are re-seeded from frontend/seed/).
+frontend/.next/
+frontend/next-env.d.ts
+frontend/tsconfig.tsbuildinfo
+frontend/data/
