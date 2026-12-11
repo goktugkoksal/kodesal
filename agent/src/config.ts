@@ -13,9 +13,9 @@ export type AgentSettings = {
   buyerAccess: AccessMode;
   /** For "browser": MoonlightWeb on this machine and what buyers get of it. */
   /**
-   * A machine whose streamed account has nothing but Steam: buyers get the
-   * "Steam Big Picture" app when there is one, and are signed out of Steam
-   * when their session ends. Names the account that plays, and the file that
+   * A machine whose streamed account has nothing but Steam: buyers get its
+   * display like any other machine's, and are signed out of Steam when their
+   * session ends. Names the account that plays, and the file that
    * has that account's shell keep Steam closed while it is there.
    */
   steamOnly: { userSid: string; profileDir: string; pauseFile: string } | undefined;

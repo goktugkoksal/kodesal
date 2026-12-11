@@ -482,23 +482,35 @@ describe("which display buyers get", () => {
 describe("which app buyers get on a Steam-only machine", () => {
   const BIG_PICTURE = { id: 1101, name: "Steam Big Picture", device: { os: "windows", display: "unknown", screen: "primary" } };
 
-  it("is Steam Big Picture when MoonlightWeb lists it", async () => {
+  it("is the display on the graphics card, as on any machine: Steam is all that display shows", async () => {
     const stub = await moonlightWeb();
     stub.apps = [display(1, "Display 1", BASIC), display(2, "Display 2", T4), BIG_PICTURE];
     const log: string[] = [];
-    await new MoonlightWeb({ url: stub.url, prefer: "Steam Big Picture", log: (line) => log.push(line) }).invite(session);
+    await new MoonlightWeb({ url: stub.url, never: "Steam Big Picture", log: (line) => log.push(line) }).invite(session);
 
-    expect(stub.slot.app).toBe(1101);
-    expect(log[0]).toMatch(/buyers get "Steam Big Picture": this machine is Steam only/);
+    expect(stub.slot.app).toBe(2);
+    expect(log[0]).toMatch(new RegExp(`buyers get "Display 2" on ${T4}$`));
   });
 
-  it("is the display on the graphics card when there is no such app: Steam is that account's whole screen", () => {
-    const apps = [display(1, "Display 1", BASIC), display(2, "Display 2", T4)];
+  it("is never MoonlightWeb's Steam Big Picture, which does not show the account's Steam", () => {
+    const apps = [BIG_PICTURE, display(1, "Display 1", BASIC), display(2, "Display 2", T4)];
     expect(chooseApp(apps, undefined, "Steam Big Picture")).toMatchObject({ app: { id: 2 }, why: ` on ${T4}` });
   });
 
-  it("still gives way to an app named in MOONLIGHTWEB_APP", () => {
+  it("is not that app even when MOONLIGHTWEB_APP names it, and says so", () => {
     const apps = [display(2, "Display 2", T4), BIG_PICTURE];
-    expect(chooseApp(apps, "Display 2", "Steam Big Picture")).toMatchObject({ app: { id: 2 } });
+    const choice = chooseApp(apps, "steam big picture", "Steam Big Picture");
+    expect(choice).toMatchObject({ app: { id: 2 } });
+    expect("why" in choice && choice.why).toMatch(/MOONLIGHTWEB_APP names "steam big picture", which is not used on a Steam-only machine/);
+  });
+
+  it("still gives way to another app named in MOONLIGHTWEB_APP", () => {
+    const apps = [display(1, "Display 1", T4), display(2, "Display 2", T4), BIG_PICTURE];
+    expect(chooseApp(apps, "Display 2", "Steam Big Picture")).toMatchObject({ app: { id: 2 }, why: ", named in MOONLIGHTWEB_APP" });
+  });
+
+  it("leaves a machine that is not Steam only its Steam Big Picture, when that is named", () => {
+    const apps = [display(2, "Display 2", T4), BIG_PICTURE];
+    expect(chooseApp(apps, "Steam Big Picture")).toMatchObject({ app: { id: 1101 } });
   });
 });

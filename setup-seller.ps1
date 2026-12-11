@@ -49,7 +49,8 @@
     the place of the desktop (no taskbar, no Start menu), Task Manager, the
     Run dialog, the command prompt, PowerShell and the registry editor are
     switched off for that account, and the agent signs every buyer out of
-    Steam when their session ends. Stays on in later runs until
+    Steam when their session ends. Buyers are streamed that account's display
+    as on any machine; it shows nothing but Steam. Stays on in later runs until
     -RestoreDesktop. Use -AdminUser with it: the PC is then looked after from
     that other account.
 
@@ -1122,6 +1123,9 @@ function Invoke-Setup {
     }
     else {
         Write-Log 'Finished.'
+    }
+    if ($script:Kiosk) {
+        Write-Log 'Steam only: buyers are streamed the display on the graphics card, which shows nothing but Steam. MOONLIGHTWEB_APP is not needed for that in agent\.env.local.'
     }
     if ($script:RebootNeeded) {
         Write-Log 'Restart Windows for the account settings to apply. The agent and MoonlightWeb start again by themselves.'

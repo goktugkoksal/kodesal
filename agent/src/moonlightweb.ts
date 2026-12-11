@@ -74,8 +74,8 @@ export type MoonlightWebOptions = {
   url: string;
   /** The app buyers get, by name. Unset: the display on the graphics card, see chooseApp. */
   app?: string;
-  /** An app to take when it is listed and none is named: "Steam Big Picture" on a Steam-only machine. */
-  prefer?: string;
+  /** An app that is never taken, even when named: "Steam Big Picture" on a Steam-only machine. */
+  never?: string;
   /** Hears which app each invitation is for. */
   log?: (line: string) => void;
   /** Which host, by name, when MoonlightWeb knows several. */
@@ -106,7 +106,7 @@ export class MoonlightWeb implements BuyerAccess {
   /** The host and app buyers are let into, and why that app; throws when either is missing. */
   async target(): Promise<{ host: Host; app: App; why: string }> {
     const { host, apps } = await this.apps();
-    const choice = chooseApp(apps, this.options.app, this.options.prefer);
+    const choice = chooseApp(apps, this.options.app, this.options.never);
     if ("problem" in choice) throw this.problem(`host "${host.name}": ${choice.problem}`);
     return { host, ...choice };
   }
@@ -259,41 +259,45 @@ const DISPLAY_IDS_END = 1000;
  * The app an invitation is for, with the reason as the log puts it after the
  * app's name, or the problem when there is none to take.
  *
- * `named` (MOONLIGHTWEB_APP) is taken as it is; then `prefer`, if such an app
- * is listed. Otherwise: of this PC's
+ * `named` (MOONLIGHTWEB_APP) is taken as it is, unless it is `never`.
+ * Otherwise: of this PC's
  * displays, the first listed (MoonlightWeb lists the primary first) on an
  * NVIDIA card, else on any card that is not Windows' software renderer; where
  * no card is named there is only one, and the first display is taken. A host
  * that lists no displays is Sunshine, and its "Desktop" is taken.
+ *
+ * A Steam-only machine is no exception: the account's shell makes Steam all
+ * that its display shows, so the display is what buyers get. MoonlightWeb's
+ * own "Steam Big Picture" app is `never` taken there: it starts another Steam
+ * and does not show the one the account runs, so buyers saw a black screen.
  */
 export function chooseApp(
   apps: App[],
   named?: string,
-  prefer?: string,
+  never?: string,
 ): { app: App; why: string } | { problem: string } {
   const listed = apps.map((app) => app.name).join(", ") || "none";
-  if (named !== undefined && named !== "") {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const refused = named !== undefined && never !== undefined && same(named, never);
+  if (named !== undefined && named !== "" && !refused) {
     const app = apps.find((one) => String(one.name).toLowerCase() === named.toLowerCase());
     return app !== undefined
       ? { app, why: ", named in MOONLIGHTWEB_APP" }
       : { problem: `there is no app "${named}". It has: ${listed}` };
   }
-  if (prefer !== undefined) {
-    const app = apps.find((one) => String(one.name).toLowerCase() === prefer.toLowerCase());
-    if (app !== undefined) return { app, why: ": this machine is Steam only" };
-  }
+  const note = refused ? ` (MOONLIGHTWEB_APP names "${named}", which is not used on a Steam-only machine)` : "";
   const displays = apps.filter(
     (app) => app.device !== undefined && app.device.screen === undefined && app.id > 0 && app.id < DISPLAY_IDS_END,
   );
   if (displays.length === 0) {
     const desktop = apps.find((app) => app.device === undefined && String(app.name).toLowerCase() === "desktop");
     return desktop !== undefined
-      ? { app: desktop, why: ": the host's Desktop app" }
+      ? { app: desktop, why: `: the host's Desktop app${note}` }
       : { problem: `it has no display and no app "Desktop". It has: ${listed}. Name one in MOONLIGHTWEB_APP` };
   }
   const cardOf = (app: App) => (typeof app.device?.gpu === "string" ? app.device.gpu : "");
   if (displays.every((app) => cardOf(app) === "")) {
-    return { app: displays[0]!, why: ": the first display MoonlightWeb lists" };
+    return { app: displays[0]!, why: `: the first display MoonlightWeb lists${note}` };
   }
   const real = displays.filter((app) => cardOf(app) !== "" && !SOFTWARE_RENDERER.test(cardOf(app)));
   const app = real.find((one) => /nvidia/i.test(cardOf(one))) ?? real[0];
@@ -301,7 +305,7 @@ export function chooseApp(
     const each = displays.map((one) => `${one.name} (${cardOf(one) || "no card named"})`).join(", ");
     return { problem: `no display is on a graphics card that can encode a stream: ${each}` };
   }
-  return { app, why: ` on ${cardOf(app)}` };
+  return { app, why: ` on ${cardOf(app)}${note}` };
 }
 
 /** The invitation's token: MoonlightWeb writes links as …/p/<token> or …#t=<token>. */

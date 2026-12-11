@@ -203,11 +203,12 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
           return `${settings.sunshine.url}, version ${version}, ${clients.length} paired client(s)`;
         })
       : await attempt("MoonlightWeb", async () => {
-          const moonlightWeb = new MoonlightWeb({ ...settings.moonlightWeb, prefer: settings.steamOnly && STEAM_APP });
+          const moonlightWeb = new MoonlightWeb({ ...settings.moonlightWeb, never: settings.steamOnly && STEAM_APP });
           const version = await moonlightWeb.version();
           const { host, app, why } = await moonlightWeb.target();
           const busy = (await moonlightWeb.joined()) ? "; a guest is streaming right now" : "";
-          return `${settings.moonlightWeb.url}, version ${version}, host "${host.name}": buyers get "${app.name}"${why}${busy}`;
+          const steam = settings.steamOnly ? "; Steam only: Steam is all that display shows" : "";
+          return `${settings.moonlightWeb.url}, version ${version}, host "${host.name}": buyers get "${app.name}"${why}${steam}${busy}`;
         }),
     settings.display === undefined
       ? await attempt("Display", async () => "keeps its mode for every buyer (DISPLAY_TASK is not set)")
@@ -226,7 +227,11 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
   if (results.includes(false)) process.exitCode = 1;
 }
 
-/** The app buyers get on a Steam-only machine, when MoonlightWeb lists one of that name. */
+/**
+ * MoonlightWeb's own Steam app, which a Steam-only machine never streams: it
+ * does not show the Steam the account runs as its shell. Buyers get the
+ * display on the graphics card there as everywhere.
+ */
 const STEAM_APP = "Steam Big Picture";
 
 /** Where Steam is installed: STEAM_DIR, else the first usual place that exists. */
@@ -239,7 +244,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
   const reached: BuyerAccess =
     settings.buyerAccess === "moonlight"
       ? new MoonlightApp(new SunshineApi(settings.sunshine))
-      : new MoonlightWeb({ ...settings.moonlightWeb, prefer: settings.steamOnly && STEAM_APP, log });
+      : new MoonlightWeb({ ...settings.moonlightWeb, never: settings.steamOnly && STEAM_APP, log });
   // The display is set for the buyer before their invitation is made, and
   // put back once their stream is stopped; Steam is signed out after that.
   const matched =
@@ -250,7 +255,9 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     settings.steamOnly === undefined
       ? matched
       : withSteamSignOut(matched, new SteamSignOut(windowsSteamSystem, { ...settings.steamOnly, steamDir: steamDir(settings) }));
-  if (settings.steamOnly) log("Steam only: every buyer is signed out of Steam when their session ends.");
+  if (settings.steamOnly) {
+    log("Steam only: buyers get the display on the graphics card, which shows nothing but Steam, and are signed out of Steam when their session ends.");
+  }
   log(
     settings.display === undefined
       ? "The display keeps its mode for every buyer (DISPLAY_TASK is not set)."
