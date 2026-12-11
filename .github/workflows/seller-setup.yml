@@ -71,7 +71,8 @@ jobs:
         shell: powershell
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /? | Select-Object -First 2
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { throw "Inno Setup was not installed" }
+          Write-Host "Inno Setup is ready"
 
       - name: Build SellerSetup.exe
         shell: powershell
