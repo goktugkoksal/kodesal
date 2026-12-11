@@ -1,12 +1,16 @@
 import Link from "next/link";
 
+import { StateCard } from "@/components/ui";
+
 export default function NotFound() {
   return (
-    <section className="intro">
-      <h1>Nothing at this address.</h1>
-      <p>
-        <Link href="/">See the stations you can rent</Link>
-      </p>
-    </section>
+    <StateCard label="Not found" title="Nothing at this address" tone="empty" center>
+      <p>The machine or session you were looking for is not here.</p>
+      <div className="actions">
+        <Link className="btn primary" href="/">
+          See all machines
+        </Link>
+      </div>
+    </StateCard>
   );
 }

@@ -36,11 +36,21 @@ export function WalletButton({ network }: { network: string }) {
     <div className="wallet" ref={menu}>
       <button
         type="button"
-        className={address ? "button quiet" : "button"}
+        className={address ? "wallet-button cut" : "wallet-button connect cut"}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {address ? <span className="mono">{shorten(address, 10, 5)}</span> : connecting ? "Connecting" : "Connect wallet"}
+        {address ? (
+          <>
+            <span className="dot on" aria-hidden="true" />
+            <span className="visually-hidden">Wallet connected: </span>
+            {shorten(address, 9, 4)}
+          </>
+        ) : connecting ? (
+          "Connecting"
+        ) : (
+          "Connect wallet"
+        )}
       </button>
       {open && (
         <div className="wallet-menu" role="dialog" aria-label="Wallet">
@@ -49,7 +59,7 @@ export function WalletButton({ network }: { network: string }) {
               <p className="wallet-address mono">{address}</p>
               <button
                 type="button"
-                className="button quiet"
+                className="btn wide"
                 onClick={() => {
                   disconnect();
                   setOpen(false);

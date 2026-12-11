@@ -19,3 +19,26 @@ export function readSessionKey(lockTxHash: string): StoredSessionKey | undefined
 export function forgetSessionKey(lockTxHash: string): void {
   localStorage.removeItem(slot(lockTxHash));
 }
+
+/**
+ * The locks this browser holds a session key for, for the "My sessions"
+ * page. Only what identifies them: the keys themselves stay where they are.
+ */
+export function storedSessions(
+  storage: Pick<Storage, "length" | "key" | "getItem">,
+): { lockTxHash: string; listingId: string }[] {
+  const found: { lockTxHash: string; listingId: string }[] = [];
+  for (let index = 0; index < storage.length; index++) {
+    const match = /^cafe\.session\.([0-9a-f]{64})$/.exec(storage.key(index) ?? "");
+    if (!match) continue;
+    try {
+      const stored = JSON.parse(storage.getItem(match[0]) ?? "") as Partial<StoredSessionKey>;
+      if (typeof stored.secretKey === "string" && typeof stored.listingId === "string") {
+        found.push({ lockTxHash: match[1], listingId: stored.listingId });
+      }
+    } catch {
+      // Not something this site stored.
+    }
+  }
+  return found;
+}

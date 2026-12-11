@@ -1,6 +1,8 @@
 import Link from "next/link";
 
-export const metadata = { title: "Become a seller: Virtual Internet Cafe" };
+import { OnChain } from "@/components/ui";
+
+export const metadata = { title: "Become a seller" };
 
 const COMMAND =
   "irm https://raw.githubusercontent.com/goktugkoksal/kodesal/main/setup-seller.ps1 -OutFile setup-seller.ps1; " +
@@ -10,53 +12,53 @@ const INSTALLER = "https://github.com/goktugkoksal/kodesal/releases/latest";
 
 export default function BecomeASeller() {
   return (
-    <section className="seller-intro">
-      <p className="back">
-        <Link href="/">All stations</Link>
-      </p>
+    <section style={{ maxWidth: 920 }}>
+      <Link className="back" href="/">
+        ← All machines
+      </Link>
+      <p className="eyebrow pink">Your GPU, earning</p>
       <h1>Rent out your gaming PC.</h1>
       <p className="lede">
-        Buyers play on it from their browser and pay by the minute. The money sits in an escrow on
-        Cardano until the session ends; your share goes straight to your wallet.
+        Buyers play on it from their browser and pay by the minute. Their ADA waits in a smart
+        contract on Cardano until the session ends; your share goes straight to your wallet.
       </p>
-      <ol className="steps">
+      <ol className="install">
         <li>
-          <p>
-            <strong>Download and run the setup</strong> on the Windows PC, logged in to the account
-            players will use. It installs the streaming software and the agent that serves and
-            settles sessions.
-          </p>
+          <strong>Run the setup</strong>
+          On the Windows PC, signed in to the account players will use. It installs the streaming
+          software and the agent that serves and settles sessions.
         </li>
         <li>
-          <p>
-            <strong>Open the link</strong> on its last page. That page already knows the PC&apos;s graphics
-            card and installed Steam games; you connect your wallet, set a price and your hours.
-          </p>
+          <strong>Open its link</strong>
+          The last page of the setup links to your seller page. It already knows the PC&apos;s
+          graphics card and Steam games; you connect your wallet and set a price and hours.
         </li>
         <li>
-          <p>
-            <strong>Sign once.</strong> That ties the agent to your wallet: it serves only sessions
-            that pay you.
-          </p>
+          <strong>Sign once</strong>
+          That ties the agent to your wallet: it serves only sessions that pay you.
         </li>
       </ol>
-      <p>
-        <a className="button big" href={INSTALLER}>
+      <span className="glow">
+        <a className="btn primary big" href={INSTALLER}>
           Download SellerSetup.exe
         </a>
-      </p>
-      <p className="fine">
+      </span>
+      <p className="note" style={{ marginTop: 16, maxWidth: "68ch" }}>
         The file is not signed, so Windows shows &quot;Windows protected your PC&quot; when you
         open it: choose &quot;More info&quot;, then &quot;Run anyway&quot;. The setup can be run
         again at any time and skips what is already done.
       </p>
-      <p className="fine">
-        The setup is a wizard around one script, setup-seller.ps1 in the project&apos;s repository.
-        To run that yourself, in PowerShell as administrator:
-      </p>
-      <pre className="command">
-        <code>{COMMAND}</code>
-      </pre>
+      <div className="section">
+        <OnChain title="Run the script yourself">
+          <p className="note" style={{ maxWidth: "68ch" }}>
+            The setup is a wizard around one script, setup-seller.ps1 in the project&apos;s
+            repository. To run that yourself, in PowerShell as administrator:
+          </p>
+          <pre className="command">
+            <code>{COMMAND}</code>
+          </pre>
+        </OnChain>
+      </div>
     </section>
   );
 }

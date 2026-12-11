@@ -1,5 +1,5 @@
 # Frontend component (Next.js): the marketplace pages and the backend
-# (API routes + SQLite) of the Virtual Internet Cafe
+# (API routes + SQLite) of PlayMeter
 # Part of kodesal
 #
 # It uses the off-chain library as the package `kodesal-off-chain`, linked

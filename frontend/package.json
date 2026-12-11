@@ -2,7 +2,7 @@
   "name": "kodesal-frontend",
   "version": "0.0.0",
   "private": true,
-  "description": "Marketplace and backend of the Virtual Internet Cafe",
+  "description": "Marketplace and backend of PlayMeter",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -11,9 +11,9 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "5.3.1",
-    "@fontsource-variable/instrument-sans": "5.3.1",
-    "@fontsource-variable/martian-mono": "5.3.1",
+    "@fontsource-variable/inter": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource/rajdhani": "5.3.1",
     "better-sqlite3": "12.11.1",
     "kodesal-off-chain": "file:../off-chain",
     "next": "15.5.29",

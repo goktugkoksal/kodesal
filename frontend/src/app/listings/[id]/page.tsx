@@ -3,13 +3,22 @@ import { notFound } from "next/navigation";
 
 import { Price } from "@/components/Price";
 import { RentPanel } from "@/components/RentPanel";
+import { OnChain, PresenceBadge, StateCard } from "@/components/ui";
 import { getListing } from "@/server/listings";
 import { store } from "@/server/store";
-import { duration, presence, shorten, timeOfDay } from "@/shared/units";
+import { duration, shorten, timeOfDay } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
-export default async function ListingPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = { params: Promise<{ id: string }> };
+
+export async function generateMetadata({ params }: Props) {
+  const { id } = await params;
+  const listing = getListing(store().db, decodeURIComponent(id));
+  return { title: listing?.title ?? "Machine" };
+}
+
+export default async function ListingPage({ params }: Props) {
   const { id } = await params;
   const { db, config } = store();
   const listing = getListing(db, decodeURIComponent(id));
@@ -18,90 +27,137 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
   const { deployment, upstream, network } = config;
 
   return (
-    <div className="detail">
+    <div className="split">
       <article>
-        <p className="back">
-          <Link href="/">All stations</Link>
-        </p>
-        <h1>{listing.title}</h1>
-                  <p className={listing.online ? "presence online" : "presence"}>
-          {presence(listing)}, {listing.city}, {listing.country}
+        <Link className="back" href="/">
+          ← All machines
+        </Link>
+        <div className="title-row">
+          <h1>{listing.title}</h1>
+          <PresenceBadge listing={listing} />
+        </div>
+        <p className="lede">
+          {listing.city}, {listing.country} · plays in your browser, nothing to install
           {listing.openFrom !== listing.openTo && (
             <>
-              , open {timeOfDay(listing.openFrom)} to {timeOfDay(listing.openTo)} UTC
+              {" "}
+              · open {timeOfDay(listing.openFrom)} to {timeOfDay(listing.openTo)} UTC
             </>
           )}
         </p>
+        {listing.description && <p className="lede">{listing.description}</p>}
         {listing.lowBalance && (
-          <p className="fine warning">
-            The agent&apos;s balance is low; it may not be able to close a session.
+          <p className="mark" style={{ marginTop: 16 }}>
+            Low balance: this machine may be slow to settle a session.
           </p>
         )}
-        {listing.description && <p className="lede">{listing.description}</p>}
 
-        <h2>Hardware</h2>
-        <dl className="specs wide">
-          <dt>GPU</dt>
-          <dd>
-            {listing.gpu}
-            {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
-          </dd>
-          <dt>CPU</dt>
-          <dd>{listing.cpu}</dd>
-          <dt>Memory</dt>
-          <dd>{listing.ramGb} GB</dd>
-          <dt>System</dt>
-          <dd>{listing.os}</dd>
-          <dt>Longest rental</dt>
-          <dd>{duration(listing.maxMinutes)}</dd>
-        </dl>
-
-        <h2>Games installed</h2>
-        {listing.games.length === 0 ? (
-          <p>None listed.</p>
-        ) : (
-          <ul className="games">
-            {listing.games.map((game) => (
-              <li key={game}>{game}</li>
-            ))}
-          </ul>
-        )}
-
-        <h2>Who gets paid</h2>
-        <dl className="specs wide">
-          <dt>Seller</dt>
-          <dd className="mono" title={seller}>
-            {shorten(seller, 16, 8)}
-          </dd>
-          <dt>Claim key</dt>
-          <dd className="mono" title={listing.claimKey}>
-            {shorten(listing.claimKey, 16, 8)}
-          </dd>
-          {deployment && (
-            <>
-              <dt>Escrow</dt>
-              <dd className="mono" title={deployment.escrow.address}>
-                {shorten(deployment.escrow.address, 16, 8)}
+        <section className="section" aria-labelledby="hardware">
+          <h2 id="hardware" className="label">
+            Hardware · detected by the machine
+          </h2>
+          <dl className="stats two">
+            <div>
+              <dt>GPU</dt>
+              <dd>
+                {listing.gpu}
+                {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
               </dd>
-            </>
+            </div>
+            <div>
+              <dt>CPU</dt>
+              <dd>{listing.cpu}</dd>
+            </div>
+            <div>
+              <dt>Memory</dt>
+              <dd>{listing.ramGb} GB</dd>
+            </div>
+            <div>
+              <dt>System</dt>
+              <dd>{listing.os}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="section" aria-labelledby="games">
+          <h2 id="games" className="label">
+            Games on this machine
+          </h2>
+          {listing.games.length === 0 ? (
+            <p className="muted">None listed. Sign in to Steam and install your own.</p>
+          ) : (
+            <ul className="chips">
+              {listing.games.map((game) => (
+                <li key={game}>{game}</li>
+              ))}
+            </ul>
           )}
-        </dl>
+          <p className="note" style={{ marginTop: 14, maxWidth: "62ch" }}>
+            You sign in to Steam with your own account. Use the Steam app&apos;s QR code so your
+            password never touches this PC.
+          </p>
+        </section>
+
+        <div className="section">
+          <OnChain title="How payment works">
+            <ol>
+              <li>Your ADA is locked in a Cardano smart contract. It is not sent to the seller.</li>
+              <li>Each minute you play, this page signs a receipt. Only signed minutes can be paid.</li>
+              <li>
+                When you stop, the seller gets the minutes you played and the rest returns to you in
+                the same transaction.
+              </li>
+              <li>
+                If the seller never collects, you can take everything back after the safe-until
+                time shown in your session.
+              </li>
+            </ol>
+          </OnChain>
+          <OnChain>
+            <dl className="rows">
+              <div>
+                <dt>Seller is paid at</dt>
+                <dd title={seller}>{shorten(seller, 16, 8)}</dd>
+              </div>
+              <div>
+                <dt>Claim key</dt>
+                <dd title={listing.claimKey}>{shorten(listing.claimKey, 16, 8)}</dd>
+              </div>
+              {deployment && (
+                <div>
+                  <dt>Escrow contract</dt>
+                  <dd title={deployment.escrow.address}>{shorten(deployment.escrow.address, 16, 8)}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Longest rental</dt>
+                <dd>{duration(listing.maxMinutes)}</dd>
+              </div>
+            </dl>
+          </OnChain>
+        </div>
       </article>
 
-      <aside className="rent">
-        <Price perMinute={listing.pricePerMinute} />
+      <aside>
         {deployment === undefined || upstream === undefined ? (
-          <p className="rent-body">
-            Renting is switched off: {deployment === undefined
-              ? `the escrow is not deployed on ${network}.`
-              : "no chain provider key is set in frontend/.env.local."}
-          </p>
+          <StateCard label="Renting is off" title="This machine can't be rented here yet" tone="slow">
+            <p>
+              {deployment === undefined
+                ? `The contract is not deployed on ${network}.`
+                : "This site is not connected to Cardano: no chain provider key is set in frontend/.env.local."}
+            </p>
+          </StateCard>
         ) : (
-          <RentPanel
-            listing={{ ...listing, seller }}
-            network={network}
-            settingsPolicyId={deployment.settings.policyId}
-          />
+          <div className="frame chroma">
+            <div className="frame-in rent">
+              <Price perMinute={listing.pricePerMinute} large />
+              <RentPanel
+                listing={{ ...listing, seller }}
+                network={network}
+                settingsPolicyId={deployment.settings.policyId}
+              />
+            </div>
+          </div>
         )}
       </aside>
     </div>

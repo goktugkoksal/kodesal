@@ -3,7 +3,7 @@
 import Link from "next/link";
 
 type Options = { gpus: string[]; locations: string[]; games: string[] };
-type Chosen = { gpu?: string; location?: string; game?: string; maxPrice?: string };
+type Chosen = { gpu?: string; location?: string; game?: string; maxPrice?: string; online?: string };
 
 function Choice(props: { name: string; label: string; any: string; options: string[]; chosen?: string }) {
   return (
@@ -27,13 +27,14 @@ export function FilterBar({ options, chosen }: { options: Options; chosen: Chose
       className="filters"
       action="/"
       method="get"
+      aria-label="Filter machines"
       onChange={(event) => event.currentTarget.requestSubmit()}
     >
+      <Choice name="game" label="Game" any="Any game" options={options.games} chosen={chosen.game} />
+      <Choice name="location" label="Region" any="Anywhere" options={options.locations} chosen={chosen.location} />
       <Choice name="gpu" label="GPU" any="Any GPU" options={options.gpus} chosen={chosen.gpu} />
-      <Choice name="location" label="Location" any="Anywhere" options={options.locations} chosen={chosen.location} />
-      <Choice name="game" label="Game installed" any="Any game" options={options.games} chosen={chosen.game} />
       <label className="field">
-        <span>Price up to</span>
+        <span>Max price / hour</span>
         <span className="with-unit">
           <input
             name="maxPrice"
@@ -44,11 +45,15 @@ export function FilterBar({ options, chosen }: { options: Options; chosen: Chose
             placeholder="No limit"
             defaultValue={chosen.maxPrice ?? ""}
           />
-          <span>ADA / hour</span>
+          <span>ADA</span>
         </span>
       </label>
+      <label className="check">
+        <input type="checkbox" name="online" value="1" defaultChecked={!!chosen.online} />
+        Online only
+      </label>
       <noscript>
-        <button className="button quiet">Apply</button>
+        <button className="btn">Apply</button>
       </noscript>
       {filtered && (
         <Link className="clear" href="/">

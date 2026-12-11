@@ -14,13 +14,13 @@ import {
   explorerTx,
   minuteOf,
   perMinute,
-  presence,
   shorten,
   timeOfDay,
   toLocalMinute,
   toUtcMinute,
 } from "@/shared/units";
 
+import { OnChain, StateCard, Tick } from "./ui";
 import { chooseWallet } from "./WalletButton";
 
 const RENTALS = [30, 60, 120, 180, 240, 480];
@@ -145,222 +145,321 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
   }
 
   const balance = listing.agentLovelace;
+  const funded = balance !== null && !listing.lowBalance;
+  const live = !unbound && funded;
+  // Where the seller is in getting listed: the agent is in, then price and signature, then the agent's funds.
+  const stage = unbound ? 2 : funded ? 4 : 3;
+  const STEPS = ["Agent installed", "Price & sign", "Fund the agent"];
+  const payout = listing.seller ?? address;
+  const locked = (unbound && token === undefined) || (!unbound && address !== undefined && !mine);
 
   return (
-    <div className="detail">
-      <article>
-        <p className="back">
-          <Link href="/sell">Become a seller</Link>
-        </p>
-        <h1>{unbound ? "Your PC, ready to list" : listing.title}</h1>
-        <p className={listing.online ? "presence online" : "presence"}>
-          Agent {listing.online ? "online" : "offline"}
-          {!unbound && <>, shown to buyers as {presence(listing).toLowerCase()}</>}, {listing.city}, {listing.country}
-        </p>
-        <p className="lede">
-          {unbound
-            ? "The agent on the PC found the hardware and games below. Nothing here was typed in, and none of it can be changed from this page: buyers see what the machine really is."
-            : "What buyers see of this machine comes from its agent and is brought up to date every ten minutes."}
-        </p>
+    <>
+      <Link className="back" href="/sell">
+        ← Become a seller
+      </Link>
+      <p className="eyebrow pink">Your GPU, earning</p>
+      <h1>{unbound ? "Your PC is ready to list." : listing.title}</h1>
+      <p className="lede">
+        {unbound
+          ? "The agent on your PC found everything below by itself. Set your price, sign once, and buyers can rent it by the minute."
+          : "What buyers see of this machine comes from its agent and is brought up to date every ten minutes."}
+      </p>
 
-        <h2>Hardware</h2>
-        <dl className="specs wide">
-          <dt>GPU</dt>
-          <dd>
-            {listing.gpu}
-            {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
-          </dd>
-          <dt>CPU</dt>
-          <dd>{listing.cpu}</dd>
-          <dt>Memory</dt>
-          <dd>{listing.ramGb} GB</dd>
-          <dt>System</dt>
-          <dd>{listing.os}</dd>
-        </dl>
+      <ol className="progress" aria-label="Steps to get listed">
+        {STEPS.map((name, index) => {
+          const n = index + 1;
+          const done = n < stage;
+          return (
+            <li key={name} className={done ? "done" : n === stage ? "now" : undefined} aria-current={n === stage ? "step" : undefined}>
+              <span className="n" aria-hidden="true">
+                {done ? "✓" : n}
+              </span>
+              {name}
+              {done && <span className="visually-hidden"> (done)</span>}
+            </li>
+          );
+        })}
+      </ol>
 
-        <h2>Steam games installed</h2>
-        {listing.steam.length === 0 ? (
-          <p>None found. Install games with Steam on the PC and they appear here within ten minutes.</p>
-        ) : (
-          <ul className="games">
-            {listing.steam.map((game) => (
-              <li key={game.appId} title={`Steam app ${game.appId}`}>
-                {game.name}
-              </li>
-            ))}
-          </ul>
-        )}
+      {(saved !== undefined || live) && listing.seller !== null && (
+        <div className="banner" role="status">
+          <span className="tick">
+            <Tick />
+          </span>
+          <p className="say">
+            <strong>
+              {saved === "changed"
+                ? "Saved. Buyers see the new terms from now on."
+                : funded
+                  ? "Your PC is live on the marketplace."
+                  : "Your PC is listed. Fund the agent so it can settle sessions."}
+            </strong>
+            <span>
+              <span className="mono">{ada(listing.pricePerMinute * 60)}</span> ADA per hour, up to{" "}
+              {duration(listing.maxMinutes)} at a time.
+            </span>
+          </p>
+          <Link className="btn green" href={`/listings/${listing.id}`}>
+            View my listing
+          </Link>
+        </div>
+      )}
 
-        <h2>The agent</h2>
-        <dl className="specs wide">
-          <dt>Claim key</dt>
-          <dd className="mono" title={listing.claimKey}>
-            {shorten(listing.claimKey, 16, 8)}
-          </dd>
-          {listing.agentAddress && (
+      <div className="split">
+        <article>
+          <section className="panel" aria-labelledby="machine-title">
+            <div className="machine-head">
+              <div>
+                <h2 id="machine-title">{listing.title}</h2>
+                <p className="note">
+                  {listing.city}, {listing.country}
+                </p>
+              </div>
+              <span className={listing.online ? "badge online" : "badge offline"}>
+                <span className="dot" aria-hidden="true" />
+                Agent {listing.online ? "online" : "offline"}
+              </span>
+            </div>
+            <dl className="stats two" style={{ marginTop: 18 }}>
+              <div>
+                <dt>GPU</dt>
+                <dd>
+                  {listing.gpu}
+                  {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
+                </dd>
+              </div>
+              <div>
+                <dt>CPU</dt>
+                <dd>{listing.cpu}</dd>
+              </div>
+              <div>
+                <dt>Memory</dt>
+                <dd>{listing.ramGb} GB</dd>
+              </div>
+              <div>
+                <dt>Location</dt>
+                <dd>
+                  {listing.city}, {listing.country}
+                </dd>
+              </div>
+            </dl>
+            <p className="label" style={{ margin: "20px 0 10px" }}>
+              Steam games found
+            </p>
+            {listing.steam.length === 0 ? (
+              <p className="muted">
+                None found. Install games with Steam on the PC and they appear here within ten minutes.
+              </p>
+            ) : (
+              <ul className="chips">
+                {listing.steam.map((game) => (
+                  <li key={game.appId} title={`Steam app ${game.appId}`}>
+                    {game.name}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="note" style={{ marginTop: 16 }}>
+              Detected by your PC, not typed in. Buyers see exactly this.
+            </p>
+          </section>
+
+          <section className="panel" aria-labelledby="payout-title" style={{ marginTop: 20 }}>
+            <h2 id="payout-title">Where your earnings go</h2>
+            <p>
+              Straight to the wallet you connect here, in the same transaction that ends each
+              session. The agent&apos;s own small wallet only pays network fees; it can never send your
+              earnings anywhere else.
+            </p>
+            <p className="address">
+              {payout ?? "Connect the wallet you want to be paid to."}
+            </p>
+            <OnChain>
+              <dl className="rows">
+                <div>
+                  <dt>Claim key</dt>
+                  <dd title={listing.claimKey}>{shorten(listing.claimKey, 16, 8)}</dd>
+                </div>
+                {listing.agentAddress && (
+                  <div>
+                    <dt>Agent address</dt>
+                    <dd title={listing.agentAddress}>{shorten(listing.agentAddress, 16, 8)}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>System</dt>
+                  <dd>{listing.os}</dd>
+                </div>
+              </dl>
+            </OnChain>
+          </section>
+        </article>
+
+        <aside>
+          {locked ? (
+            unbound ? (
+              <StateCard label="No seller yet" title="Open the link from your PC" tone="empty">
+                <p>
+                  The setup on the PC ends with a link that makes you this machine&apos;s seller. Open that
+                  link, or run <code>just agent onboard</code> on the PC to see it again.
+                </p>
+              </StateCard>
+            ) : (
+              <StateCard label="Another wallet" title="This machine pays a different wallet" tone="slow">
+                <p>
+                  Connect the wallet it pays, <span className="mono">{shorten(listing.seller ?? "", 10, 6)}</span>,
+                  to change its price or hours.
+                </p>
+              </StateCard>
+            )
+          ) : (
             <>
-              <dt>Address</dt>
-              <dd className="mono" title={listing.agentAddress}>
-                {shorten(listing.agentAddress, 16, 8)}
-              </dd>
+              <div className="frame chroma">
+                <section className="frame-in" aria-labelledby="terms-title">
+                  <h2 id="terms-title">Price &amp; hours</h2>
+                  <fieldset disabled={busy !== "idle"} className="form">
+                    <label className="field">
+                      <span>Price per hour</span>
+                      <span className="with-unit">
+                        <input
+                          type="number"
+                          min="0.6"
+                          step="any"
+                          inputMode="decimal"
+                          value={price}
+                          onChange={(event) => setPrice(event.target.value)}
+                        />
+                        <span>
+                          {Number.isFinite(hourly) && hourly > 0 ? `ADA · ${ada(perMinute(hourly))} per minute` : "ADA"}
+                        </span>
+                      </span>
+                    </label>
+                    <label className="field">
+                      <span>Longest rental</span>
+                      <select value={maxMinutes} onChange={(event) => setMaxMinutes(Number(event.target.value))}>
+                        {[...new Set([...RENTALS, maxMinutes])].sort((a, b) => a - b).map((minutes) => (
+                          <option key={minutes} value={minutes}>
+                            {duration(minutes)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="check">
+                      <input type="checkbox" checked={always} onChange={(event) => setAlways(event.target.checked)} />
+                      Available around the clock
+                    </label>
+                    {!always && (
+                      <div className="hours">
+                        <label className="field">
+                          <span>From</span>
+                          <input type="time" value={from} onChange={(event) => setFrom(event.target.value)} />
+                        </label>
+                        <label className="field">
+                          <span>To</span>
+                          <input type="time" value={to} onChange={(event) => setTo(event.target.value)} />
+                        </label>
+                        <p className="note">Your local time, every day.</p>
+                      </div>
+                    )}
+                  </fieldset>
+                  <div className="actions">
+                    <span className="glow" style={{ flex: 1 }}>
+                      <button
+                        type="button"
+                        className="btn primary big wide"
+                        onClick={save}
+                        disabled={busy !== "idle" || !mayEdit || !termsOk}
+                      >
+                        {busy === "signing"
+                          ? "Approve in your wallet"
+                          : busy === "saving"
+                            ? "Saving"
+                            : wallet === undefined
+                              ? "Connect wallet to continue"
+                              : unbound
+                                ? "Sign & list my PC"
+                                : "Sign & save"}
+                      </button>
+                    </span>
+                  </div>
+                  <p className="note" style={{ marginTop: 14 }}>
+                    A signature, not a payment. Only your wallet can change these later.
+                  </p>
+                </section>
+              </div>
+
+              <section className="panel" aria-labelledby="fund-title">
+                <h2 id="fund-title">Fund the agent</h2>
+                <dl className="rows">
+                  <div className={listing.lowBalance ? undefined : "good"}>
+                    <dt>Agent balance</dt>
+                    <dd>{balance === null ? "Not reported yet" : `${ada(balance)} ADA`}</dd>
+                  </div>
+                </dl>
+                {listing.lowBalance && (
+                  <p className="mark" style={{ marginTop: 10 }}>
+                    Under 5 ADA: the agent may not be able to settle a session.
+                  </p>
+                )}
+                <p>
+                  Pays the network fee each time a session is settled. 10 ADA lasts for many
+                  sessions; we warn you under 5 ADA.
+                </p>
+                <fieldset disabled={busy !== "idle"} className="form">
+                  <label className="field">
+                    <span>Amount</span>
+                    <span className="with-unit">
+                      <input
+                        type="number"
+                        min="2"
+                        step="1"
+                        inputMode="decimal"
+                        value={funding}
+                        onChange={(event) => setFunding(event.target.value)}
+                      />
+                      <span>ADA</span>
+                    </span>
+                  </label>
+                </fieldset>
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="btn pink wide"
+                    onClick={fund}
+                    disabled={busy !== "idle" || !canFund || listing.agentAddress === null || !(Number(funding) >= 2)}
+                  >
+                    {busy === "building"
+                      ? "Getting it ready"
+                      : busy === "funding"
+                        ? "Approve in your wallet"
+                        : busy === "submitting"
+                          ? "Sending"
+                          : wallet === undefined
+                            ? "Connect wallet to fund"
+                            : "Send ADA to agent"}
+                  </button>
+                </div>
+                {!canFund && (
+                  <p className="note" style={{ marginTop: 12 }}>
+                    Funding is switched off: this site is not connected to Cardano.
+                  </p>
+                )}
+                {fundTx && (
+                  <p className="note" role="status" style={{ marginTop: 12 }}>
+                    Sent in{" "}
+                    <a href={explorerTx(network, fundTx)} target="_blank" rel="noreferrer" className="mono">
+                      {shorten(fundTx, 10, 8)}
+                    </a>
+                    . The balance here follows within a minute or two.
+                  </p>
+                )}
+              </section>
+              {problem && <p className="problem" style={{ marginTop: 0 }}>{problem}</p>}
             </>
           )}
-          <dt>Balance</dt>
-          <dd>
-            {balance === null ? "Not reported yet" : <><span className="mono">{ada(balance)}</span> ADA</>}
-            {listing.lowBalance && " (low: under 5 ADA it may not be able to close a session)"}
-          </dd>
-          <dt>Paid to</dt>
-          <dd className="mono" title={listing.seller ?? undefined}>
-            {listing.seller === null ? "Nobody yet" : shorten(listing.seller, 16, 8)}
-          </dd>
-        </dl>
-      </article>
-
-      <aside className="rent seller-panel">
-        {unbound && token === undefined ? (
-          <p className="rent-body">
-            This machine has no seller yet. Its agent prints a link that makes you the seller; open
-            that link, or run <code>just agent onboard</code> on the PC to see it again.
-          </p>
-        ) : !unbound && address !== undefined && !mine ? (
-          <p className="rent-body">
-            This machine belongs to another wallet. Connect the wallet it pays,{" "}
-            <span className="mono">{shorten(listing.seller ?? "", 10, 6)}</span>, to change it.
-          </p>
-        ) : (
-          <div className="rent-body">
-            <fieldset disabled={busy !== "idle"} className="terms">
-              <legend>Price and hours</legend>
-              <label className="field">
-                <span>Price</span>
-                <span className="with-unit">
-                  <input
-                    type="number"
-                    min="0.6"
-                    step="any"
-                    inputMode="decimal"
-                    value={price}
-                    onChange={(event) => setPrice(event.target.value)}
-                  />
-                  <span>ADA / hour</span>
-                </span>
-              </label>
-              <label className="field">
-                <span>Longest rental</span>
-                <select value={maxMinutes} onChange={(event) => setMaxMinutes(Number(event.target.value))}>
-                  {[...new Set([...RENTALS, maxMinutes])].sort((a, b) => a - b).map((minutes) => (
-                    <option key={minutes} value={minutes}>
-                      {duration(minutes)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={always} onChange={(event) => setAlways(event.target.checked)} />
-                For rent around the clock
-              </label>
-              {!always && (
-                <div className="hours">
-                  <label className="field">
-                    <span>From</span>
-                    <input type="time" value={from} onChange={(event) => setFrom(event.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>To</span>
-                    <input type="time" value={to} onChange={(event) => setTo(event.target.value)} />
-                  </label>
-                  <p className="fine">Your local time, every day.</p>
-                </div>
-              )}
-            </fieldset>
-            <p className="fine">
-              {Number.isFinite(hourly) && hourly > 0
-                ? `Billed by the minute: ${ada(perMinute(hourly))} ADA each.`
-                : "Set a price per hour."}{" "}
-              {unbound
-                ? "Saving asks your wallet for a signature that ties this agent to your wallet's address: sessions on this PC pay that address and no other."
-                : "Saving asks your wallet for a signature; nobody else can change these."}
-            </p>
-            <button type="button" className="button big" onClick={save} disabled={busy !== "idle" || !mayEdit || !termsOk}>
-              {busy === "signing"
-                ? "Waiting for your wallet"
-                : busy === "saving"
-                  ? "Saving"
-                  : wallet === undefined
-                    ? "Connect wallet to continue"
-                    : unbound
-                      ? "Sign and list this PC"
-                      : "Sign and save"}
-            </button>
-            {saved !== undefined && listing.seller !== null && (
-              <div className="saved" role="status">
-                <p className="saved-title">{saved === "listed" ? "Your PC is listed" : "Saved"}</p>
-                <p>
-                  {saved === "listed"
-                    ? "Buyers can rent it from the marketplace now, at "
-                    : "Buyers see the new terms from now on: "}
-                  <span className="mono">{ada(listing.pricePerMinute * 60)}</span> ADA per hour, up to{" "}
-                  {duration(listing.maxMinutes)} at a time.
-                  {listing.lowBalance && " Fund the agent below so that it can claim your earnings."}
-                </p>
-                <Link className="button" href={`/listings/${listing.id}`}>
-                  View your listing
-                </Link>
-              </div>
-            )}
-
-            <fieldset disabled={busy !== "idle"} className="terms">
-              <legend>Fund the agent</legend>
-              <p className="fine">
-                The agent pays the network fee of each claim from its own small wallet, so your
-                wallet never has to be on the PC. 10 ADA lasts for many sessions.
-              </p>
-              <label className="field">
-                <span>Send</span>
-                <span className="with-unit">
-                  <input
-                    type="number"
-                    min="2"
-                    step="1"
-                    inputMode="decimal"
-                    value={funding}
-                    onChange={(event) => setFunding(event.target.value)}
-                  />
-                  <span>ADA</span>
-                </span>
-              </label>
-            </fieldset>
-            <button
-              type="button"
-              className="button"
-              onClick={fund}
-              disabled={busy !== "idle" || !canFund || listing.agentAddress === null || !(Number(funding) >= 2)}
-            >
-              {busy === "building"
-                ? "Building the transaction"
-                : busy === "funding"
-                  ? "Waiting for your wallet"
-                  : busy === "submitting"
-                    ? "Submitting"
-                    : wallet === undefined
-                      ? "Connect wallet to fund"
-                      : `Fund agent with ${Number(funding) >= 2 ? funding : "…"} ADA`}
-            </button>
-            {!canFund && <p className="fine">Funding is switched off: no chain provider key is set on this site.</p>}
-            {fundTx && (
-              <p className="fine">
-                Sent in{" "}
-                <a href={explorerTx(network, fundTx)} target="_blank" rel="noreferrer" className="mono">
-                  {shorten(fundTx, 10, 8)}
-                </a>
-                . The balance on this page follows within a minute or two.
-              </p>
-            )}
-            {problem && <p className="problem">{problem}</p>}
-          </div>
-        )}
-      </aside>
-    </div>
+        </aside>
+      </div>
+    </>
   );
 }

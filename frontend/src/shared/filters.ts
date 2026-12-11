@@ -17,3 +17,9 @@ export function filtersFrom(query: URLSearchParams): ListingFilters {
     maxPrice: Number.isFinite(perHour) && perHour > 0 ? Math.floor((perHour * ADA) / 60) : undefined,
   };
 }
+
+/** Whether the marketplace should leave out machines that cannot be rented right now. */
+export function onlineOnly(query: URLSearchParams): boolean {
+  const value = query.get("online")?.trim().toLowerCase();
+  return value !== undefined && value !== "" && value !== "0" && value !== "false";
+}

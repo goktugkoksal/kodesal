@@ -7,6 +7,7 @@ import { store } from "@/server/store";
 import { minuteMs } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Your session" };
 
 type Props = {
   params: Promise<{ txHash: string }>;
@@ -25,8 +26,10 @@ export default async function SessionPage({ params, searchParams }: Props) {
   return (
     <SessionMeter
       lockTxHash={txHash}
-      listing={listing && { id: listing.id, title: listing.title }}
+      listing={listing && { id: listing.id, title: listing.title, city: listing.city }}
       network={config.network}
+      feeBps={config.deployment?.feeBps}
+      settingsPolicyId={config.deployment?.settings.policyId}
       minuteMs={minuteMs()}
       initial={answer}
     />

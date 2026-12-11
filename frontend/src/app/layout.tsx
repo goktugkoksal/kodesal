@@ -1,18 +1,25 @@
-import "@fontsource-variable/bricolage-grotesque";
-import "@fontsource-variable/instrument-sans";
-import "@fontsource-variable/martian-mono";
+import "@fontsource/rajdhani/600.css";
+import "@fontsource/rajdhani/700.css";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { WalletProvider } from "@/client/wallet";
+import { Nav, SiteTags } from "@/components/Nav";
+import { Hex } from "@/components/ui";
 import { WalletButton } from "@/components/WalletButton";
 
 export const metadata = {
-  title: "Virtual Internet Cafe",
-  description: "Rent a gaming PC by the minute, paid through an escrow on Cardano.",
+  title: { default: "PlayMeter", template: "%s · PlayMeter" },
+  description:
+    "Rent a gaming PC by the minute and play in your browser. Lock ADA, play, end anytime: you pay only for the minutes you use.",
+  applicationName: "PlayMeter",
 };
+
+export const viewport = { themeColor: "#07080B" };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   const network = process.env.NEXT_PUBLIC_CARDANO_NETWORK ?? "preprod";
@@ -21,16 +28,15 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <WalletProvider network={network}>
           <header className="top">
-            <Link className="wordmark" href="/">
-              Virtual Internet Cafe
-            </Link>
-            <span className="network" title="The Cardano network this site uses">
-              {network}
-            </span>
-            <Link className="top-link" href="/sell">
-              Become a seller
-            </Link>
-            <WalletButton network={network} />
+            <div className="top-in">
+              <Link className="brand" href="/" aria-label="PlayMeter, home">
+                <Hex />
+                <span className="wordmark">PLAYMETER</span>
+              </Link>
+              <SiteTags network={network} />
+              <Nav />
+              <WalletButton network={network} />
+            </div>
           </header>
           <main>{children}</main>
         </WalletProvider>

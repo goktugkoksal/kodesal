@@ -6,18 +6,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/client/api";
 import { startReceipts, type ReceiptFeed } from "@/client/receipt-feed";
 import { readSessionKey, type StoredSessionKey } from "@/client/session-key";
-import { loadLibrary } from "@/client/wallet";
+import { loadLibrary, useWallet } from "@/client/wallet";
 import { Pairing } from "@/components/Pairing";
 import { PlayInBrowser } from "@/components/PlayInBrowser";
 import type { AgentEvent } from "@/server/relay";
+import type { Network } from "@/server/config";
 import type { Session } from "@/server/sessions";
+import { settlement } from "@/shared/money";
 import { ada, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
+
+import { Hex, OnChain, StateCard, Tick } from "./ui";
+import { chooseWallet } from "./WalletButton";
 
 type Props = {
   lockTxHash: string;
   /** The listing the lock was made for, as far as the server or the URL knows. */
-  listing: { id: string; title: string } | undefined;
-  network: string;
+  listing: { id: string; title: string; city: string } | undefined;
+  network: Network;
+  /** The platform's share of what is played, in basis points; undefined when not known. */
+  feeBps: number | undefined;
+  /** Names the deployed contract; without it this page cannot build a refund. */
+  settingsPolicyId: string | undefined;
   /** How long a billed minute lasts. */
   minuteMs: number;
   initial: api.SessionAnswer | undefined;
@@ -25,6 +34,8 @@ type Props = {
 
 const when = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const hour = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const minutesPlayed = (n: number) => `${n} ${n === 1 ? "minute" : "minutes"}`;
 
 /**
  * The running session: a clock, the amount spent, and one signed receipt per
@@ -39,7 +50,11 @@ const when = (ms: number) =>
  * background. The receipts and the look at the session run in a Web Worker
  * (client/receipts.ts); the timers here only repaint.
  */
-export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }: Props) {
+export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPolicyId, minuteMs, initial }: Props) {
+  const { wallet } = useWallet();
+  const [refunding, setRefunding] = useState<"idle" | "building" | "signing" | "submitting">("idle");
+  const [refundTx, setRefundTx] = useState<string>();
+  const [refundProblem, setRefundProblem] = useState<string>();
   const [session, setSession] = useState<Session | undefined>(initial?.session);
   const [events, setEvents] = useState<AgentEvent[]>(initial?.events ?? []);
   const [pinSubmittedAt, setPinSubmittedAt] = useState(initial?.pinSubmittedAt ?? null);
@@ -164,67 +179,109 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
 
   // Only the picture: repaint four times a second while the session runs,
   // and at once when the tab comes back to the front.
+  const waitingToSettle = session?.status === "ended";
   useEffect(() => {
-    if (!active) return;
+    if (!active && !waitingToSettle) return;
     const paint = () => repaint((n) => n + 1);
-    const timer = setInterval(paint, 250);
+    const timer = setInterval(paint, active ? 250 : 1_000);
     document.addEventListener("visibilitychange", paint);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", paint);
     };
-  }, [active]);
+  }, [active, waitingToSettle]);
+
+  /** Take the whole lock back, once the contract allows it. Any wallet may submit this; the ADA goes to the buyer. */
+  async function refund() {
+    if (wallet === undefined) return chooseWallet();
+    if (settingsPolicyId === undefined) return;
+    setRefundProblem(undefined);
+    try {
+      setRefunding("building");
+      const { browserEscrow } = await loadLibrary();
+      const contract = browserEscrow({ wallet, provider: "/api/chain", network, settingsPolicyId });
+      const escrow = await contract.getEscrowUtxo(lockTxHash);
+      if (escrow === undefined) {
+        take(await api.fetchSession(lockTxHash, true));
+        throw new Error("The contract no longer holds this lock: it has already been paid out or returned.");
+      }
+      const built = await contract.refund(escrow);
+      setRefunding("signing");
+      await built.sign();
+      setRefunding("submitting");
+      await built.submit();
+      setRefundTx(built.txHash);
+    } catch (cause) {
+      setRefundProblem(
+        cause instanceof Error && cause.message
+          ? `Nothing was moved. ${cause.message}`
+          : "Nothing was moved: the wallet did not sign the transaction.",
+      );
+    } finally {
+      setRefunding("idle");
+    }
+  }
 
   const lockLink = (
-    <a href={explorerTx(network, lockTxHash)} target="_blank" rel="noreferrer" className="mono">
+    <a href={explorerTx(network, lockTxHash)} target="_blank" rel="noreferrer">
       {shorten(lockTxHash, 10, 8)}
     </a>
   );
 
   // Clock, local times and the key are only known in the browser.
   if (key === undefined) {
-    return (
-      <section className="meter-page">
-        <h1>Loading the session</h1>
-      </section>
-    );
+    return <StateCard label="Session" title="Loading your session" busy center />;
   }
 
   if (refused !== undefined) {
     return (
-      <section className="meter-page">
-        <h1>This lock cannot be used for a session</h1>
-        <p className="problem">{refused}</p>
-        <p>
-          The ADA in lock transaction {lockLink} is still yours: after the deadline in its datum it
-          can be refunded in full.
-        </p>
-      </section>
+      <StateCard label="Not a session" title="This lock can't be used to play" tone="lost" center>
+        <p>{refused}</p>
+        <p>The ADA in it is still yours: once its safe-until time has passed it can be taken back in full.</p>
+        <OnChain>
+          <dl className="rows">
+            <div>
+              <dt>Lock tx</dt>
+              <dd>{lockLink}</dd>
+            </div>
+          </dl>
+        </OnChain>
+      </StateCard>
     );
   }
 
   if (session === undefined) {
-    return (
-      <section className="meter-page">
-        <h1>Waiting for your lock to reach a block</h1>
-        <div className="meter idle" role="status">
-          <p className="meter-clock mono">--:--</p>
-          <p className="meter-note">
-            {listing === undefined
-              ? "No session is known for this transaction. Start one from a station's page."
-              : "This usually takes under a minute. Nothing is billed until you are connected."}
-          </p>
+    return listing === undefined ? (
+      <StateCard label="Not found" title="No session here" tone="empty" center>
+        <p>No session is known for this transaction. Start one from a machine&apos;s page.</p>
+        <div className="actions">
+          <Link className="btn primary" href="/">
+            See all machines
+          </Link>
         </div>
-        <p>Lock transaction {lockLink}</p>
-      </section>
+      </StateCard>
+    ) : (
+      <StateCard label="Rent · step 2 of 3" title="Locking on Cardano" busy bar center>
+        <p>Usually about 20 seconds. The clock has not started.</p>
+        <p className="note">Keep this page open: it picks up as soon as the network confirms your lock.</p>
+        <OnChain>
+          <dl className="rows">
+            <div>
+              <dt>Lock tx</dt>
+              <dd>{lockLink}</dd>
+            </div>
+          </dl>
+        </OnChain>
+      </StateCard>
     );
   }
 
+  const now = Date.now() + skew.current;
   // Without the key nothing is being signed here, so only delivered receipts count.
   const billed = active && typeof key === "object" ? Math.max(due, session.minutes) : session.minutes;
   const spent = billed * session.pricePerMinute;
   const back = session.lockedLovelace - spent;
-  const shownElapsed = shownTime(session, Date.now() + skew.current, minuteMs);
+  const shownElapsed = shownTime(session, now, minuteMs);
   const intoMinute = active && due < session.maxMinutes ? minuteMs - (elapsed % minuteMs) : 0;
 
   const refusal = events.find((event) => event.kind === "refused");
@@ -233,166 +290,388 @@ export function SessionMeter({ lockTxHash, listing, network, minuteMs, initial }
   // An agent that has buyers play in the browser names no Moonlight host.
   const inBrowser = events.find((event) => event.kind === "accepted")?.detail === "";
 
-  return (
-    <section className="meter-page">
-      <h1>
-        {active
-          ? pairedAt === null
-            ? "Session open"
-            : "Session running"
-          : session.status === "ended"
-            ? "Session ended"
-            : "Session settled"}
-        {listing && (
-          <>
-            {" "}
-            on <Link href={`/listings/${listing.id}`}>{listing.title}</Link>
-          </>
-        )}
-      </h1>
+  const where = listing && (
+    <>
+      <Link href={`/listings/${listing.id}`}>{listing.title}</Link> · {listing.city}
+    </>
+  );
+  const whereText = listing ? `${listing.title} · ${listing.city}. ` : "";
 
-      <div className={!active ? "meter stopped" : pairedAt === null ? "meter idle" : "meter"}>
-        <p className="meter-clock mono" role="timer" aria-label="Time used">
-          {clock(shownElapsed)}
+  const chain = (
+    <OnChain>
+      <dl className="rows">
+        <div>
+          <dt>Lock tx</dt>
+          <dd>{lockLink}</dd>
+        </div>
+        {session.settledBy && (
+          <div>
+            <dt>Settlement tx</dt>
+            <dd>
+              <a href={explorerTx(network, session.settledBy)} target="_blank" rel="noreferrer">
+                {shorten(session.settledBy, 10, 8)}
+              </a>
+            </dd>
+          </div>
+        )}
+        {claim && claim.detail !== session.settledBy && (
+          <div>
+            <dt>Seller&apos;s claim tx</dt>
+            <dd>
+              <a href={explorerTx(network, claim.detail)} target="_blank" rel="noreferrer">
+                {shorten(claim.detail, 10, 8)}
+              </a>
+            </dd>
+          </div>
+        )}
+        {refundTx && refundTx !== session.settledBy && (
+          <div>
+            <dt>Your refund tx</dt>
+            <dd>
+              <a href={explorerTx(network, refundTx)} target="_blank" rel="noreferrer">
+                {shorten(refundTx, 10, 8)}
+              </a>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Session key</dt>
+          <dd title={session.sessionVk}>{shorten(session.sessionVk, 10, 8)}</dd>
+        </div>
+        <div>
+          <dt>Refundable after</dt>
+          <dd>{when(session.deadline)}</dd>
+        </div>
+        {closing && (
+          <div>
+            <dt>Closed by the machine</dt>
+            <dd>{closing.detail}</dd>
+          </div>
+        )}
+      </dl>
+    </OnChain>
+  );
+
+  if (session.status === "settled") {
+    const paid = settlement(session, feeBps ?? 0);
+    const claimed = session.minutes > 0 && claim !== undefined && claim.detail === session.settledBy;
+    const returned = session.minutes === 0 || (refundTx !== undefined && refundTx === session.settledBy);
+    return (
+      <section className="receipt">
+        <span className="hex">
+          <Tick />
+        </span>
+        <p className="eyebrow green">{returned ? "Returned on Cardano" : "Settled on Cardano"}</p>
+        <h1>
+          {returned
+            ? `All ${ada(session.lockedLovelace)} ADA is back with you.`
+            : `GG. You played ${minutesPlayed(session.minutes)}.`}
+        </h1>
+        <p className="lede">
+          {whereText}
+          {returned
+            ? "Nothing was paid to the seller; the whole lock went back to your wallet."
+            : claimed
+              ? "The seller was paid for the minutes you played, and the rest is already back in your wallet."
+              : "The contract has paid out. Check your wallet for what came back."}
         </p>
-        <dl className="meter-figures">
-          <div>
-            <dt>Spent</dt>
-            <dd>
-              <span className="mono">{ada(spent)}</span> ADA
-            </dd>
-          </div>
-          <div>
-            <dt>Minutes billed</dt>
-            <dd>
-              <span className="mono">{billed}</span> of {session.maxMinutes}
-            </dd>
-          </div>
-          <div>
-            <dt>Comes back to you</dt>
-            <dd>
-              <span className="mono">{ada(back)}</span> ADA
-            </dd>
-          </div>
-        </dl>
-        <progress
-          className="meter-bar"
-          max={session.maxMinutes}
-          value={billed}
-          aria-label="Minutes billed out of the minutes locked"
-        />
-        {active && (
-          <p className="meter-note" role="status">
-            {pairedAt === null
-              ? inBrowser
-                ? "The clock starts when your stream does. Until then nothing is billed."
-                : "The clock starts when your device is paired. Until then nothing is billed."
-              : key === "missing"
-                ? "This browser does not hold the session key, so it cannot sign receipts. Open the session in the browser that locked it."
-                : session.minutes === 0
-                  ? `First receipt in ${clock(intoMinute)}.`
-                  : `Receipt for minute ${session.minutes} signed and delivered. Next in ${clock(intoMinute)}.`}
+
+        <div className="receipt-card">
+          <div className="stripe chroma" />
+          <dl className="rows">
+            <div>
+              <dt>Locked</dt>
+              <dd>{ada(session.lockedLovelace)} ADA</dd>
+            </div>
+            {!returned && (
+              <div>
+                <dt>
+                  Played · {session.minutes} min × {ada(session.pricePerMinute)}
+                </dt>
+                <dd>−{ada(paid.played)} ADA</dd>
+              </div>
+            )}
+            {claimed && feeBps !== undefined && (
+              <>
+                <div className="sub">
+                  <dt>to the seller</dt>
+                  <dd>{ada(paid.seller)}</dd>
+                </div>
+                <div className="sub">
+                  <dt>platform fee {feeBps / 100}%</dt>
+                  <dd>{ada(paid.fee)}</dd>
+                </div>
+              </>
+            )}
+            {(returned || claimed) && (
+              <div className="total">
+                <dt>Back in your wallet</dt>
+                <dd>{ada(returned ? session.lockedLovelace : paid.back)} ADA</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+
+        <div className="actions">
+          {listing && (
+            <span className="glow">
+              <Link className="btn primary" href={`/listings/${listing.id}`}>
+                Play again
+              </Link>
+            </span>
+          )}
+          <Link className="btn" href="/">
+            Find another machine
+          </Link>
+        </div>
+        {chain}
+      </section>
+    );
+  }
+
+  if (session.status === "ended") {
+    const left = session.deadline - now;
+    const open = left < 0;
+    const nothing = session.minutes === 0;
+    const takeBack = (
+      <>
+        {!open && (
+          <p className="countdown" role="timer" aria-label="Time until you can take your ADA back">
+            {clock(left)}
           </p>
         )}
-        {active && typeof key === "object" && (
-          <p className="meter-note keep-open">
-            Keep this page open while you play: it signs a receipt every minute, and the seller&apos;s
-            agent closes a session whose receipts stop. It can sit in a background tab; do not close
-            it or put the computer to sleep.
+        <div className="actions">
+          <button
+            type="button"
+            className={open ? "btn primary" : "btn"}
+            disabled={!open || refunding !== "idle" || refundTx !== undefined || settingsPolicyId === undefined}
+            onClick={refund}
+          >
+            {refundTx !== undefined
+              ? "On its way back"
+              : refunding === "building"
+                ? "Getting it ready"
+                : refunding === "signing"
+                  ? "Approve in your wallet"
+                  : refunding === "submitting"
+                    ? "Sending"
+                    : open && wallet === undefined
+                      ? "Connect wallet to get it back"
+                      : "Get my ADA back"}
+          </button>
+          <Link className="btn" href="/">
+            Find another machine
+          </Link>
+        </div>
+        {refundTx !== undefined && (
+          <p className="note" role="status">
+            Sent. Your wallet shows it once the network confirms, usually within a minute.
           </p>
         )}
-        {minuteMs !== 60_000 && (
-          <p className="meter-note">Demo clock: a billed minute lasts {minuteMs / 1000} seconds here.</p>
+        {refundProblem && <p className="problem">{refundProblem}</p>}
+      </>
+    );
+    return (
+      <section>
+        <div className="session-head">
+          <div>
+            <p className="eyebrow">Session ended</p>
+            <h1>{where ?? "Your session"}</h1>
+          </div>
+          <p className="terms">
+            Played {minutesPlayed(session.minutes)} of {session.maxMinutes}
+          </p>
+        </div>
+        {refusal && (
+          <p className="problem" style={{ marginBottom: 20 }}>
+            The seller&apos;s machine refused this lock: {refusal.detail}. It will not be served or paid.
+          </p>
         )}
+        {nothing ? (
+          <StateCard label="Refund" title="Nothing was played">
+            <p>
+              All <span className="mono">{ada(session.lockedLovelace)}</span> ADA is yours.{" "}
+              {open
+                ? "The contract has released it; one click brings it home."
+                : `The contract releases it at ${hour(session.deadline)}; after that one click brings it home.`}
+            </p>
+            {takeBack}
+            {chain}
+          </StateCard>
+        ) : open ? (
+          <StateCard label="Not settled in time" title="The seller did not collect" tone="slow">
+            <p>
+              The safe-until time has passed, so all <span className="mono">{ada(session.lockedLovelace)}</span>{" "}
+              ADA is yours to take back.
+            </p>
+            {takeBack}
+            {chain}
+          </StateCard>
+        ) : (
+          <StateCard label="Settling" title="Paying out on Cardano" busy bar>
+            <p>
+              You played {minutesPlayed(session.minutes)}. The seller&apos;s machine is closing the session:{" "}
+              <span className="mono">{ada(spent)}</span> ADA is paid for them and{" "}
+              <span className="mono good">{ada(back)}</span> ADA returns to your wallet in the same
+              transaction. Usually under a minute.
+            </p>
+            <p className="note">
+              If it has not settled by {hour(session.deadline)}, you can take everything back from this page.
+            </p>
+            {chain}
+          </StateCard>
+        )}
+      </section>
+    );
+  }
+
+  const started = pairedAt !== null;
+  const holdsKey = typeof key === "object";
+  const endButton = holdsKey && (
+    <button type="button" className="btn pink wide" disabled={ending} onClick={() => end(session, due)}>
+      {ending ? "Ending" : "End session"}
+    </button>
+  );
+
+  return (
+    <section>
+      <div className="session-head">
+        <div>
+          <p className={started ? "eyebrow pink live-mark" : "eyebrow live-mark"}>
+            <span className="dot" aria-hidden="true" />
+            {started ? "Live session" : "Session open · clock not started"}
+          </p>
+          <h1>{where ?? "Your session"}</h1>
+        </div>
+        <p className="terms">
+          Up to {duration(session.maxMinutes)} · <span className="mono">{ada(session.pricePerMinute)}</span> ADA per
+          minute
+        </p>
       </div>
 
-      {receiptProblem && <p className="problem">{receiptProblem}</p>}
+      <div className={started ? "frame chroma meter" : "frame chroma meter idle"}>
+        <div className="frame-in">
+          <p className="timer" role="timer" aria-label="Time played">
+            {clock(shownElapsed)}
+          </p>
+          <p className="next" role="status">
+            {!started ? (
+              <span className="muted">
+                {inBrowser
+                  ? "The clock starts when your stream does. Nothing is billed until then."
+                  : "The clock starts when your device is paired. Nothing is billed until then."}
+              </span>
+            ) : !holdsKey ? (
+              <span className="muted">
+                This browser does not hold the session&apos;s key, so it cannot sign for minutes. Open the
+                session in the browser that rented it.
+              </span>
+            ) : due >= session.maxMinutes ? (
+              <span className="muted">That was the last minute you locked. Closing the session.</span>
+            ) : (
+              <>
+                <span className="label">Next minute in</span>
+                <span className="mono">{clock(intoMinute)}</span>
+              </>
+            )}
+          </p>
+          <div
+            className="bar"
+            role="progressbar"
+            aria-label="Minutes billed out of the minutes locked"
+            aria-valuemin={0}
+            aria-valuemax={session.maxMinutes}
+            aria-valuenow={billed}
+          >
+            <span className="chroma" style={{ width: `${(billed / session.maxMinutes) * 100}%` }} />
+          </div>
+          <dl className="money">
+            <div>
+              <dt>Spent</dt>
+              <dd>
+                {ada(spent)} <small>ADA</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Minutes billed</dt>
+              <dd>
+                {billed} <small>of {session.maxMinutes}</small>
+              </dd>
+            </div>
+            <div className="good">
+              <dt>Comes back to you</dt>
+              <dd>
+                {ada(back)} <small>ADA</small>
+              </dd>
+            </div>
+          </dl>
+          {minuteMs !== 60_000 && (
+            <p className="keep-open">Demo clock: a billed minute lasts {minuteMs / 1000} seconds here.</p>
+          )}
+        </div>
+      </div>
 
-      {active &&
-        (inBrowser ? (
+      {refusal && (
+        <p className="problem">
+          The seller&apos;s machine refused this lock: {refusal.detail}. It will not be served or paid.
+        </p>
+      )}
+
+      <div className="pair">
+        {inBrowser ? (
           <PlayInBrowser
             lockTxHash={lockTxHash}
-            secretKey={typeof key === "object" ? key.secretKey : undefined}
+            secretKey={holdsKey ? key.secretKey : undefined}
             events={events}
             serverNow={serverNow}
+            city={listing?.city}
+            lost={receiptProblem}
+            endButton={endButton}
           />
         ) : (
           <Pairing
             lockTxHash={lockTxHash}
-            secretKey={typeof key === "object" ? key.secretKey : undefined}
+            secretKey={holdsKey ? key.secretKey : undefined}
             events={events}
             pinSubmittedAt={pinSubmittedAt}
             onAnswer={take}
+            problem={receiptProblem}
           />
-        ))}
+        )}
 
-      {active && typeof key === "object" && (
-        <button type="button" className="button big" disabled={ending} onClick={() => end(session, due)}>
-          {ending ? "Ending" : "End session"}
-        </button>
-      )}
-      {active && key === "missing" && (
-        <p className="fine">
-          Ending a session takes its key too. Without it, the seller&apos;s agent closes the
-          session when no receipt arrives for the next minute.
-        </p>
-      )}
-
-      {refusal && (
-        <p className="problem">
-          The seller&apos;s agent refused this lock: {refusal.detail}. It will not be served or
-          claimed.
-        </p>
-      )}
-      {closing && <p className="outcome">The seller&apos;s agent closed the session: {closing.detail}.</p>}
-      {claim && (
-        <p className="outcome">
-          The seller&apos;s agent submitted the claim:{" "}
-          <a href={explorerTx(network, claim.detail)} target="_blank" rel="noreferrer" className="mono">
-            {shorten(claim.detail, 10, 8)}
-          </a>
-        </p>
-      )}
-
-      {session.status === "ended" && (
-        <p className="outcome">
-          {session.minutes === 0
-            ? `No full minute was used, so there is no receipt and the seller has nothing to claim. All ${ada(session.lockedLovelace)} ADA can be refunded to you after ${when(session.deadline)}.`
-            : `Your last receipt is for ${duration(session.minutes)}. When the seller's agent closes the escrow, ${ada(spent)} ADA is paid out and ${ada(back)} ADA returns to your wallet in the same transaction. If nobody closes it by ${when(session.deadline)}, you can refund all of it.`}
-        </p>
-      )}
-      {session.status === "settled" && (
-        <p className="outcome">
-          {session.settledBy === claim?.detail ? "The claim is" : "The escrow was claimed or refunded"}{" "}
-          on-chain
-          {session.settledBy && (
-            <>
-              {" "}in transaction{" "}
-              <a href={explorerTx(network, session.settledBy)} target="_blank" rel="noreferrer" className="mono">
-                {shorten(session.settledBy)}
-              </a>
-            </>
+        <section className="panel" aria-labelledby="done-title">
+          <h2 id="done-title">Done playing?</h2>
+          <p>
+            Ending closes the stream within seconds. You pay for the minutes billed; everything else
+            returns to your wallet in the same transaction.
+          </p>
+          <dl className="rows">
+            <div>
+              <dt>Locked</dt>
+              <dd>{ada(session.lockedLovelace)} ADA</dd>
+            </div>
+            <div>
+              <dt>Safe until</dt>
+              <dd title="If the session is never settled, you can take everything back after this time">
+                {hour(session.deadline)}
+              </dd>
+            </div>
+          </dl>
+          {holdsKey ? (
+            <div className="actions">{endButton}</div>
+          ) : (
+            <p className="note" style={{ marginTop: 16 }}>
+              Ending takes the session&apos;s key too. Without it, the seller&apos;s machine closes the session
+              when no receipt arrives for the next minute.
+            </p>
           )}
-          . Check your wallet for the {ada(back)} ADA that was not used.
-        </p>
-      )}
-
-      <dl className="specs wide">
-        <dt>Lock transaction</dt>
-        <dd>{lockLink}</dd>
-        <dt>Locked</dt>
-        <dd>
-          {ada(session.lockedLovelace)} ADA for up to {duration(session.maxMinutes)}
-        </dd>
-        <dt>Rate</dt>
-        <dd>{ada(session.pricePerMinute)} ADA per minute</dd>
-        <dt>Refundable after</dt>
-        <dd>{when(session.deadline)}</dd>
-        <dt>Session public key</dt>
-        <dd className="mono" title={session.sessionVk}>
-          {shorten(session.sessionVk, 10, 8)}
-        </dd>
-      </dl>
+          <p className="note" style={{ marginTop: 14 }}>
+            If a session is never settled, everything you locked is yours to take back after the
+            safe-until time.
+          </p>
+          {chain}
+        </section>
+      </div>
     </section>
   );
 }

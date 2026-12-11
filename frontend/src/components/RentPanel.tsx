@@ -1,23 +1,24 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { forgetSessionKey, saveSessionKey } from "@/client/session-key";
 import { loadLibrary, useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
+import { exampleMinutes } from "@/shared/money";
 import { ada, duration, durationChoices } from "@/shared/units";
 
+import { Spinner } from "./ui";
 import { chooseWallet } from "./WalletButton";
 
 type Step = "idle" | "building" | "signing" | "submitting";
 
-const STEP_LABEL: Record<Exclude<Step, "idle">, string> = {
-  building: "Building the transaction",
-  signing: "Waiting for your wallet",
-  submitting: "Submitting",
-};
+/** After this long without an answer from the chain, say so and offer to start over. */
+const SLOW_AFTER_MS = 15_000;
+/** What a lock transaction costs in network fees, roughly. */
+const LOCK_FEE = "0.2";
 
 /**
  * Pick a duration and lock its full price in the escrow. The session key
@@ -36,10 +37,28 @@ export function RentPanel(props: {
   const [minutes, setMinutes] = useState(presets.includes(60) ? 60 : presets[0] ?? listing.maxMinutes);
   const [step, setStep] = useState<Step>("idle");
   const [problem, setProblem] = useState<string>();
+  const [waited, setWaited] = useState(0);
+  const [tries, setTries] = useState(0);
+  // Each press of the button is its own attempt; one that was given up on
+  // must not go on to ask the wallet for anything.
+  const attempt = useRef(0);
   const total = listing.pricePerMinute * minutes;
+  const example = exampleMinutes(minutes);
+
+  // Count the seconds spent waiting for the chain, before the wallet is asked.
+  useEffect(() => {
+    setWaited(0);
+    if (step !== "building") return;
+    const started = Date.now();
+    const timer = setInterval(() => setWaited(Date.now() - started), 1_000);
+    return () => clearInterval(timer);
+  }, [step, tries]);
 
   async function lock() {
     if (wallet === undefined) return chooseWallet();
+    const mine = ++attempt.current;
+    const current = () => attempt.current === mine;
+    setTries(mine);
     setProblem(undefined);
     let lockTxHash: string | undefined;
     try {
@@ -55,6 +74,7 @@ export function RentPanel(props: {
         maxMinutes: minutes,
         listingId: listing.id,
       });
+      if (!current()) return;
       // Kept before anything is signed: once the lock is on-chain, this key
       // is the only way to sign receipts for it.
       lockTxHash = built.txHash;
@@ -67,6 +87,7 @@ export function RentPanel(props: {
       router.push(`/sessions/${lockTxHash}?listing=${encodeURIComponent(listing.id)}`);
     } catch (cause) {
       if (lockTxHash !== undefined) forgetSessionKey(lockTxHash);
+      if (!current()) return;
       setStep("idle");
       setProblem(
         cause instanceof Error && cause.message
@@ -76,54 +97,116 @@ export function RentPanel(props: {
     }
   }
 
+  /** Give up on an attempt the wallet has not been asked about yet. */
+  function cancel() {
+    attempt.current++;
+    setStep("idle");
+  }
+
+  if (step === "building" && waited >= SLOW_AFTER_MS) {
+    return (
+      <div className="state slow" role="status">
+        <p className="label">Slow network</p>
+        <h2>Cardano is answering slowly</h2>
+        <p>
+          We are still waiting for the network ({Math.floor(waited / 1000)} s so far). Your wallet is
+          untouched until you approve.
+        </p>
+        <div className="actions">
+          <button type="button" className="btn orange" onClick={lock}>
+            Try again
+          </button>
+          <button type="button" className="btn" onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (step !== "idle") {
+    const locking = step === "submitting";
+    return (
+      <div className="state" role="status">
+        <p className="label">
+          <Spinner />
+          Rent · step {locking ? 2 : 1} of 3
+        </p>
+        <h2>{locking ? "Locking on Cardano" : step === "signing" ? "Approve in your wallet" : "Getting your lock ready"}</h2>
+        {locking && (
+          <div className="bar waiting" aria-hidden="true">
+            <span className="chroma" />
+          </div>
+        )}
+        {step === "building" && <p>Checking the network before your wallet is asked. A few seconds.</p>}
+        {step === "signing" && (
+          <>
+            <p>
+              Your wallet opened a window to lock <span className="mono">{ada(total)}</span> ADA. Nothing is
+              spent until you play.
+            </p>
+            <p className="note">Don&apos;t see it? Click the wallet icon in your browser bar.</p>
+          </>
+        )}
+        {locking && <p>Usually about 20 seconds. The clock has not started.</p>}
+      </div>
+    );
+  }
+
+  const blocked = !listing.online || !listing.open || listing.inUse;
+
   return (
-    <div className="rent-body">
-      <fieldset className="durations" disabled={step !== "idle"}>
-        <legend>How long, at most?</legend>
-        {presets.map((preset) => (
-          <label key={preset} className={preset === minutes ? "chosen" : undefined}>
-            <input
-              type="radio"
-              name="minutes"
-              value={preset}
-              checked={preset === minutes}
-              onChange={() => setMinutes(preset)}
-            />
-            {duration(preset)}
-          </label>
-        ))}
+    <>
+      <fieldset>
+        <legend>Play up to</legend>
+        <div className="choices">
+          {presets.map((preset) => (
+            <label key={preset} className={preset === minutes ? "chosen" : undefined}>
+              <input
+                type="radio"
+                name="minutes"
+                value={preset}
+                checked={preset === minutes}
+                onChange={() => setMinutes(preset)}
+              />
+              {duration(preset)}
+            </label>
+          ))}
+        </div>
       </fieldset>
 
-      <dl className="sum">
-        <dt>Locked in escrow</dt>
-        <dd>
-          <span className="mono">{ada(total)}</span> ADA
-        </dd>
+      <dl className="rows box">
+        <div>
+          <dt>Locked now</dt>
+          <dd>{ada(total)} ADA</dd>
+        </div>
+        <div>
+          <dt>Network fee</dt>
+          <dd>≈ {LOCK_FEE} ADA</dd>
+        </div>
+        {example !== undefined && (
+          <div className="good">
+            <dt>Play {duration(example)}, get back</dt>
+            <dd>{ada(total - example * listing.pricePerMinute)} ADA</dd>
+          </div>
+        )}
       </dl>
-      <p className="fine">
-        You pay for the minutes you use. Whatever is left of the {ada(total)} ADA returns to your
-        wallet when the session is closed.
-      </p>
 
-      <button
-        type="button"
-        className="button big"
-        onClick={lock}
-        disabled={step !== "idle" || !listing.online || !listing.open || listing.inUse}
-      >
-        {step !== "idle"
-          ? STEP_LABEL[step]
-          : !listing.online
+      <span className="glow">
+        <button type="button" className="btn primary big wide" onClick={lock} disabled={blocked}>
+          {!listing.online
             ? "Offline right now"
             : listing.inUse
               ? "In use right now"
-            : !listing.open
-              ? "Closed right now"
-            : wallet === undefined
-              ? "Connect wallet to rent"
-              : `Lock ${ada(total)} ADA and start`}
-      </button>
-      {problem && <p className="problem">{problem}</p>}
-    </div>
+              : !listing.open
+                ? "Closed right now"
+                : wallet === undefined
+                  ? "Connect wallet to rent"
+                  : "Rent & play"}
+        </button>
+      </span>
+      {problem && <p className="problem" style={{ marginTop: 0 }}>{problem}</p>}
+      <p className="note">One approval in your wallet. End anytime; unused ADA comes straight back.</p>
+    </>
   );
 }
