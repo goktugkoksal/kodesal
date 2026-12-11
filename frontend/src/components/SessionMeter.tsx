@@ -320,6 +320,8 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
 
   const refusal = events.find((event) => event.kind === "refused");
   const closing = events.find((event) => event.kind === "ended");
+  // The machine gave the session up before the buyer could be let in.
+  const trouble = events.some((event) => event.kind === "machine-problem");
   const claim = events.findLast((event) => event.kind === "claimed");
   // An agent that has buyers play in the browser names no Moonlight host.
   const inBrowser = events.find((event) => event.kind === "accepted")?.detail === "";
@@ -652,7 +654,26 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
       )}
 
       <div className="pair">
-        {inBrowser ? (
+        {trouble ? (
+          <StateCard label="Machine problem" title="This machine couldn't start your stream." tone="lost">
+            <p>End the session to get all your ADA back.</p>
+            <p className="note">
+              Nothing was billed. Once the session is ended, the contract releases your whole lock at the
+              refundable-after time below.
+            </p>
+            {holdsKey ? (
+              <div className="actions">
+                <span className="glow">
+                  <button type="button" className="btn primary big" disabled={ending} onClick={() => end(session, due)}>
+                    {ending ? "Ending" : "End session"}
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <p className="note">Open this page in the browser that rented the session to end it.</p>
+            )}
+          </StateCard>
+        ) : inBrowser ? (
           <PlayInBrowser
             lockTxHash={lockTxHash}
             secretKey={holdsKey ? key.secretKey : undefined}

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { win32 } from "node:path";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, win32 } from "node:path";
 
 import type { BuyerAccess } from "./access.js";
 
@@ -18,16 +18,32 @@ import type { BuyerAccess } from "./access.js";
 //
 // The agent runs as SYSTEM, not as the account that plays, so it is told that
 // account's profile folder and SID and reaches its registry under HKEY_USERS.
+//
+// Done is "Steam remembers nobody", not "every Steam process died". When
+// nobody is signed in there is nothing to do and Steam is left as it is.
+// Otherwise Steam has to be closed first, because a running Steam writes its
+// logins back when it exits. On a Steam-only machine the account's shell
+// starts Steam again as soon as it is gone, so the agent first puts a pause
+// file where that shell looks: while the file is there the shell asks Steam
+// to close ("steam.exe -shutdown", in the account's own session) and does not
+// start it again. Only a Steam that is still there after fifteen seconds is
+// killed, and only steam.exe: its helpers exit with it.
 
 /** What signing out needs of the machine; faked in tests. */
 export type SteamSystem = {
-  /** Close Steam and everything it started. Not finding it running is fine. */
-  stopSteam(): Promise<void>;
+  /** Whether steam.exe is running. */
+  steamRunning(): Promise<boolean>;
+  /** Close steam.exe by force. Not finding it running is fine. */
+  killSteam(): Promise<void>;
+  sleep(ms: number): Promise<void>;
   /** A file's text, or undefined when there is none. */
   read(path: string): Promise<string | undefined>;
+  /** Write a file, making its folder when that is missing. */
   write(path: string, text: string): Promise<void>;
   /** Remove a file or a folder. Not finding it is fine. */
   remove(path: string): Promise<void>;
+  /** A registry value as text (a number as Windows prints it, e.g. 0x1), or undefined when there is none. */
+  readRegistry(key: string, name: string): Promise<string | undefined>;
   /** A text value, or a number (DWORD). */
   setRegistry(key: string, name: string, value: string | number): Promise<void>;
 };
@@ -39,7 +55,32 @@ export type SteamPlaces = {
   profileDir: string;
   /** That account's SID, for its registry. */
   userSid: string;
+  /** The file that, while it is there, has the account's shell close Steam and keep it closed. */
+  pauseFile: string;
 };
+
+/** Where the pause file is unless STEAM_PAUSE says otherwise; the setup script uses the same place. */
+export const STEAM_PAUSE_FILE = "C:\\ProgramData\\kodesal-steam\\pause";
+
+/** How long Steam is given to close by itself before it is killed. */
+const SHUTDOWN_WAIT_MS = 15_000;
+/** How long a killed Steam is given to be gone. */
+const KILL_WAIT_MS = 5_000;
+const POLL_MS = 500;
+
+/** Whether loginusers.vdf, Steam's list of the accounts it offers at sign-in, names any. */
+export function hasAccounts(loginusers: string | undefined): boolean {
+  // `"users" { }` holds no account; every account is a block inside it.
+  return (loginusers?.split("{").length ?? 0) > 2;
+}
+
+/**
+ * Whether a `taskkill /F /IM steam.exe` that answered `code` with `output`
+ * left no steam.exe: it closed it, or there was none to close.
+ */
+export function killed(code: number, output: string): boolean {
+  return code === 0 || code === 128 || /not found|no running instance/i.test(output);
+}
 
 /**
  * `text` without the block `"key" { … }`, wherever it is nested. Text-level,
@@ -106,19 +147,59 @@ export class SteamSignOut {
     private readonly places: SteamPlaces,
   ) {}
 
-  /** Close Steam and forget every login. Throws, naming what failed, unless all of it worked. */
-  async run(): Promise<void> {
+  private get key() {
+    return `HKU\\${this.places.userSid}\\Software\\Valve\\Steam`;
+  }
+
+  /** Whether Steam remembers anybody: an account in its list, one it signs in by itself, or a kept password. */
+  async signedIn(): Promise<boolean> {
     const { system } = this;
-    const { steamDir, profileDir, userSid } = this.places;
+    const unreadable = () => undefined;
+    const users = await system.read(win32.join(this.places.steamDir, "config", "loginusers.vdf")).catch(unreadable);
+    if (hasAccounts(users)) return true;
+    const auto = await system.readRegistry(this.key, "AutoLoginUser").catch(unreadable);
+    if ((auto ?? "").trim() !== "") return true;
+    const remember = await system.readRegistry(this.key, "RememberPassword").catch(unreadable);
+    return Number(remember ?? 0) !== 0;
+  }
+
+  /** Wait for steam.exe to be gone, `ms` at most. Resolves to whether it is. */
+  private async gone(ms: number): Promise<boolean> {
+    for (let waited = 0; ; waited += POLL_MS) {
+      // A check that cannot be made counts as "still there".
+      if (!(await this.system.steamRunning().catch(() => true))) return true;
+      if (waited >= ms) return false;
+      await this.system.sleep(POLL_MS);
+    }
+  }
+
+  /** Forget every login, closing Steam for it when there is one. Throws, naming what failed, unless nobody is left signed in. */
+  async run(): Promise<void> {
+    if (!(await this.signedIn())) return;
+    const { system } = this;
+    const { pauseFile } = this.places;
+    // Without the pause Steam is still closed below; it only comes back sooner.
+    await system.write(pauseFile, "").catch(() => undefined);
+    try {
+      if (!(await this.gone(SHUTDOWN_WAIT_MS))) {
+        // What the kill answers does not matter, only whether Steam is gone.
+        await system.killSteam().catch(() => undefined);
+        if (!(await this.gone(KILL_WAIT_MS))) throw new Error("Steam sign-out: Steam is still running");
+      }
+      await this.forget();
+    } finally {
+      // Steam may start again: by now at its sign-in screen.
+      await system.remove(pauseFile).catch(() => undefined);
+    }
+  }
+
+  /** Remove every login a closed Steam keeps. */
+  private async forget(): Promise<void> {
+    const { system, key } = this;
+    const { steamDir, profileDir } = this.places;
     // Windows paths whatever this code runs on.
     const local = win32.join(profileDir, "AppData", "Local", "Steam");
     const config = win32.join(steamDir, "config", "config.vdf");
-    try {
-      // A running Steam writes its logins back when it exits.
-      await system.stopSteam();
-    } catch (error) {
-      throw new Error(`Steam sign-out: Steam could not be closed (${(error as Error).message})`);
-    }
     const failures: string[] = [];
     const attempt = async (step: () => Promise<void>) => {
       try {
@@ -127,9 +208,7 @@ export class SteamSignOut {
         failures.push((error as Error).message);
       }
     };
-    // What a Steam that starts again reads first goes first: on a Steam-only
-    // machine the account's shell starts it three seconds after it is closed.
-    const key = `HKU\\${userSid}\\Software\\Valve\\Steam`;
+    // What a Steam that starts again reads first goes first.
     await attempt(() => system.setRegistry(key, "AutoLoginUser", ""));
     await attempt(() => system.setRegistry(key, "RememberPassword", 0));
     await attempt(() => system.remove(win32.join(steamDir, "config", "loginusers.vdf")));
@@ -141,10 +220,6 @@ export class SteamSignOut {
       if (cleared !== text) await system.write(config, cleared);
     });
     await attempt(() => system.remove(win32.join(local, "htmlcache")));
-    // Once more: a Steam that came up while this ran may have read some of
-    // it. The one that starts now finds no login at all and shows its
-    // sign-in screen.
-    await attempt(() => system.stopSteam());
     if (failures.length > 0) throw new Error(`Steam sign-out: ${failures.join("; ")}`);
   }
 }
@@ -199,13 +274,18 @@ const run = (file: string, args: string[]) =>
 
 /** The machine itself (Windows). */
 export const windowsSteamSystem: SteamSystem = {
-  async stopSteam() {
-    for (const image of ["steam.exe", "steamwebhelper.exe"]) {
-      const { code, output } = await run("taskkill.exe", ["/F", "/T", "/IM", image]);
-      // 128: no such process, which is what is wanted.
-      if (code !== 0 && code !== 128) throw new Error(`taskkill ${image} answered ${code}: ${output.slice(0, 200)}`);
-    }
+  async steamRunning() {
+    const { code, output } = await run("tasklist.exe", ["/FI", "IMAGENAME eq steam.exe", "/FO", "CSV", "/NH"]);
+    if (code !== 0) throw new Error(`tasklist answered ${code}`);
+    return /"steam\.exe"/i.test(output);
   },
+  async killSteam() {
+    // Only steam.exe, and not its tree: its helpers exit with it, and
+    // Windows refuses to have them killed one by one.
+    const { code, output } = await run("taskkill.exe", ["/F", "/IM", "steam.exe"]);
+    if (!killed(code, output)) throw new Error(`taskkill answered ${code}`);
+  },
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   async read(path) {
     try {
       return await readFile(path, "utf-8");
@@ -214,12 +294,22 @@ export const windowsSteamSystem: SteamSystem = {
       throw error;
     }
   },
-  write: (path, text) => writeFile(path, text, "utf-8"),
+  async write(path, text) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text, "utf-8");
+  },
   remove: (path) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }),
+  async readRegistry(key, name) {
+    const { code, output } = await run("reg.exe", ["query", key, "/v", name]);
+    // No such key or value.
+    if (code !== 0) return undefined;
+    const line = output.split(/\r?\n/).find((text) => text.trim().toLowerCase().startsWith(name.toLowerCase()));
+    return line?.trim().split(/\s+REG_\w+\s*/)[1]?.trim() ?? "";
+  },
   async setRegistry(key, name, value) {
     const type = typeof value === "number" ? "REG_DWORD" : "REG_SZ";
     const { code, output } = await run("reg.exe", ["add", key, "/v", name, "/t", type, "/d", String(value), "/f"]);
-    if (code !== 0) throw new Error(`reg add ${name} answered ${code}: ${output.slice(0, 200)}`);
+    if (code !== 0) throw new Error(`reg add ${name} answered ${code}: ${output.split(/\r?\n/)[0]!.slice(0, 80)}`);
   },
 };
 

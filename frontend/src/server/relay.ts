@@ -220,7 +220,9 @@ export function readInvite(
 /**
  * Take a report from the agent of the session's listing. "refused" and
  * "ended" close the session: the agent is not serving it (any more). An
- * "invite" is kept apart; the events only show that there is one.
+ * "invite" is kept apart; the events only show that there is one. A
+ * "machine-problem" leaves the session open for the buyer to end, and takes
+ * back an invite made before it.
  */
 export async function addAgentReport(
   db: Db,
@@ -273,5 +275,6 @@ export async function addAgentReport(
     `INSERT INTO session_events VALUES (?, ?, ?, ?)
      ON CONFLICT (lock_tx_hash, kind, at) DO NOTHING`,
   ).run(lockTxHash, kind, shown, at);
+  if (kind === "machine-problem") db.prepare("DELETE FROM invites WHERE lock_tx_hash = ?").run(lockTxHash);
   if (kind === "refused" || kind === "ended") closeSession(db, lockTxHash, at);
 }

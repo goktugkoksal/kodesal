@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { BuyerAccess } from "./access.js";
 import { FakeAccess } from "./access.fake.js";
-import { removeVdfBlock, SteamSignOut, withSteamSignOut, type SteamSystem } from "./steamlogin.js";
+import { hasAccounts, killed, removeVdfBlock, SteamSignOut, withSteamSignOut, type SteamSystem } from "./steamlogin.js";
 
 const STEAM = "C:\\Program Files (x86)\\Steam";
 const PROFILE = "C:\\Users\\player";
 const SID = "S-1-5-21-1-2-3-1001";
+const PAUSE = "C:\\ProgramData\\kodesal-steam\\pause";
+const KEY = `HKU\\${SID}\\Software\\Valve\\Steam`;
 
 const CONFIG = `"InstallConfigStore"
 {
@@ -51,7 +53,14 @@ class FakeSystem implements SteamSystem {
     [`HKU\\${SID}\\Software\\Valve\\Steam\\AutoLoginUser`, "earlier_buyer"],
     [`HKU\\${SID}\\Software\\Valve\\Steam\\RememberPassword`, "1"],
   ]);
-  steamRunning = true;
+  /** Whether steam.exe is running. */
+  running = true;
+  /** Whether Steam closes by itself once the pause file is there, as the account's shell has it do. */
+  obeysPause = true;
+  /** How a kill goes: it works, it reports "not found" although Steam is gone, or it leaves Steam running. */
+  kill: "works" | "errors-but-gone" | "fails" = "works";
+  /** Milliseconds waited so far. */
+  waited = 0;
   log: string[] = [];
   failing = new Set<string>();
 
@@ -59,9 +68,18 @@ class FakeSystem implements SteamSystem {
     this.log.push(name);
     if (this.failing.has(name)) throw new Error(`${name} failed`);
   }
-  async stopSteam() {
-    this.step("stop");
-    this.steamRunning = false;
+  async steamRunning() {
+    return this.running;
+  }
+  async killSteam() {
+    this.step("kill");
+    if (this.kill === "fails") throw new Error("taskkill answered 1");
+    this.running = false;
+    if (this.kill === "errors-but-gone") throw new Error("taskkill answered 255");
+  }
+  async sleep(ms: number) {
+    this.waited += ms;
+    if (this.obeysPause && this.files.has(PAUSE)) this.running = false;
   }
   async read(path: string) {
     return this.files.get(path);
@@ -76,13 +94,26 @@ class FakeSystem implements SteamSystem {
       if (file === path || file.startsWith(`${path}\\`)) this.files.delete(file);
     }
   }
+  async readRegistry(key: string, name: string) {
+    return this.registry.get(`${key}\\${name}`);
+  }
   async setRegistry(key: string, name: string, value: string | number) {
     this.step(`registry ${name}`);
     this.registry.set(`${key}\\${name}`, String(value));
   }
 }
 
-const signOut = (system: SteamSystem) => new SteamSignOut(system, { steamDir: STEAM, profileDir: PROFILE, userSid: SID });
+/** A machine nobody is signed in to Steam on: Steam shows its sign-in screen. */
+function nobodySignedIn(): FakeSystem {
+  const system = new FakeSystem();
+  system.files.set(`${STEAM}\\config\\loginusers.vdf`, `"users"\n{\n}\n`);
+  system.registry.set(`${KEY}\\AutoLoginUser`, "");
+  system.registry.set(`${KEY}\\RememberPassword`, "0");
+  return system;
+}
+
+const signOut = (system: SteamSystem) =>
+  new SteamSignOut(system, { steamDir: STEAM, profileDir: PROFILE, userSid: SID, pauseFile: PAUSE });
 
 describe("removing a block from a Steam settings file", () => {
   it("takes the block and everything in it, and leaves the rest as it was", () => {
@@ -111,48 +142,123 @@ describe("removing a block from a Steam settings file", () => {
   });
 });
 
+describe("whether Steam remembers an account", () => {
+  it("does when its list of users has one", () => {
+    expect(hasAccounts(`"users" { "76561190000000001" { "AccountName" "earlier_buyer" } }`)).toBe(true);
+  });
+
+  it("does not with an empty list, or with no list at all", () => {
+    expect(hasAccounts(`"users"\n{\n}\n`)).toBe(false);
+    expect(hasAccounts("")).toBe(false);
+    expect(hasAccounts(undefined)).toBe(false);
+  });
+});
+
+describe("what a taskkill of steam.exe answered", () => {
+  it("counts as done when Steam was closed", () => {
+    expect(killed(0, 'SUCCESS: The process "steam.exe" with PID 4242 has been terminated.')).toBe(true);
+  });
+
+  it("counts as done when there was nothing to close", () => {
+    expect(killed(128, 'ERROR: The process "steam.exe" not found.')).toBe(true);
+    expect(killed(255, "ERROR: The process with PID 4242 could not be terminated.\r\nReason: There is no running instance of the task.")).toBe(true);
+  });
+
+  it("does not when Windows would not close it", () => {
+    expect(killed(1, "ERROR: Access is denied.")).toBe(false);
+    expect(killed(255, "Reason: The operation attempted is not supported.")).toBe(false);
+  });
+});
+
 describe("signing the buyer out of Steam", () => {
-  it("closes Steam first, then removes every remembered login", async () => {
+  it("does nothing at all when nobody is signed in", async () => {
+    const system = nobodySignedIn();
+    await signOut(system).run();
+
+    expect(system.log).toEqual([]);
+    expect(system.running).toBe(true);
+    expect(system.waited).toBe(0);
+  });
+
+  it("does nothing on a machine where Steam never ran", async () => {
+    const system = new FakeSystem();
+    system.files.clear();
+    system.registry.clear();
+    await signOut(system).run();
+    expect(system.log).toEqual([]);
+  });
+
+  it.each([
+    ["an account in Steam's list", (system: FakeSystem) => system.files.set(`${STEAM}\\config\\loginusers.vdf`, `"users" { "7656" { "AccountName" "b" } }`)],
+    ["an account Steam signs in by itself", (system: FakeSystem) => system.registry.set(`${KEY}\\AutoLoginUser`, "earlier_buyer")],
+    ["a remembered password", (system: FakeSystem) => system.registry.set(`${KEY}\\RememberPassword`, "0x1")],
+  ])("signs out when there is %s", async (_what, leave) => {
+    const system = nobodySignedIn();
+    leave(system);
+    await signOut(system).run();
+
+    expect(system.running).toBe(false);
+    expect(await signOut(system).signedIn()).toBe(false);
+  });
+
+  it("holds Steam's restart, lets Steam close by itself, then removes every remembered login", async () => {
     const system = new FakeSystem();
     await signOut(system).run();
 
-    expect(system.log[0]).toBe("stop");
-    expect(system.steamRunning).toBe(false);
+    expect(system.log[0]).toBe(`write ${PAUSE}`);
+    expect(system.log).not.toContain("kill");
     expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(false);
     expect(system.files.has(`${PROFILE}\\AppData\\Local\\Steam\\local.vdf`)).toBe(false);
     expect(system.files.has(`${PROFILE}\\AppData\\Local\\Steam\\htmlcache\\Cookies`)).toBe(false);
     const config = system.files.get(`${STEAM}\\config\\config.vdf`)!;
     expect(config).not.toMatch(/ConnectCache|Accounts|earlier_buyer|4f2a91c01/);
     expect(config).toContain("MusicVolume");
-    expect(system.registry.get(`HKU\\${SID}\\Software\\Valve\\Steam\\AutoLoginUser`)).toBe("");
-    expect(system.registry.get(`HKU\\${SID}\\Software\\Valve\\Steam\\RememberPassword`)).toBe("0");
+    expect(system.registry.get(`${KEY}\\AutoLoginUser`)).toBe("");
+    expect(system.registry.get(`${KEY}\\RememberPassword`)).toBe("0");
+    // Last of all Steam may start again, at its sign-in screen.
+    expect(system.log.at(-1)).toBe(`remove ${PAUSE}`);
+    expect(system.files.has(PAUSE)).toBe(false);
   });
 
-  it("removes the logins before the slow parts, and closes Steam once more at the end", async () => {
-    // On a Steam-only machine the account's shell starts Steam again three
-    // seconds after it is closed. Whatever a Steam that came up meanwhile
-    // read, the one buyers meet started after everything was gone.
+  it("closes a Steam that does not close by itself, after fifteen seconds", async () => {
     const system = new FakeSystem();
+    system.obeysPause = false;
     await signOut(system).run();
-    const at = (step: string) => system.log.findIndex((line) => line.startsWith(step));
-    const cookies = at(`remove ${PROFILE}\\AppData\\Local\\Steam\\htmlcache`);
-    for (const quick of ["registry AutoLoginUser", "registry RememberPassword", `remove ${STEAM}\\config\\loginusers.vdf`, `remove ${PROFILE}\\AppData\\Local\\Steam\\local.vdf`]) {
-      expect(at(quick)).toBeGreaterThan(0);
-      expect(at(quick)).toBeLessThan(cookies);
-    }
-    expect(system.log.at(-1)).toBe("stop");
-    expect(system.log.filter((line) => line === "stop")).toHaveLength(2);
+
+    expect(system.log.filter((line) => line === "kill")).toHaveLength(1);
+    expect(system.waited).toBeGreaterThanOrEqual(15_000);
+    expect(system.waited).toBeLessThan(17_000);
+    expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(false);
   });
 
-  it("fails when Steam could not be closed again at the end", async () => {
+  it("goes on when the kill reports a failure but Steam is gone", async () => {
     const system = new FakeSystem();
-    let stops = 0;
-    const stop = system.stopSteam.bind(system);
-    system.stopSteam = async () => {
-      if (++stops === 2) throw new Error("taskkill answered 5");
-      await stop();
-    };
-    await expect(signOut(system).run()).rejects.toThrow(/Steam sign-out.*taskkill answered 5/);
+    system.obeysPause = false;
+    system.kill = "errors-but-gone";
+    await signOut(system).run();
+
+    expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(false);
+    expect(system.files.has(PAUSE)).toBe(false);
+  });
+
+  it("removes nothing while Steam still runs: it would write its logins back", async () => {
+    const system = new FakeSystem();
+    system.obeysPause = false;
+    system.kill = "fails";
+
+    await expect(signOut(system).run()).rejects.toThrow(/^Steam sign-out: Steam is still running$/);
+    expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(true);
+    expect(system.registry.get(`${KEY}\\AutoLoginUser`)).toBe("earlier_buyer");
+    // Steam is not held closed for good.
+    expect(system.files.has(PAUSE)).toBe(false);
+  });
+
+  it("signs out all the same when the restart could not be held", async () => {
+    const system = new FakeSystem();
+    system.failing.add(`write ${PAUSE}`);
+    system.obeysPause = false;
+    await signOut(system).run();
+    expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(false);
   });
 
   it("leaves the installed games alone", async () => {
@@ -167,23 +273,8 @@ describe("signing the buyer out of Steam", () => {
 
     await expect(signOut(system).run()).rejects.toThrow(/Steam sign-out.*loginusers\.vdf failed/);
     expect(system.files.has(`${PROFILE}\\AppData\\Local\\Steam\\local.vdf`)).toBe(false);
-    expect(system.registry.get(`HKU\\${SID}\\Software\\Valve\\Steam\\AutoLoginUser`)).toBe("");
-  });
-
-  it("removes nothing while Steam could not be closed: it would write its logins back", async () => {
-    const system = new FakeSystem();
-    system.failing.add("stop");
-
-    await expect(signOut(system).run()).rejects.toThrow(/stop failed/);
-    expect(system.log).toEqual(["stop"]);
-    expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(true);
-  });
-
-  it("is fine on a machine where Steam never ran", async () => {
-    const system = new FakeSystem();
-    system.files.clear();
-    await signOut(system).run();
-    expect(system.log.filter((line) => line.startsWith("write"))).toEqual([]);
+    expect(system.registry.get(`${KEY}\\AutoLoginUser`)).toBe("");
+    expect(system.files.has(PAUSE)).toBe(false);
   });
 });
 
@@ -203,17 +294,18 @@ describe("a session's end on a Steam-only machine", () => {
     await access.close(LOCK);
 
     expect(inner.asked.at(-1)).toBe(`close ${LOCK.slice(0, 8)}`);
-    expect(system.steamRunning).toBe(false);
+    expect(system.running).toBe(false);
     expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(false);
   });
 
   it("is not over while the sign-out has not worked, so that no next buyer is let in", async () => {
     const { system, access } = setup();
     await access.invite({ session: LOCK, minutes: 30 });
-    system.failing.add("stop");
+    system.obeysPause = false;
+    system.kill = "fails";
     await expect(access.close(LOCK)).rejects.toThrow(/Steam sign-out/);
 
-    system.failing.clear();
+    system.kill = "works";
     await access.close(LOCK);
     expect(system.files.has(`${STEAM}\\config\\loginusers.vdf`)).toBe(false);
   });
@@ -234,12 +326,12 @@ describe("a session's end on a Steam-only machine", () => {
     await access.close(LOCK);
 
     expect(system.log).toEqual([]);
-    expect(system.steamRunning).toBe(true);
+    expect(system.running).toBe(true);
   });
 
   it("signs out a session let in before a restart", async () => {
     const { system, access } = setup();
     await access.close(LOCK);
-    expect(system.steamRunning).toBe(false);
+    expect(system.running).toBe(false);
   });
 });

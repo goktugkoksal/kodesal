@@ -1,5 +1,6 @@
 import type { AccessMode } from "./access.js";
 import { DEFAULT_TIMING, type Timing } from "./session.js";
+import { STEAM_PAUSE_FILE } from "./steamlogin.js";
 
 // The agent's own settings, from agent/.env.local. The key (AGENT_MNEMONIC), the
 // chain provider (DEMETER_API_KEY) and the network (../.env) are read by the
@@ -14,9 +15,10 @@ export type AgentSettings = {
   /**
    * A machine whose streamed account has nothing but Steam: buyers get the
    * "Steam Big Picture" app when there is one, and are signed out of Steam
-   * when their session ends. Names the account that plays.
+   * when their session ends. Names the account that plays, and the file that
+   * has that account's shell keep Steam closed while it is there.
    */
-  steamOnly: { userSid: string; profileDir: string } | undefined;
+  steamOnly: { userSid: string; profileDir: string; pauseFile: string } | undefined;
   moonlightWeb: { url: string; app: string | undefined; host: string | undefined; publicUrl: string | undefined };
   /**
    * For "browser": how the display's mode is changed to suit a buyer's
@@ -111,7 +113,7 @@ export function agentSettings(env: Env = process.env): SettingsResult {
   const settings: AgentSettings = {
     backendUrl,
     display: displayTask !== "" && displayDir !== "" && !moonlight ? { task: displayTask, dir: displayDir } : undefined,
-    steamOnly: steamOnly ? { userSid, profileDir } : undefined,
+    steamOnly: steamOnly ? { userSid, profileDir, pauseFile: env.STEAM_PAUSE?.trim() || STEAM_PAUSE_FILE } : undefined,
     buyerAccess: moonlight ? "moonlight" : "browser",
     moonlightWeb: {
       url: ownMachine("MOONLIGHTWEB_URL", "https://localhost"),

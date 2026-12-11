@@ -597,6 +597,67 @@ describe("playing in the browser", () => {
     expect(invites()).toHaveLength(1);
   });
 
+  it("gives the session up when the invitation still cannot be made after ninety seconds", async () => {
+    access.inviteFails = true;
+    await agent.tick();
+    world.now += 60_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+
+    world.now += 31_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "machine-problem"]);
+    expect(world.reports.at(-1)!.detail).toBe("the machine could not get ready for the stream");
+    expect(access.asked.at(-1)).toBe("close 5b5b5b5b");
+    expect(world.log.at(-1)).toMatch(/^5b5b5b5b: gave the session up after 91 s/);
+
+    // Given up for good, even when the machine works again; the buyer ends it.
+    access.inviteFails = false;
+    access.asked = [];
+    world.now += 10_000;
+    await agent.tick();
+    expect(access.asked).toEqual([]);
+    expect(world.kinds()).toEqual(["accepted", "machine-problem"]);
+  });
+
+  it("closes a session it gave up when the buyer ends it, and claims nothing", async () => {
+    access.inviteFails = true;
+    await agent.tick();
+    world.now += 91_000;
+    await agent.tick();
+    world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "machine-problem", "ended"]);
+    expect(access.asked).not.toContain("claim");
+  });
+
+  it("gives the session up when the last buyer still cannot be shut out after ninety seconds", async () => {
+    agent = new Agent({ ...world.deps(), cleanStart: true });
+    access.closeFails = true;
+    await agent.tick();
+    world.now += 91_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "machine-problem"]);
+    expect(invites()).toHaveLength(0);
+  });
+
+  it("writes one line for each try that fails", async () => {
+    access.inviteFails = true;
+    await agent.tick();
+    const before = world.log.length;
+    world.now += 17_000;
+    await agent.tick();
+    expect(world.log.length - before).toBe(1);
+    expect(world.log.at(-1)).not.toMatch(/\n/);
+  });
+
+  it("does not give up a session whose invitation was made, however long the buyer takes", async () => {
+    await agent.tick();
+    world.now += 200_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "invite"]);
+  });
+
   it("makes none for an escrow it refused", async () => {
     world.escrows = [escrow(LOCK, { lovelace: 1n })];
     world.open();

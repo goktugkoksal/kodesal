@@ -17,7 +17,9 @@ import { sessionEnd, trustedReceipt, type SignedReceipt, type Timing } from "./s
 //   new escrow     check it; accept it (or refuse it, saying why)
 //   accepted       let the buyer in: make their invitation to play in the
 //                  browser and watch for them to join, or hand the PIN their
-//                  Moonlight shows to Sunshine; report the outcome
+//                  Moonlight shows to Sunshine; report the outcome. A machine
+//                  that cannot get ready for ninety seconds gives the session
+//                  up and says so, so that the buyer is not left waiting
 //   session over   shut the buyer out, then claim with the latest receipt
 //
 // It keeps next to nothing in memory. What it has done is read back from its
@@ -61,6 +63,8 @@ const PIN_MAX_AGE_MS = 4 * 60_000;
 const CLAIM_RETRY_MS = 4 * 60_000;
 /** How long an invitation waits for the buyer's page to tell its screen, from the acceptance. */
 const SCREEN_WAIT_MS = 20_000;
+/** How long the machine may fail to get ready for a buyer before their session is given up. */
+const READY_WAIT_MS = 90_000;
 /** What the closing at the agent's start is filed under, in place of a session. */
 const START = "at-start";
 /** No claim is built this close to the deadline: it could not land in time. */
@@ -68,10 +72,16 @@ const DEADLINE_MARGIN_MS = 2 * 60_000;
 
 type Subject = { escrow: Escrow; view: AgentView | undefined };
 
+/** The last buyer is not shut out yet, so the next one cannot be let in. */
+class NotReady extends Error {}
+
 const has = (view: AgentView | undefined, kind: AgentReportKind) =>
   view?.events.some((event) => event.kind === kind) ?? false;
 
 const short = (lockTxHash: string) => lockTxHash.slice(0, 8);
+
+/** Why something failed, as one short line for the log. */
+const reason = (error: unknown) => ((error as Error).message ?? "").split(/\r?\n/)[0]!.slice(0, 160);
 
 export class Agent {
   /** Escrows there is nothing more to do for, so they are not looked at again. */
@@ -121,7 +131,7 @@ export class Agent {
       try {
         if (await this.advance(subject, serving)) serving = subject.escrow.lockTxHash;
       } catch (error) {
-        log(`${short(subject.escrow.lockTxHash)}: ${(error as Error).message}`);
+        log(`${short(subject.escrow.lockTxHash)}: ${reason(error)}`);
         // Whatever failed, a session that was running still holds the machine.
         if (has(subject.view, "accepted") && !has(subject.view, "ended")) {
           serving ??= subject.escrow.lockTxHash;
@@ -198,13 +208,28 @@ export class Agent {
         now,
       );
       if (why === undefined) {
-        // Nobody new is let in while the last buyer is not shut out: closing
-        // late would otherwise hit the one who came after.
-        if (!(await this.settleOwed())) return true;
-        if (this.deps.access.mode === "moonlight") {
-          await this.pairIfAsked(lockTxHash, datum.sessionVk, view);
-        } else {
-          await this.admit(lockTxHash, datum, view);
+        // Given up: the session keeps the machine until the buyer ends it.
+        if (has(view, "machine-problem")) return true;
+        const browser = this.deps.access.mode !== "moonlight";
+        try {
+          // Nobody new is let in while the last buyer is not shut out: closing
+          // late would otherwise hit the one who came after.
+          if (!(await this.settleOwed())) throw new NotReady();
+          if (browser) {
+            await this.admit(lockTxHash, datum, view);
+          } else {
+            await this.pairIfAsked(lockTxHash, datum.sessionVk, view);
+          }
+        } catch (error) {
+          // The buyer was shown their way in: what fails now is not the wait they see.
+          const waited = now - (at("accepted") ?? now);
+          if (has(view, browser ? "invite" : "paired") || waited < READY_WAIT_MS) {
+            if (error instanceof NotReady) return true;
+            throw error;
+          }
+          await this.close(lockTxHash);
+          await this.report(lockTxHash, "machine-problem", "the machine could not get ready for the stream", now);
+          log(`${id}: gave the session up after ${Math.round(waited / 1000)} s: the machine could not get ready for the stream`);
         }
         return true;
       }
@@ -310,8 +335,8 @@ export class Agent {
       this.cleanupOwed.add(lockTxHash);
       this.deps.log(
         lockTxHash === START
-          ? `Start: the machine could not be closed to earlier buyers, will try again: ${(error as Error).message}`
-          : `${id}: could not revoke the buyer's access, will try again: ${(error as Error).message}`,
+          ? `Start: the machine could not be closed to earlier buyers, will try again: ${reason(error)}`
+          : `${id}: could not revoke the buyer's access, will try again: ${reason(error)}`,
       );
     }
   }

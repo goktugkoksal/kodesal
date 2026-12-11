@@ -163,6 +163,9 @@ export function verifyInviteRequest(
  *   paired          the buyer is in: Sunshine took their PIN, or their
  *                   browser joined the stream
  *   pairing-failed  it did not; detail: why
+ *   machine-problem the machine could not get ready for the buyer and has given
+ *                   the session up; detail: why. The session stays open for
+ *                   the buyer to end
  *   ended           the agent closed the session; detail: why
  *   claimed         the claim is submitted; detail: its transaction hash
  */
@@ -172,6 +175,7 @@ export const AGENT_REPORT_KINDS = [
   "invite",
   "paired",
   "pairing-failed",
+  "machine-problem",
   "ended",
   "claimed",
 ] as const;

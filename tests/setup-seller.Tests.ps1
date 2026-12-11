@@ -81,13 +81,51 @@ Describe 'the script the background task runs' {
 }
 
 Describe 'a Steam-only account' {
+    BeforeAll {
+        $script:ShellText = Get-SteamShellScript -SteamExe 'C:\Program Files (x86)\Steam\steam.exe' `
+            -PauseFile 'C:\ProgramData\kodesal-steam\pause'
+    }
     It 'gets Steam Big Picture as its shell, started again whenever it exits' {
-        $text = Get-SteamShellScript -SteamExe 'C:\Program Files (x86)\Steam\steam.exe'
-        $text | Should -Match 'Do\r\n'
-        $text | Should -Match 'Loop\r\n$'
-        $text | Should -BeLike '*shell.Run """C:\Program Files (x86)\Steam\steam.exe"" -bigpicture", 1, True*'
+        $ShellText | Should -Match 'Do\r\n'
+        $ShellText | Should -Match 'Loop\r\n$'
+        $ShellText | Should -BeLike '*steam = """C:\Program Files (x86)\Steam\steam.exe"""*'
+        $ShellText | Should -BeLike '*shell.Exec(steam & " -bigpicture")*'
         Get-SteamShellCommand -ScriptPath 'C:\Program Files\Kodesal\steam-shell.vbs' |
             Should -BeExactly 'wscript.exe "C:\Program Files\Kodesal\steam-shell.vbs"'
+    }
+    It 'has Steam close itself, and stay closed, while the pause file is there' {
+        $ShellText | Should -BeLike '*pause = "C:\ProgramData\kodesal-steam\pause"*'
+        $ShellText | Should -BeLike '*files.FileExists(pause)*'
+        $ShellText | Should -BeLike '*shell.Run steam & " -shutdown", 0, False*'
+        # Steam is started in one place only, and that place is not reached while paused.
+        ([regex]::Matches($ShellText, '-bigpicture')).Count | Should -Be 1
+        $ShellText.IndexOf('If paused Then') | Should -BeLessThan $ShellText.IndexOf('-bigpicture')
+    }
+    It 'does not stay paused by a file an agent left behind' {
+        $ShellText | Should -BeLike '*DateLastModified, Now) < 120*'
+    }
+    It 'never kills a process itself' {
+        $ShellText | Should -Not -Match 'taskkill|Terminate'
+    }
+    It 'is VBScript that Windows can read' -Skip:($null -eq (Get-Command 'cscript.exe' -ErrorAction SilentlyContinue)) {
+        # Compiled as the body of a procedure that is never called: a mistake
+        # in the script fails here, and nothing of it runs.
+        $shellFile = Join-Path $TestDrive 'steam-shell.vbs'
+        $probeFile = Join-Path $TestDrive 'probe.vbs'
+        [IO.File]::WriteAllText($shellFile, $ShellText, (New-Object Text.ASCIIEncoding))
+        $probe = @(
+            'Set files = CreateObject("Scripting.FileSystemObject")',
+            'text = files.OpenTextFile(WScript.Arguments(0)).ReadAll',
+            'On Error Resume Next',
+            'ExecuteGlobal "Sub Probe()" & vbCrLf & text & vbCrLf & "End Sub"',
+            'If Err.Number <> 0 Then',
+            '    WScript.Echo Err.Description',
+            '    WScript.Quit 1',
+            'End If'
+        )
+        [IO.File]::WriteAllText($probeFile, ($probe -join "`r`n"), (New-Object Text.ASCIIEncoding))
+        $said = & cscript.exe //nologo $probeFile $shellFile
+        $LASTEXITCODE | Should -Be 0 -Because "$said"
     }
     It 'loses Task Manager, the Run dialog, the command prompt and the registry editor' {
         $values = Get-KioskPolicyValues
@@ -133,6 +171,19 @@ Describe 'the task that sets the display''s mode' {
         $values['STREAM_USER_SID'] | Should -BeExactly 'S-1-5-21-1-2-3-1001'
         $values['STREAM_USER_PROFILE'] | Should -BeExactly 'C:\Users\player'
         $values['DISPLAY_TASK'] | Should -BeExactly 'Kodesal Display Mode'
+    }
+    It 'comes with the place of the Steam pause file on a Steam-only machine, and not elsewhere' {
+        $values = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $true `
+            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display' `
+            -SteamPauseFile 'C:\ProgramData\kodesal-steam\pause'
+        $values['STEAM_PAUSE'] | Should -BeExactly 'C:\ProgramData\kodesal-steam\pause'
+        $plain = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $false `
+            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display' `
+            -SteamPauseFile 'C:\ProgramData\kodesal-steam\pause'
+        $plain.ContainsKey('STEAM_PAUSE') | Should -BeFalse
+    }
+    It 'keeps the Steam pause file where the account that plays can read, which the log folder is not' {
+        $SteamPauseDir | Should -Not -BeLike "$DataDir\*"
     }
     It 'does not keep its folder where only administrators read' {
         $DisplayDir | Should -Not -BeLike "$DataDir\*"

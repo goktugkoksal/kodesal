@@ -247,7 +247,7 @@ describe("an agent's reports", () => {
     expect(getSession(db, LOCK)).toMatchObject({ status: "ended", endedAt: NOW + 70_000 });
   });
 
-  it.each(["accepted", "paired", "pairing-failed", "claimed"] as const)(
+  it.each(["accepted", "paired", "pairing-failed", "machine-problem", "claimed"] as const)(
     "leave the session running when the agent says %s",
     async (kind) => {
       await deliver(report(kind));
@@ -314,6 +314,31 @@ describe("a station with a running session", () => {
   it("is free again once the rented time is over, even if nobody ended it", () => {
     expect(getListing(db, "t4", NOW + 60 * 60_000 - 1)?.inUse).toBe(true);
     expect(getListing(db, "t4", NOW + 60 * 60_000)?.inUse).toBe(false);
+  });
+});
+
+describe("a machine that could not get ready", () => {
+  const invite = { url: "https://100.64.0.9:8443/p/s3cr3t-t0k3n-s3cr3t-t0k3n", pin: "493027" };
+  const ask = (at: number) => ({ at, signature: signInviteRequest(key.secretKey, LOCK, at) });
+
+  it("is shown to the buyer, and takes back an invite made before", async () => {
+    await deliver(report("invite", JSON.stringify(invite), NOW + 1_000));
+    await deliver(report("machine-problem", "the machine could not get ready for the stream", NOW + 95_000));
+
+    expect(sessionAnswer(db, LOCK, NOW + 96_000)?.events.at(-1)).toEqual({
+      kind: "machine-problem",
+      detail: "the machine could not get ready for the stream",
+      at: NOW + 95_000,
+    });
+    expect(() => readInvite(db, LOCK, ask(NOW + 96_000), NOW + 96_000)).toThrow(/no invite/);
+  });
+
+  it("is not taken from somebody who does not hold the listing's claim key", async () => {
+    const forged = report("machine-problem", "x", NOW + 95_000);
+    await expect(addAgentReport(db, LOCK, { ...forged, signature: { key: "00", signature: "00" } }, NOW + 95_000, async () => false)).rejects.toThrow(
+      /not signed with the claim key/,
+    );
+    expect(sessionAnswer(db, LOCK, NOW + 96_000)?.events).toEqual([]);
   });
 });
 

@@ -136,6 +136,11 @@ $DisplayScript = Join-Path $AgentDir 'display-mode.ps1'
 # Readable by the account that plays, which the log folder is not.
 $KioskDir = Join-Path $env:ProgramFiles 'Kodesal'
 $SteamShell = Join-Path $KioskDir 'steam-shell.vbs'
+# While the agent signs a buyer out of Steam it keeps a file here, and the
+# shell script keeps Steam closed for as long. The account that plays can
+# read the folder and not write it.
+$SteamPauseDir = Join-Path $env:ProgramData 'kodesal-steam'
+$SteamPause = Join-Path $SteamPauseDir 'pause'
 $AdministratorsSid = 'S-1-5-32-544'
 
 $TailscaleRange = '100.64.0.0/10'
@@ -177,17 +182,55 @@ function Get-AutoLogonValues {
 }
 
 function Get-SteamShellScript {
-    param([Parameter(Mandatory = $true)][string]$SteamExe)
+    param(
+        [Parameter(Mandatory = $true)][string]$SteamExe,
+        [Parameter(Mandatory = $true)][string]$PauseFile
+    )
     # The account's shell in place of Explorer: Steam in Big Picture, started
     # again whenever it exits. VBScript, run by wscript.exe, because it shows
     # no window and is not one of the programs the account is denied.
+    #
+    # While the pause file is there, Steam is asked once to close itself
+    # (which only works from this account's own session) and is not started.
+    # The agent puts the file there to sign a buyer out and takes it away
+    # when that is done. A pause file older than two minutes is one an agent
+    # left behind when it was stopped, and does not count.
     $quoted = $SteamExe.Replace('"', '')
+    $pause = $PauseFile.Replace('"', '')
     $lines = @(
         "' Virtual Internet Cafe: Steam Big Picture as this account's shell.",
         'Set shell = CreateObject("WScript.Shell")',
+        'Set files = CreateObject("Scripting.FileSystemObject")',
+        "steam = `"`"`"$quoted`"`"`"",
+        "pause = `"$pause`"",
+        'Set running = Nothing',
+        'asked = False',
+        'waited = True',
         'Do',
-        "    shell.Run `"`"`"$quoted`"`" -bigpicture`", 1, True",
-        '    WScript.Sleep 3000',
+        '    paused = False',
+        '    If files.FileExists(pause) Then',
+        '        On Error Resume Next',
+        '        paused = (DateDiff("s", files.GetFile(pause).DateLastModified, Now) < 120)',
+        '        On Error GoTo 0',
+        '    End If',
+        '    alive = False',
+        '    If Not (running Is Nothing) Then alive = (running.Status = 0)',
+        '    If paused Then',
+        '        If Not asked Then shell.Run steam & " -shutdown", 0, False',
+        '        asked = True',
+        '        WScript.Sleep 500',
+        '    ElseIf alive Then',
+        '        asked = False',
+        '        WScript.Sleep 500',
+        '    ElseIf Not waited Then',
+        '        asked = False',
+        '        waited = True',
+        '        WScript.Sleep 3000',
+        '    Else',
+        '        asked = False',
+        '        waited = False',
+        '        Set running = shell.Exec(steam & " -bigpicture")',
+        '    End If',
         'Loop'
     )
     return ($lines -join "`r`n") + "`r`n"
@@ -275,7 +318,8 @@ function Get-AgentEnvironment {
         [System.Collections.IDictionary]$Stream,
         [bool]$Kiosk,
         [string]$DisplayTaskName,
-        [string]$DisplayExchange
+        [string]$DisplayExchange,
+        [string]$SteamPauseFile
     )
     # The settings this script owns, handed to the agent as environment
     # variables. None of them is a secret.
@@ -287,6 +331,7 @@ function Get-AgentEnvironment {
         $values['STEAM_ONLY'] = '1'
         $values['STREAM_USER_SID'] = $Stream.Sid
         $values['STREAM_USER_PROFILE'] = $Stream.Profile
+        if (-not [string]::IsNullOrWhiteSpace($SteamPauseFile)) { $values['STEAM_PAUSE'] = $SteamPauseFile }
     }
     return $values
 }
@@ -693,7 +738,7 @@ function Step-AgentService {
     $nodeExe = 'node.exe'
     if ($null -ne $nodeCommand) { $nodeExe = $nodeCommand.Source }
     $agentEnvironment = Get-AgentEnvironment -Stream $script:Stream -Kiosk $script:Kiosk `
-        -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir
+        -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir -SteamPauseFile $SteamPause
     $runner = Get-AgentRunnerContent -NodeExe $nodeExe -AgentDirectory $AgentDir -LogFile $AgentLog -Environment $agentEnvironment
 
     Invoke-Step -Name 'Agent start script' -Done {
@@ -945,13 +990,25 @@ function Step-Kiosk {
         Write-Log '      Steam is not installed yet; the Steam-only settings follow once it is.'
         return
     }
-    $shellScript = Get-SteamShellScript -SteamExe $steamExe
+    $shellScript = Get-SteamShellScript -SteamExe $steamExe -PauseFile $SteamPause
+
+    Invoke-Step -Name 'Folder for the Steam pause file' -Done {
+        if (-not (Test-Path $SteamPauseDir)) { return $false }
+        return (Get-Acl -Path $SteamPauseDir).AreAccessRulesProtected
+    } -Plan "create $SteamPauseDir: SYSTEM and Administrators in full, everybody else only to read" -Do {
+        [void](New-Item -ItemType Directory -Path $SteamPauseDir -Force)
+        [void](Invoke-Tool -Exe 'icacls.exe' -Arguments @($SteamPauseDir, '/inheritance:r', '/grant:r',
+                '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX'))
+    }
 
     Invoke-Step -Name 'Steam shell script' -Done {
         (Test-Path $SteamShell) -and ([IO.File]::ReadAllText($SteamShell) -eq $shellScript)
-    } -Plan "write $SteamShell" -Do {
+    } -Plan "write $SteamShell (the account runs the new one from its next logon)" -Do {
+        $changed = Test-Path $SteamShell
         [void](New-Item -ItemType Directory -Path $KioskDir -Force)
         [IO.File]::WriteAllText($SteamShell, $shellScript, (New-Object Text.ASCIIEncoding))
+        # The script that runs now was read when the account logged on.
+        if ($changed) { $script:RebootNeeded = $true }
     }
 
     Invoke-Step -Name "Steam Big Picture in place of the desktop for $($stream.User)" -Done {
@@ -986,7 +1043,7 @@ function Step-Finish {
     Write-Log '[end] The agent''s own check:'
     # As the background task has them, so that the check tries the display task too.
     $agentEnvironment = Get-AgentEnvironment -Stream $script:Stream -Kiosk $script:Kiosk `
-        -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir
+        -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir -SteamPauseFile $SteamPause
     foreach ($name in $agentEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $agentEnvironment[$name], 'Process') }
     $code = Invoke-Tool -Exe 'npm.cmd' -Arguments @('run', '--silent', 'start', 'check') -WorkDir $AgentDir -ShowOutput
     if ($code -ne 0) { Add-Warning 'The agent''s check reports a problem (see the lines marked FAILED above).' }

@@ -67,8 +67,23 @@ describe("the agent's settings", () => {
     });
     expect(result).toMatchObject({
       ok: true,
-      settings: { steamOnly: { userSid: "S-1-5-21-111-222-333-1001", profileDir: "C:\\Users\\player" } },
+      settings: {
+        steamOnly: {
+          userSid: "S-1-5-21-111-222-333-1001",
+          profileDir: "C:\\Users\\player",
+          pauseFile: "C:\\ProgramData\\kodesal-steam\\pause",
+        },
+      },
     });
+    expect(
+      agentSettings({
+        ...complete,
+        STEAM_ONLY: "1",
+        STREAM_USER_SID: "S-1-5-21-111-222-333-1001",
+        STREAM_USER_PROFILE: "C:\\Users\\player",
+        STEAM_PAUSE: "D:\\cafe\\pause",
+      }),
+    ).toMatchObject({ settings: { steamOnly: { pauseFile: "D:\\cafe\\pause" } } });
   });
 
   it("refuse a Steam-only machine that does not say whose Steam to sign out", () => {
