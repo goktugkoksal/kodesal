@@ -9,6 +9,11 @@ export type Db = Database.Database;
 // A session is keyed by its lock transaction: with the output index that is
 // the escrow reference every receipt is signed over.
 const SCHEMA = `
+  -- A machine for rent. What it is comes from its agent (signed with the
+  -- claim key), what it costs and who is paid from its seller (signed with
+  -- the wallet of "seller"). Until a seller is bound (bound_at) it is not
+  -- offered. onboard_hash and bind_token belong to the one-time link that
+  -- binds the seller and are never part of an answer to the public.
   CREATE TABLE IF NOT EXISTS listings (
     id               TEXT PRIMARY KEY,
     title            TEXT NOT NULL,
@@ -24,7 +29,6 @@ const SCHEMA = `
     max_minutes      INTEGER NOT NULL,
     seller           TEXT NOT NULL,
     claim_key        TEXT NOT NULL,
-    online           INTEGER NOT NULL,
     description      TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS sessions (
@@ -85,5 +89,36 @@ export function openDb(path: string): Db {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Columns added to listings since the first version, in order. */
+const LISTING_COLUMNS: [name: string, type: string][] = [
+  ["steam", "TEXT NOT NULL DEFAULT '[]'"],
+  ["agent_address", "TEXT"],
+  ["agent_lovelace", "INTEGER"],
+  ["described_at", "INTEGER"],
+  ["heartbeat_at", "INTEGER"],
+  ["last_seen_at", "INTEGER"],
+  ["onboard_hash", "TEXT"],
+  ["bind_token", "TEXT"],
+  ["bound_at", "INTEGER"],
+  ["terms_at", "INTEGER"],
+  ["open_from", "INTEGER NOT NULL DEFAULT 0"],
+  ["open_to", "INTEGER NOT NULL DEFAULT 0"],
+];
+
+/**
+ * Bring a database of an earlier version up to date. Listings used to be
+ * written by hand with a fixed "online" flag; those stay, without a bound
+ * seller, until their agent and seller claim them.
+ */
+function migrate(db: Db): void {
+  const columns = () => (db.pragma("table_info(listings)") as { name: string }[]).map((column) => column.name);
+  if (columns().includes("online")) db.exec("ALTER TABLE listings DROP COLUMN online");
+  const present = columns();
+  for (const [name, type] of LISTING_COLUMNS) {
+    if (!present.includes(name)) db.exec(`ALTER TABLE listings ADD COLUMN ${name} ${type}`);
+  }
 }

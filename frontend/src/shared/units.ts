@@ -36,6 +36,34 @@ export function shownTime(
   return session.status === "settled" ? Math.min(played, session.minutes * minute) : played;
 }
 
+/**
+ * A minute of the day moved between a local clock and UTC. `offset` is what
+ * JavaScript's getTimezoneOffset() gives: UTC minus local, in minutes.
+ */
+export const toUtcMinute = (localMinute: number, offset: number) => (((localMinute + offset) % 1440) + 1440) % 1440;
+export const toLocalMinute = (utcMinute: number, offset: number) => toUtcMinute(utcMinute, -offset);
+
+/** "HH:MM" as a minute of the day; undefined for anything else. */
+export function minuteOf(time: string): number | undefined {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : undefined;
+}
+
+/** The lovelace per minute of a price in ADA per hour, to the nearest lovelace. */
+export function perMinute(adaPerHour: number): number {
+  return Math.round((adaPerHour * ADA) / 60);
+}
+
+/** A minute of the day (UTC) as HH:MM. */
+export function timeOfDay(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+/** What a listing's status line says: why it cannot be rented, or that it can. */
+export function presence(listing: { online: boolean; open: boolean; inUse: boolean }): string {
+  return !listing.online ? "Offline" : listing.inUse ? "In use" : !listing.open ? "Closed now" : "Online";
+}
+
 export function clock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const two = (n: number) => String(n).padStart(2, "0");

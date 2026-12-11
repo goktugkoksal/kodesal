@@ -1,4 +1,4 @@
-import { BlockfrostProvider, BrowserWallet, type NetworkInput } from "@meshsdk/core";
+import { BlockfrostProvider, BrowserWallet, output, TxBuilder, type NetworkInput } from "@meshsdk/core";
 
 import { EscrowContract } from "./escrow.js";
 
@@ -64,4 +64,39 @@ export function escrowReader(options: {
     wallet: undefined as never,
     settingsPolicyId,
   });
+}
+
+const ADA = 1_000_000n;
+/** The ada-only output an agent keeps as collateral for its claims. */
+const COLLATERAL = 5n * ADA;
+/** The least a funding sends: below it an output is not worth its minimum ADA. */
+export const MIN_FUNDING = 2n * ADA;
+
+/**
+ * How a funding of `lovelace` reaches the agent: as one output, or, when it
+ * is enough for both, as 5 ADA of collateral next to the rest that pays fees
+ * and top-ups. A claim needs a collateral output of its own.
+ */
+export function fundingOutputs(lovelace: bigint): bigint[] {
+  if (lovelace < MIN_FUNDING) throw new Error("Send the agent at least 2 ADA");
+  return lovelace >= COLLATERAL + MIN_FUNDING ? [COLLATERAL, lovelace - COLLATERAL] : [lovelace];
+}
+
+/**
+ * A transaction that sends `lovelace` from the seller's wallet to their
+ * agent. Built, not yet signed: call `sign()` and `submit()` on the result.
+ */
+export function fundAgent(options: {
+  wallet: BrowserWallet;
+  provider: string;
+  network: NetworkInput;
+  agent: string;
+  lovelace: bigint;
+}) {
+  const { wallet, provider, network, agent, lovelace } = options;
+  const builder = new TxBuilder({ network, provider: new BlockfrostProvider(provider) });
+  return builder.build(
+    fundingOutputs(lovelace).map((part) => output({ address: agent, value: { lovelace: part } })),
+    { payer: wallet },
+  );
 }

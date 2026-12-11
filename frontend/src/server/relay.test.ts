@@ -13,7 +13,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { ChainReader } from "./chain";
 import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
-import { getListing, listListings, seedListings } from "./listings";
+import { seedListings } from "./fixtures";
+import { getListing, listListings } from "./listings";
 import { addAgentReport, agentView, readInvite, sessionAnswer, submitPin } from "./relay";
 import { addReceipt, endSession, getSession, refreshSettlement, registerSession } from "./sessions";
 

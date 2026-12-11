@@ -20,9 +20,11 @@ describe("the agent's settings", () => {
         moonlightWeb: { url: "https://localhost", app: "Desktop", host: undefined, publicUrl: undefined },
         sunshine: { url: "https://localhost:47990", user: "cafe", password: "secret" },
         streamHost: "100.64.0.9",
-        seller: undefined,
+        marketUrl: "http://100.64.0.2:3000",
+        listing: { city: undefined, country: undefined, steamDir: undefined },
+        stateFile: ".agent-state.json",
         timing: { intervalMs: 60_000, toleranceMs: 30_000, pairingMs: 300_000 },
-        pollMs: 5_000,
+        pollMs: 15_000,
       },
     });
   });
@@ -31,7 +33,11 @@ describe("the agent's settings", () => {
     const result = agentSettings({
       ...complete,
       SUNSHINE_URL: "https://127.0.0.1:47990",
-      SELLER_ADDRESS: "addr_test1seller",
+      MARKET_URL: "https://cafe.example/",
+      LISTING_CITY: "Izmir",
+      LISTING_COUNTRY: "Türkiye",
+      STEAM_DIR: "E:\\Steam",
+      AGENT_STATE_FILE: "C:\\ProgramData\\kodesal\\state.json",
       RECEIPT_INTERVAL_SECONDS: "10",
       RECEIPT_TOLERANCE_SECONDS: "5",
       PAIRING_TIMEOUT_SECONDS: "120",
@@ -41,11 +47,18 @@ describe("the agent's settings", () => {
       ok: true,
       settings: {
         sunshine: { url: "https://127.0.0.1:47990" },
-        seller: "addr_test1seller",
+        marketUrl: "https://cafe.example",
+        listing: { city: "Izmir", country: "Türkiye", steamDir: "E:\\Steam" },
+        stateFile: "C:\\ProgramData\\kodesal\\state.json",
         timing: { intervalMs: 10_000, toleranceMs: 5_000, pairingMs: 120_000 },
         pollMs: 2_000,
       },
     });
+  });
+
+  it("want a city and a country together", () => {
+    const result = agentSettings({ ...complete, LISTING_CITY: "Izmir" });
+    expect(result).toEqual({ ok: false, problems: ["LISTING_CITY and LISTING_COUNTRY go together: set both or neither"] });
   });
 
   it("name everything that is missing", () => {

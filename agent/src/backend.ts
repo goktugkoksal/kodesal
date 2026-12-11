@@ -1,6 +1,7 @@
 import type { AgentReport, AgentReportKind, AgentSignature } from "kodesal-off-chain";
 
 import type { ListingTerms } from "./checks.js";
+import type { ListingAnswer, SignedNote } from "./listing.js";
 import type { SignedReceipt } from "./session.js";
 
 // The marketplace backend, as the agent uses it: it publishes the listing,
@@ -63,6 +64,17 @@ export class HttpBackend implements Backend {
       report,
     );
     this.fine(status, json);
+  }
+
+  /** Describe the machine: creates or updates the listing of the agent's key. */
+  async describe(note: SignedNote): Promise<ListingAnswer> {
+    const { status, json } = await this.call("/api/agent/listing", note);
+    return this.fine(status, json) as ListingAnswer;
+  }
+
+  async heartbeat(note: SignedNote): Promise<ListingAnswer> {
+    const { status, json } = await this.call("/api/agent/heartbeat", note);
+    return this.fine(status, json) as ListingAnswer;
   }
 
   private fine(status: number, json: Record<string, unknown>): Record<string, unknown> {

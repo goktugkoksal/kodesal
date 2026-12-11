@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { ChainReader, EscrowOnChain } from "./chain";
 import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
-import { seedListings } from "./listings";
+import { seedListings } from "./fixtures";
 import {
   addReceipt,
   endSession as endSessionSigned,

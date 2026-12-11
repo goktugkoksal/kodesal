@@ -83,9 +83,7 @@ export class MoonlightWeb implements BuyerAccess {
 
   /** The host and app buyers are let into; throws when either is missing. */
   async target(): Promise<{ host: Host; app: { id: number; name: string } }> {
-    const host = await this.host();
-    const json = await this.call("GET", `/api/hosts/${encodeURIComponent(host.uuid)}/apps`);
-    const apps = (Array.isArray(json.apps) ? json.apps : []) as { id: number; name: string }[];
+    const { host, apps } = await this.apps();
     const wanted = this.options.app.toLowerCase();
     const app = apps.find((one) => String(one.name).toLowerCase() === wanted);
     if (app === undefined) {
@@ -94,6 +92,13 @@ export class MoonlightWeb implements BuyerAccess {
       );
     }
     return { host, app };
+  }
+
+  /** The host buyers are let onto and every app it offers. */
+  async apps(): Promise<{ host: Host; apps: { id: number; name: string }[] }> {
+    const host = await this.host();
+    const json = await this.call("GET", `/api/hosts/${encodeURIComponent(host.uuid)}/apps`);
+    return { host, apps: (Array.isArray(json.apps) ? json.apps : []) as { id: number; name: string }[] };
   }
 
   async invite(session: { session: string; minutes: number }): Promise<Invite> {

@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { ada, clock, duration, explorerTx, shorten, shownTime } from "./units";
+import {
+  ada,
+  clock,
+  duration,
+  explorerTx,
+  minuteOf,
+  perMinute,
+  presence,
+  shorten,
+  shownTime,
+  timeOfDay,
+  toLocalMinute,
+  toUtcMinute,
+} from "./units";
 
 describe("units", () => {
   it("writes lovelace as ADA with two to six decimals", () => {
@@ -63,5 +76,48 @@ describe("the time a session's clock shows", () => {
   it("is the time played when a settled session ended inside its last billed minute", () => {
     const settled = { ...session, status: "settled", endedAt: 1_000_000 + 170_000, minutes: 3 };
     expect(shownTime(settled, 9_000_000, MINUTE)).toBe(170_000);
+  });
+});
+
+describe("a listing's status line", () => {
+  const station = { online: true, open: true, inUse: false };
+  it("says Online only for a station that can be rented now", () => {
+    expect(presence(station)).toBe("Online");
+    expect(presence({ ...station, online: false })).toBe("Offline");
+    expect(presence({ ...station, inUse: true })).toBe("In use");
+    expect(presence({ ...station, open: false })).toBe("Closed now");
+    expect(presence({ online: false, open: false, inUse: true })).toBe("Offline");
+  });
+
+  it("writes hours as HH:MM", () => {
+    expect(timeOfDay(0)).toBe("00:00");
+    expect(timeOfDay(605)).toBe("10:05");
+    expect(timeOfDay(1439)).toBe("23:59");
+  });
+});
+
+describe("a seller's hours and price", () => {
+  it("move between the seller's clock and UTC, around midnight too", () => {
+    // Istanbul is UTC+3: getTimezoneOffset() is -180.
+    expect(toUtcMinute(18 * 60, -180)).toBe(15 * 60);
+    expect(toUtcMinute(60, -180)).toBe(22 * 60);
+    expect(toLocalMinute(22 * 60, -180)).toBe(60);
+    // New York in winter is UTC-5: 300.
+    expect(toUtcMinute(21 * 60, 300)).toBe(2 * 60);
+    expect(toLocalMinute(toUtcMinute(1234, 300), 300)).toBe(1234);
+  });
+
+  it("read HH:MM, and nothing else", () => {
+    expect(minuteOf("00:00")).toBe(0);
+    expect(minuteOf("18:30")).toBe(1110);
+    expect(minuteOf("24:00")).toBeUndefined();
+    expect(minuteOf("7:5")).toBeUndefined();
+    expect(minuteOf("")).toBeUndefined();
+  });
+
+  it("turn ADA per hour into lovelace per minute", () => {
+    expect(perMinute(12)).toBe(200_000);
+    expect(perMinute(1)).toBe(16_667);
+    expect(perMinute(0.6)).toBe(10_000);
   });
 });

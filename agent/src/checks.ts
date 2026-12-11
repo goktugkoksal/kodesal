@@ -18,7 +18,8 @@ export type Escrow = {
 /** The terms of a listing, as the backend publishes them. */
 export type ListingTerms = {
   id: string;
-  seller: string;
+  /** Null while no seller has signed for the listing. */
+  seller: string | null;
   claimKey: string;
   /** Lovelace. */
   pricePerMinute: number;
@@ -46,6 +47,7 @@ export function checkEscrow(
   own: { claimKey: string; seller: string; at: number },
 ): string | undefined {
   const { datum, lovelace } = escrow;
+  if (own.seller === "") return "this agent has no seller yet";
   if (datum.claimKey !== own.claimKey) return "its claim key is not this agent's key";
   if (listing === undefined || listing.id !== datum.listingId) {
     return `it names a listing the marketplace does not know ("${datum.listingId}")`;

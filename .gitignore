@@ -35,7 +35,10 @@ off-chain/.sessions/
 off-chain/deployments/devnet.json
 
 # Frontend: Next.js build output and generated types, and the backend's
-# SQLite database (listings are re-seeded from frontend/seed/).
+# Which seller an agent serves, and the secret of its onboarding link.
+.agent-state.json
+
+# SQLite database of the marketplace backend.
 frontend/.next/
 frontend/next-env.d.ts
 frontend/tsconfig.tsbuildinfo

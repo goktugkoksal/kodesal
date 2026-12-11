@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { openDb } from "./db";
-import {
-  filterOptions,
-  getListing,
-  listListings,
-  seedListings,
-  type ListingSeed,
-} from "./listings";
+import { seedListings, type ListingSeed } from "./fixtures";
+import { filterOptions, getListing, isOpen, listListings } from "./listings";
 
 const parties = { seller: "addr_test1seller", claimKey: "ab".repeat(28) };
 
@@ -53,7 +48,7 @@ function board() {
 const ids = (listings: { id: string }[]) => listings.map((l) => l.id);
 
 describe("listings", () => {
-  it("seeds each listing with the seller and claim key of the deployment", () => {
+  it("carries who is paid and which agent claims", () => {
     const listing = getListing(board(), "t4");
     expect(listing).toMatchObject({
       id: "t4",
@@ -103,11 +98,25 @@ describe("listings", () => {
     });
   });
 
-  it("re-seeding updates a listing instead of duplicating it", () => {
-    const db = board();
-    seedListings(db, [seed({ pricePerMinute: 150_000 })], parties);
-    expect(getListing(db, "t4")?.pricePerMinute).toBe(150_000);
-    expect(listListings(db, {})).toHaveLength(2);
+  it("is open all day when its hours start and end at the same minute", () => {
+    expect(isOpen(0, 0, Date.UTC(2026, 11, 12, 3, 0))).toBe(true);
+    expect(isOpen(600, 600, Date.UTC(2026, 11, 12, 23, 59))).toBe(true);
+  });
+
+  it("is open from its first minute up to, not including, its last", () => {
+    const at = (hour: number, minute: number) => Date.UTC(2026, 11, 12, hour, minute);
+    expect(isOpen(540, 1020, at(8, 59))).toBe(false);
+    expect(isOpen(540, 1020, at(9, 0))).toBe(true);
+    expect(isOpen(540, 1020, at(16, 59))).toBe(true);
+    expect(isOpen(540, 1020, at(17, 0))).toBe(false);
+  });
+
+  it("can be open across midnight", () => {
+    const at = (hour: number, minute: number) => Date.UTC(2026, 11, 12, hour, minute);
+    expect(isOpen(1320, 120, at(23, 0))).toBe(true);
+    expect(isOpen(1320, 120, at(1, 59))).toBe(true);
+    expect(isOpen(1320, 120, at(2, 0))).toBe(false);
+    expect(isOpen(1320, 120, at(12, 0))).toBe(false);
   });
 
   it("knows no listing under an unknown id", () => {

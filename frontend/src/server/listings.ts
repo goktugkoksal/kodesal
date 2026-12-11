@@ -1,7 +1,9 @@
 import type { Db } from "./db";
 
-/** A machine as its seed file describes it: everything but who gets paid. */
-export type ListingSeed = {
+/** A game installed on the machine, as Steam knows it. */
+export type SteamGame = { appId: number; name: string };
+
+export type Listing = {
   id: string;
   title: string;
   gpu: string;
@@ -11,20 +13,33 @@ export type ListingSeed = {
   os: string;
   city: string;
   country: string;
+  /** The names of the installed games. */
   games: string[];
+  steam: SteamGame[];
   /** Lovelace. */
   pricePerMinute: number;
   /** The longest a single rental may be. */
   maxMinutes: number;
-  online: boolean;
   description: string;
-};
-
-export type Listing = ListingSeed & {
-  /** Where the seller is paid. */
-  seller: string;
+  /** Where the seller is paid; null until a seller has signed for the listing. */
+  seller: string | null;
   /** Payment key hash of the seller's agent: the only key that can claim. */
   claimKey: string;
+  /** The agent's own address, which pays the fees of its claims. */
+  agentAddress: string | null;
+  /** What the agent last said it holds, in lovelace. */
+  agentLovelace: number | null;
+  /** The agent holds too little to be sure of claiming. */
+  lowBalance: boolean;
+  /** When the agent was last heard from, by the server's clock. */
+  lastSeenAt: number | null;
+  /** The agent was heard from in the last 90 seconds. */
+  online: boolean;
+  /** When the machine is for rent: minutes of the day, UTC. Equal: always. */
+  openFrom: number;
+  openTo: number;
+  /** Whether it is for rent at this time of day. */
+  open: boolean;
   /** Somebody's session is running on the machine right now. */
   inUse: boolean;
 };
@@ -39,7 +54,12 @@ export type ListingFilters = {
   game?: string;
 };
 
-type Row = {
+/** An agent that has not been heard from for this long is offline. */
+export const ONLINE_WINDOW_MS = 90_000;
+/** Below this an agent may not be able to pay for a claim. */
+export const LOW_BALANCE_LOVELACE = 5_000_000;
+
+export type ListingRow = {
   id: string;
   title: string;
   gpu: string;
@@ -50,16 +70,34 @@ type Row = {
   city: string;
   country: string;
   games: string;
+  steam: string;
   price_per_minute: number;
   max_minutes: number;
   seller: string;
   claim_key: string;
-  online: number;
   description: string;
+  agent_address: string | null;
+  agent_lovelace: number | null;
+  described_at: number | null;
+  heartbeat_at: number | null;
+  last_seen_at: number | null;
+  onboard_hash: string | null;
+  bind_token: string | null;
+  bound_at: number | null;
+  terms_at: number | null;
+  open_from: number;
+  open_to: number;
   in_use: number;
 };
 
-const fromRow = (row: Row): Listing => ({
+/** Whether `now` falls in the daily hours from..to (minutes of the day, UTC). */
+export function isOpen(openFrom: number, openTo: number, now: number): boolean {
+  if (openFrom === openTo) return true;
+  const minute = Math.floor((((now % 86_400_000) + 86_400_000) % 86_400_000) / 60_000);
+  return openFrom < openTo ? minute >= openFrom && minute < openTo : minute >= openFrom || minute < openTo;
+}
+
+const fromRow = (row: ListingRow, now: number): Listing => ({
   id: row.id,
   title: row.title,
   gpu: row.gpu,
@@ -70,48 +108,22 @@ const fromRow = (row: Row): Listing => ({
   city: row.city,
   country: row.country,
   games: JSON.parse(row.games) as string[],
+  steam: JSON.parse(row.steam) as SteamGame[],
   pricePerMinute: row.price_per_minute,
   maxMinutes: row.max_minutes,
-  online: row.online === 1,
   description: row.description,
-  seller: row.seller,
+  seller: row.bound_at === null ? null : row.seller,
   claimKey: row.claim_key,
+  agentAddress: row.agent_address,
+  agentLovelace: row.agent_lovelace,
+  lowBalance: row.agent_lovelace !== null && row.agent_lovelace < LOW_BALANCE_LOVELACE,
+  lastSeenAt: row.last_seen_at,
+  online: row.last_seen_at !== null && now - row.last_seen_at < ONLINE_WINDOW_MS,
+  openFrom: row.open_from,
+  openTo: row.open_to,
+  open: isOpen(row.open_from, row.open_to, now),
   inUse: row.in_use === 1,
 });
-
-/**
- * Write the seed listings, replacing any with the same id, all owned by the
- * one demo seller of the deployment.
- */
-export function seedListings(
-  db: Db,
-  seeds: ListingSeed[],
-  parties: { seller: string; claimKey: string },
-): void {
-  const upsert = db.prepare(`
-    INSERT INTO listings VALUES (
-      @id, @title, @gpu, @vramGb, @cpu, @ramGb, @os, @city, @country, @games,
-      @pricePerMinute, @maxMinutes, @seller, @claimKey, @online, @description
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      title = excluded.title, gpu = excluded.gpu, vram_gb = excluded.vram_gb,
-      cpu = excluded.cpu, ram_gb = excluded.ram_gb, os = excluded.os,
-      city = excluded.city, country = excluded.country, games = excluded.games,
-      price_per_minute = excluded.price_per_minute, max_minutes = excluded.max_minutes,
-      seller = excluded.seller, claim_key = excluded.claim_key,
-      online = excluded.online, description = excluded.description
-  `);
-  db.transaction(() => {
-    for (const seed of seeds) {
-      upsert.run({
-        ...seed,
-        games: JSON.stringify(seed.games),
-        online: seed.online ? 1 : 0,
-        ...parties,
-      });
-    }
-  })();
-}
 
 // A session holds its machine from registration until it ends, and at most
 // for the minutes it rented, counted from the pairing once there is one: a
@@ -129,9 +141,12 @@ const SELECT_LISTING = `
   FROM listings
 `;
 
-/** The listings that pass every filter that is set, cheapest first. */
+/**
+ * The listings on offer, those with a seller, that pass every filter that is
+ * set; cheapest first.
+ */
 export function listListings(db: Db, filters: ListingFilters, now = Date.now()): Listing[] {
-  const where: string[] = [];
+  const where: string[] = ["bound_at IS NOT NULL"];
   const values: (string | number)[] = [now];
   if (filters.gpu) {
     where.push("gpu = ?");
@@ -150,20 +165,18 @@ export function listListings(db: Db, filters: ListingFilters, now = Date.now()):
     values.push(filters.game);
   }
   const rows = db
-    .prepare(
-      `${SELECT_LISTING} ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
-       ORDER BY price_per_minute, id`,
-    )
-    .all(...values) as Row[];
-  return rows.map(fromRow);
+    .prepare(`${SELECT_LISTING} WHERE ${where.join(" AND ")} ORDER BY price_per_minute, id`)
+    .all(...values) as ListingRow[];
+  return rows.map((row) => fromRow(row, now));
 }
 
+/** One listing, also when it has no seller yet. */
 export function getListing(db: Db, id: string, now = Date.now()): Listing | undefined {
-  const row = db.prepare(`${SELECT_LISTING} WHERE id = ?`).get(now, id) as Row | undefined;
-  return row && fromRow(row);
+  const row = db.prepare(`${SELECT_LISTING} WHERE id = ?`).get(now, id) as ListingRow | undefined;
+  return row && fromRow(row, now);
 }
 
-/** What the filters can be set to: only values some listing has. */
+/** What the filters can be set to: only values some listing on offer has. */
 export function filterOptions(db: Db): {
   gpus: string[];
   locations: string[];
@@ -174,13 +187,14 @@ export function filterOptions(db: Db): {
     (db.prepare(sql).all() as { value: string }[])
       .map((row) => row.value)
       .sort((a, b) => a.localeCompare(b));
+  const offered = "bound_at IS NOT NULL";
   const { maxPrice } = db
-    .prepare("SELECT COALESCE(MAX(price_per_minute), 0) AS maxPrice FROM listings")
+    .prepare(`SELECT COALESCE(MAX(price_per_minute), 0) AS maxPrice FROM listings WHERE ${offered}`)
     .get() as { maxPrice: number };
   return {
-    gpus: column("SELECT DISTINCT gpu AS value FROM listings"),
-    locations: column("SELECT DISTINCT country AS value FROM listings"),
-    games: column("SELECT DISTINCT value FROM listings, json_each(listings.games)"),
+    gpus: column(`SELECT DISTINCT gpu AS value FROM listings WHERE ${offered}`),
+    locations: column(`SELECT DISTINCT country AS value FROM listings WHERE ${offered}`),
+    games: column(`SELECT DISTINCT value FROM listings, json_each(listings.games) WHERE ${offered}`),
     maxPrice,
   };
 }

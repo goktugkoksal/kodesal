@@ -774,3 +774,83 @@ main {
   min-height: 1.4em;
   font-size: 0.92rem;
 }
+
+/* ---------------------------------------------------------------- seller */
+
+.top-link {
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+
+.fine.warning {
+  color: #8a5a00;
+}
+
+.seller-intro {
+  max-width: 46rem;
+}
+
+.seller-intro h1 {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  letter-spacing: -0.03em;
+}
+
+.command {
+  margin: 1.5rem 0 0.75rem;
+  padding: 0.9rem 1.1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  font: 0.82rem/1.5 var(--digits);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.seller-panel .terms {
+  margin: 0 0 0.9rem;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 0.8rem;
+}
+
+.seller-panel .terms + .button + .fine,
+.seller-panel .button + .terms,
+.seller-panel .fine + .terms {
+  margin-top: 1.5rem;
+}
+
+.seller-panel .terms legend {
+  padding: 0;
+  margin-bottom: 0.7rem;
+  font: 600 1.05rem/1.2 var(--display);
+}
+
+.seller-panel .field select,
+.seller-panel .field input[type="time"] {
+  width: 100%;
+  min-width: 0;
+}
+
+.seller-panel .hours {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.seller-panel .hours .fine {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.seller-panel .check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+}
+
+.seller-panel .button {
+  width: 100%;
+}

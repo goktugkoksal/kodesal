@@ -26,7 +26,11 @@ const STEP_LABEL: Record<Exclude<Step, "idle">, string> = {
  * pair is made here, in the browser: only its public half goes into the
  * transaction, and the secret half is kept in this browser to sign receipts.
  */
-export function RentPanel(props: { listing: Listing; network: Network; settingsPolicyId: string }) {
+export function RentPanel(props: {
+  listing: Listing & { seller: string };
+  network: Network;
+  settingsPolicyId: string;
+}) {
   const { listing, network, settingsPolicyId } = props;
   const { wallet } = useWallet();
   const router = useRouter();
@@ -107,7 +111,7 @@ export function RentPanel(props: { listing: Listing; network: Network; settingsP
         type="button"
         className="button big"
         onClick={lock}
-        disabled={step !== "idle" || !listing.online || listing.inUse}
+        disabled={step !== "idle" || !listing.online || !listing.open || listing.inUse}
       >
         {step !== "idle"
           ? STEP_LABEL[step]
@@ -115,6 +119,8 @@ export function RentPanel(props: { listing: Listing; network: Network; settingsP
             ? "Offline right now"
             : listing.inUse
               ? "In use right now"
+            : !listing.open
+              ? "Closed right now"
             : wallet === undefined
               ? "Connect wallet to rent"
               : `Lock ${ada(total)} ADA and start`}

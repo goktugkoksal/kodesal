@@ -5,7 +5,7 @@ import { Price } from "@/components/Price";
 import { RentPanel } from "@/components/RentPanel";
 import { getListing } from "@/server/listings";
 import { store } from "@/server/store";
-import { duration, shorten } from "@/shared/units";
+import { duration, presence, shorten, timeOfDay } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,8 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const { db, config } = store();
   const listing = getListing(db, decodeURIComponent(id));
-  if (listing === undefined) notFound();
+  if (listing === undefined || listing.seller === null) notFound();
+  const { seller } = listing;
   const { deployment, upstream, network } = config;
 
   return (
@@ -23,16 +24,27 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
           <Link href="/">All stations</Link>
         </p>
         <h1>{listing.title}</h1>
-        <p className={listing.online ? "presence online" : "presence"}>
-          {!listing.online ? "Offline" : listing.inUse ? "In use" : "Online"}, {listing.city}, {listing.country}
+                  <p className={listing.online ? "presence online" : "presence"}>
+          {presence(listing)}, {listing.city}, {listing.country}
+          {listing.openFrom !== listing.openTo && (
+            <>
+              , open {timeOfDay(listing.openFrom)} to {timeOfDay(listing.openTo)} UTC
+            </>
+          )}
         </p>
+        {listing.lowBalance && (
+          <p className="fine warning">
+            The agent&apos;s balance is low; it may not be able to close a session.
+          </p>
+        )}
         {listing.description && <p className="lede">{listing.description}</p>}
 
         <h2>Hardware</h2>
         <dl className="specs wide">
           <dt>GPU</dt>
           <dd>
-            {listing.gpu}, {listing.vramGb} GB
+            {listing.gpu}
+            {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
           </dd>
           <dt>CPU</dt>
           <dd>{listing.cpu}</dd>
@@ -58,8 +70,8 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
         <h2>Who gets paid</h2>
         <dl className="specs wide">
           <dt>Seller</dt>
-          <dd className="mono" title={listing.seller}>
-            {shorten(listing.seller, 16, 8)}
+          <dd className="mono" title={seller}>
+            {shorten(seller, 16, 8)}
           </dd>
           <dt>Claim key</dt>
           <dd className="mono" title={listing.claimKey}>
@@ -86,7 +98,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
           </p>
         ) : (
           <RentPanel
-            listing={listing}
+            listing={{ ...listing, seller }}
             network={network}
             settingsPolicyId={deployment.settings.policyId}
           />

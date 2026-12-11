@@ -26,3 +26,60 @@ export function withAgentKey(
   if (LINE.test(file)) return file.replace(LINE, line);
   return `${file}${file === "" || file.endsWith("\n") ? "" : "\n"}${line}\n`;
 }
+
+/**
+ * A settings file with `values` written into it. A setting that has a line
+ * already, live or commented out as in the example, is set on that line, so
+ * the explanation above it still reads right; any other is added at the end.
+ * A value never spans lines: one that would could smuggle in another setting.
+ */
+export function withSettings(file: string, values: Record<string, string>): string {
+  let result = file;
+  for (const [name, value] of Object.entries(values)) {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new Error(`"${name}" is not the name of a setting`);
+    if (/[\r\n]/.test(value)) throw new Error(`The value of ${name} must be a single line`);
+    const line = `${name}=${value}`;
+    const live = new RegExp(`^[ \\t]*${name}[ \\t]*=.*$`, "m");
+    const commented = new RegExp(`^[ \\t]*#[ \\t]*${name}[ \\t]*=.*$`, "m");
+    if (live.test(result)) result = result.replace(live, () => line);
+    else if (commented.test(result)) result = result.replace(commented, () => line);
+    else result = `${result}${result === "" || result.endsWith("\n") ? "" : "\n"}${line}\n`;
+  }
+  return result;
+}
+
+/** The settings `init` takes from its environment, when they are set there. */
+export const INIT_SETTINGS = [
+  "DEMETER_API_KEY",
+  "BACKEND_URL",
+  "MARKET_URL",
+  "BUYER_ACCESS",
+  "MOONLIGHTWEB_URL",
+  "MOONLIGHTWEB_HOST",
+  "MOONLIGHTWEB_APP",
+  "PUBLIC_PLAY_URL",
+  "LISTING_CITY",
+  "LISTING_COUNTRY",
+  "STEAM_DIR",
+] as const;
+
+/**
+ * A first settings file: the example, with the agent's new key and whatever
+ * of `INIT_SETTINGS` the environment holds. Undefined when a file exists
+ * already: it holds the agent's only key and is left exactly as it is.
+ */
+export function firstSettings(
+  existing: string | undefined,
+  example: string,
+  mnemonic: string,
+  env: Record<string, string | undefined>,
+): string | undefined {
+  if (existing !== undefined) return undefined;
+  const values: Record<string, string> = {};
+  for (const name of INIT_SETTINGS) {
+    const value = env[name]?.trim();
+    if (value) values[name] = value;
+  }
+  const keyed = withAgentKey(undefined, example, mnemonic);
+  return keyed === undefined ? undefined : withSettings(keyed, values);
+}

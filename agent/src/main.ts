@@ -8,6 +8,7 @@ import {
   hasBundledBlueprint,
   lovelaceOf,
   signAgentReport,
+  signListingNote,
 } from "kodesal-off-chain";
 import {
   connect,
@@ -24,7 +25,9 @@ import { Agent } from "./agent.js";
 import { HttpBackend } from "./backend.js";
 import type { Escrow } from "./checks.js";
 import { agentSettings } from "./config.js";
-import { withAgentKey } from "./keyfile.js";
+import { detectMachine, realSystem } from "./detect.js";
+import { firstSettings, withAgentKey } from "./keyfile.js";
+import { addressLovelace, fileState, ListingPublisher } from "./listing.js";
 import { MoonlightWeb } from "./moonlightweb.js";
 import { SunshineApi } from "./sunshine.js";
 
@@ -36,12 +39,21 @@ import { SunshineApi } from "./sunshine.js";
 //                      backend and the streaming software answer; changes
 //                      nothing
 //   npm start keygen   generate the agent's own key into .env.local
+//   npm start init     first set-up: a new key and a settings file, filled
+//                      from the environment (what setup-seller.ps1 runs)
+//   npm start onboard  publish the listing and print the link that makes
+//                      whoever opens it the seller, while there is none
+//   npm start apps     the apps MoonlightWeb offers on this machine
 //
 // Settings come from .env.local (see .env.example) and the shared ../.env.
-// The key is the agent's alone (AGENT_MNEMONIC): it signs claims and reports,
-// and holds only the few ADA that claims cost.
+// The key is the agent's alone (AGENT_MNEMONIC): it signs claims, reports and
+// the listing, and holds only the few ADA that claims cost. Which seller the
+// agent serves it learns through the onboarding link and keeps in its state
+// file (see listing.ts).
 
 const ADA = 1_000_000n;
+const HEARTBEAT_MS = 30_000;
+const DESCRIBE_MS = 10 * 60_000;
 const ada = (lovelace: bigint) => `${(Number(lovelace) / 1e6).toFixed(6)} ADA`;
 
 async function setUp() {
@@ -85,21 +97,29 @@ async function setUp() {
   });
   const address = await wallet.getChangeAddress();
   const claimKey = claimKeyOf(address);
-  const seller = settings.seller ?? deployment.parties.seller;
-  if (deployment.parties.claimKey !== claimKey) {
-    log(
-      `Note: ${path} records another agent (claim key ${deployment.parties.claimKey}). ` +
-        `Listings seeded from it are not this agent's until \`escrow set-agent ${address}\` is run in off-chain/.`,
-    );
-  }
 
-  return { settings, name, log, scrub, wallet, contract, address, claimKey, seller };
+  const get = (provider as { get?(path: string): Promise<unknown> }).get?.bind(provider);
+  const backend = new HttpBackend(settings.backendUrl);
+  const detect = () => detectMachine(realSystem, settings.listing);
+  const publisher = new ListingPublisher({
+    backend,
+    sign: (note) => signListingNote(wallet, address, note),
+    detect,
+    balance: async () => (get === undefined ? undefined : addressLovelace(get, address)),
+    state: fileState(settings.stateFile),
+    address,
+    marketUrl: settings.marketUrl,
+    now: Date.now,
+    log,
+  });
+
+  return { settings, name, log, scrub, wallet, contract, address, claimKey, backend, detect, publisher };
 }
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
 
 /** Say what the agent runs with and whether its neighbours answer. */
-async function check({ settings, name, wallet, contract, address, claimKey, seller, scrub }: Setup) {
+async function check({ settings, name, wallet, contract, address, claimKey, detect, publisher, scrub }: Setup) {
   const say = (label: string, value: string) => console.log(`${label.padEnd(16)}${scrub(value)}`);
   const attempt = async (label: string, run: () => Promise<string>) => {
     try {
@@ -115,7 +135,7 @@ async function check({ settings, name, wallet, contract, address, claimKey, sell
   say("Escrow address", contract.address);
   say("Agent address", address);
   say("Claim key", claimKey);
-  say("Seller address", seller);
+  say("Seller", publisher.seller() ?? "none yet: `npm start onboard` prints the link that binds one");
   if (settings.buyerAccess === "moonlight") {
     say("Buyers use", `the Moonlight app, adding the host ${settings.streamHost}`);
   } else {
@@ -128,6 +148,14 @@ async function check({ settings, name, wallet, contract, address, claimKey, sell
   );
 
   const results = [
+    await attempt("This machine", async () => {
+      const machine = await detect();
+      return (
+        `${machine.gpu}, ${machine.vramGb} GB; ${machine.cpu}; ${machine.ramGb} GB memory; ${machine.os}; ` +
+        `${machine.city}, ${machine.country}; ${machine.games.length} Steam game(s)` +
+        (machine.games.length > 0 ? `: ${machine.games.map((game) => game.name).join(", ")}` : "")
+      );
+    }),
     await attempt("Agent wallet", async () => {
       const balance = (await wallet.getUtxos()).reduce((sum, utxo) => sum + lovelaceOf(utxo), 0n);
       return balance < 5n * ADA
@@ -147,9 +175,9 @@ async function check({ settings, name, wallet, contract, address, claimKey, sell
     await attempt(`Backend`, async () => {
       const response = await fetch(`${settings.backendUrl}/api/listings`, { signal: AbortSignal.timeout(10_000) });
       if (!response.ok) throw new Error(`${settings.backendUrl} answered ${response.status}`);
-      const { listings } = (await response.json()) as { listings?: { id: string; claimKey: string; seller: string }[] };
-      const mine = (listings ?? []).filter((one) => one.claimKey === claimKey && one.seller === seller);
-      return `${settings.backendUrl}, listings of this agent: ${mine.map((one) => one.id).join(", ") || "none"}`;
+      const { listings } = (await response.json()) as { listings?: { id: string; claimKey: string }[] };
+      const mine = (listings ?? []).filter((one) => one.claimKey === claimKey);
+      return `${settings.backendUrl}, on offer from this agent: ${mine.map((one) => one.id).join(", ") || "nothing yet"}`;
     }),
     settings.buyerAccess === "moonlight"
       ? await attempt("Sunshine", async () => {
@@ -169,7 +197,7 @@ async function check({ settings, name, wallet, contract, address, claimKey, sell
   if (results.includes(false)) process.exitCode = 1;
 }
 
-async function serve({ settings, name, log, wallet, contract, address, claimKey, seller }: Setup) {
+async function serve({ settings, name, log, wallet, contract, address, claimKey, backend, publisher }: Setup) {
   const access: BuyerAccess =
     settings.buyerAccess === "moonlight"
       ? new MoonlightApp(new SunshineApi(settings.sunshine))
@@ -223,10 +251,17 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
         return built.txHash;
       },
     },
-    backend: new HttpBackend(settings.backendUrl),
+    backend,
     access,
     sign: (report) => signAgentReport(wallet, address, report),
-    own: { claimKey, seller, streamHost: settings.streamHost },
+    own: {
+      claimKey,
+      // Read anew for every escrow: the seller is bound while the agent runs.
+      get seller() {
+        return publisher.seller() ?? "";
+      },
+      streamHost: settings.streamHost,
+    },
     timing: settings.timing,
     now: Date.now,
     log,
@@ -240,11 +275,51 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
       wake();
     });
   }
-  while (!stopping) {
+
+  // The listing: described now and every ten minutes (games come and go),
+  // with a heartbeat every 30 seconds in between. On its own timer, so that
+  // a slow look at the chain does not make the machine look offline.
+  let described = 0;
+  let linkShown: string | undefined;
+  let publishing = false;
+  const publish = async () => {
+    if (publishing) return;
+    publishing = true;
     try {
-      await agent.tick();
+      if (Date.now() - described >= DESCRIBE_MS) {
+        await publisher.describe();
+        described = Date.now();
+      } else {
+        await publisher.beat();
+      }
+      const link = publisher.onboardingLink();
+      if (link !== undefined && link !== linkShown) {
+        linkShown = link;
+        log("This machine has no seller yet. To become its seller, open this link (it works once):");
+        log(`  ${link}`);
+      }
     } catch (error) {
-      log((error as Error).message || "The chain could not be read");
+      log(`Listing: ${(error as Error).message}`);
+    } finally {
+      publishing = false;
+    }
+  };
+  await publish();
+  const heartbeat = setInterval(() => void publish(), HEARTBEAT_MS);
+
+  let waiting = false;
+  while (!stopping) {
+    if (publisher.seller() === undefined) {
+      // Nothing can be locked for a listing without a seller, so the chain is left alone.
+      if (!waiting) log("Waiting for a seller before any escrow is served.");
+      waiting = true;
+    } else {
+      waiting = false;
+      try {
+        await agent.tick();
+      } catch (error) {
+        log((error as Error).message || "The chain could not be read");
+      }
     }
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, settings.pollMs);
@@ -254,6 +329,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
       };
     });
   }
+  clearInterval(heartbeat);
   log("Stopped. A running session is picked up again on the next start.");
 }
 
@@ -286,20 +362,99 @@ async function keygen() {
   console.log(`  Network:    ${network}`);
   console.log(`  Address:    ${key.address}`);
   console.log(`  Claim key:  ${key.keyHash}`);
-  console.log("Next, in the project's top directory:");
-  console.log(`  just -f off-chain/Justfile escrow set-agent ${key.address}   # listings name this key`);
-  console.log("  just -f off-chain/Justfile escrow fund-agent                 # ADA for fees and collateral");
+  console.log("Next: `npm start onboard` prints the link of the seller page, where the agent is funded and priced.");
+}
+
+/** Publish the listing and say how its seller is, or gets, bound. */
+async function onboard({ publisher }: Setup) {
+  await publisher.describe();
+  const link = publisher.onboardingLink();
+  if (link !== undefined) {
+    console.log("This machine has no seller yet. To become its seller, open this link (it works once):");
+    console.log(`  ${link}`);
+  } else if (publisher.seller() !== undefined) {
+    console.log(`This machine's seller is ${publisher.seller()}.`);
+    console.log("To hand it to another wallet, stop the agent, move its state file away and run this again.");
+  } else {
+    console.log("The marketplace names a seller this agent did not bind. Nothing is served for them.");
+  }
+}
+
+/**
+ * The apps MoonlightWeb offers on this machine, one name per line: what
+ * MOONLIGHTWEB_APP can be set to. Needs only MOONLIGHTWEB_URL (and _HOST).
+ */
+async function apps() {
+  loadDotenv({ path: ".env.local", override: false });
+  const moonlightWeb = new MoonlightWeb({
+    url: process.env.MOONLIGHTWEB_URL?.trim() || "https://localhost",
+    host: process.env.MOONLIGHTWEB_HOST?.trim() || undefined,
+    app: "",
+  });
+  for (const app of (await moonlightWeb.apps()).apps) console.log(app.name);
+}
+
+/**
+ * First set-up on a machine: generate the agent's key and write .env.local
+ * from the example, with the settings found in the environment
+ * (DEMETER_API_KEY, BACKEND_URL, PUBLIC_PLAY_URL, MOONLIGHTWEB_...). Without
+ * a MOONLIGHTWEB_APP, the first app MoonlightWeb offers is taken. Does
+ * nothing when the file exists: it holds the agent's only key.
+ */
+async function init() {
+  const FILE = ".env.local";
+  if (existsSync(FILE)) {
+    console.log(`agent/${FILE} exists and is left exactly as it is.`);
+    return;
+  }
+  loadDotenv({ path: "../.env", override: false });
+  const network = process.env.CARDANO_NETWORK?.trim() || "preprod";
+  if (!isNetwork(network)) throw new Error(`CARDANO_NETWORK in ../.env is "${network}"`);
+
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (!env.MOONLIGHTWEB_APP?.trim() && env.BUYER_ACCESS?.trim() !== "moonlight") {
+    try {
+      const moonlightWeb = new MoonlightWeb({
+        url: env.MOONLIGHTWEB_URL?.trim() || "https://localhost",
+        host: env.MOONLIGHTWEB_HOST?.trim() || undefined,
+        app: "",
+      });
+      const first = (await moonlightWeb.apps()).apps[0]?.name;
+      if (first === undefined) throw new Error("MoonlightWeb offers no app on this machine yet");
+      env.MOONLIGHTWEB_APP = first;
+      console.log(`Buyers get "${first}", the first app MoonlightWeb offers here (MOONLIGHTWEB_APP).`);
+    } catch (error) {
+      console.log(`MOONLIGHTWEB_APP is left at its default: ${(error as Error).message}`);
+    }
+  }
+
+  const key = await newWalletKey(network);
+  const content = firstSettings(undefined, readFileSync(".env.example", "utf-8"), key.mnemonic.join(" "), env);
+  if (content === undefined) throw new Error(`agent/${FILE} could not be made`);
+  // "wx": never over a file that appeared in the meantime.
+  writeFileSync(FILE, content, { mode: 0o600, flag: "wx" });
+
+  console.log(`A new agent key and its settings are in agent/${FILE}. Keep that file private and backed up.`);
+  console.log(`  Network:    ${network}`);
+  console.log(`  Address:    ${key.address}`);
+  console.log(`  Claim key:  ${key.keyHash}`);
 }
 
 const command = process.argv[2] ?? "serve";
 try {
   if (command === "keygen") {
     await keygen();
+  } else if (command === "init") {
+    await init();
+  } else if (command === "apps") {
+    await apps();
+  } else if (command === "onboard") {
+    await onboard(await setUp());
   } else if (command === "serve" || command === "check") {
     const setup = await setUp();
     await (command === "check" ? check(setup) : serve(setup));
   } else {
-    throw new Error("usage: npm start [check | keygen]");
+    throw new Error("usage: npm start [check | keygen | init | onboard | apps]");
   }
 } catch (error) {
   console.error((error as Error).message);

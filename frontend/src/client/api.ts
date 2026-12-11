@@ -1,4 +1,6 @@
+import type { Listing } from "@/server/listings";
 import type { Invite, SessionAnswer } from "@/server/relay";
+import type { TermsRequest } from "@/server/sellers";
 import type { Session } from "@/server/sessions";
 
 export type { Invite, SessionAnswer };
@@ -45,3 +47,9 @@ export const endSession = (lockTxHash: string, signature: string) =>
 /** The buyer's invite to the stream; `signature` is the session key's over `at`. */
 export const fetchInvite = (lockTxHash: string, at: number, signature: string) =>
   call<Invite>(`/api/sessions/${lockTxHash}/invite`, { at, signature });
+
+export const fetchListing = (id: string) => call<Listing>(`/api/listings/${encodeURIComponent(id)}`);
+
+/** Set a listing's price and hours; `terms.signature` is the seller wallet's over them. */
+export const postTerms = (id: string, terms: TermsRequest) =>
+  call<Listing>(`/api/listings/${encodeURIComponent(id)}/terms`, terms);

@@ -16,8 +16,12 @@ export type AgentSettings = {
   sunshine: { url: string; user: string; password: string };
   /** For "moonlight": the address buyers add in Moonlight to reach this machine. */
   streamHost: string;
-  /** Where the seller is paid; the deployment's demo seller when unset. */
-  seller: string | undefined;
+  /** The marketplace as a browser reaches it, for the onboarding link. */
+  marketUrl: string;
+  /** What the seller says about the machine instead of having it looked up. */
+  listing: { city: string | undefined; country: string | undefined; steamDir: string | undefined };
+  /** Where the agent keeps which seller it serves. */
+  stateFile: string;
   timing: Timing;
   /** How often the agent looks at the chain and the backend. */
   pollMs: number;
@@ -74,8 +78,12 @@ export function agentSettings(env: Env = process.env): SettingsResult {
     return value * 1000;
   };
 
+  const backendUrl = url("BACKEND_URL");
+  if (Boolean(env.LISTING_CITY?.trim()) !== Boolean(env.LISTING_COUNTRY?.trim())) {
+    problems.push("LISTING_CITY and LISTING_COUNTRY go together: set both or neither");
+  }
   const settings: AgentSettings = {
-    backendUrl: url("BACKEND_URL"),
+    backendUrl,
     buyerAccess: moonlight ? "moonlight" : "browser",
     moonlightWeb: {
       url: ownMachine("MOONLIGHTWEB_URL", "https://localhost"),
@@ -89,13 +97,19 @@ export function agentSettings(env: Env = process.env): SettingsResult {
       password: forMoonlight("SUNSHINE_PASSWORD"),
     },
     streamHost: forMoonlight("STREAM_HOST"),
-    seller: env.SELLER_ADDRESS?.trim() || undefined,
+    marketUrl: optionalUrl("MARKET_URL") ?? backendUrl,
+    listing: {
+      city: env.LISTING_CITY?.trim() || undefined,
+      country: env.LISTING_COUNTRY?.trim() || undefined,
+      steamDir: env.STEAM_DIR?.trim() || undefined,
+    },
+    stateFile: env.AGENT_STATE_FILE?.trim() || ".agent-state.json",
     timing: {
       intervalMs: seconds("RECEIPT_INTERVAL_SECONDS", 60),
       toleranceMs: seconds("RECEIPT_TOLERANCE_SECONDS", 30),
       pairingMs: seconds("PAIRING_TIMEOUT_SECONDS", 300),
     },
-    pollMs: seconds("POLL_SECONDS", 5),
+    pollMs: seconds("POLL_SECONDS", 15),
   };
   return problems.length > 0 ? { ok: false, problems } : { ok: true, settings };
 }

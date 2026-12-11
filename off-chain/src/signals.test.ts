@@ -4,7 +4,13 @@ import { describe, expect, it } from "vitest";
 import { encodeReceipt, generateSessionKey, signReceipt, verifyReceipt } from "./receipt.js";
 import {
   type AgentReport,
+  type ListingNote,
+  type SellerTerms,
+  listingNoteSigner,
   signAgentReport,
+  signListingNote,
+  signSellerTerms,
+  verifySellerTerms,
   signEnd,
   signInviteRequest,
   signPin,
@@ -142,5 +148,98 @@ describe("an agent's report", () => {
   it("answers false for a malformed signature", async () => {
     const agent = await wallet(3);
     expect(await verifyAgentReport(report, { key: "00", signature: "00" }, agent.keyHash)).toBe(false);
+  });
+});
+
+const testWallet = async (accountIndex: number) => {
+  const made = new MeshWallet({
+    networkId: 0,
+    key: { type: "mnemonic", words: "solution,".repeat(24).split(",").slice(0, 24) },
+    accountIndex,
+  });
+  await made.init();
+  const address = await made.getChangeAddress();
+  return { made, address, keyHash: deserializeAddress(address).pubKeyHash };
+};
+
+describe("what an agent says about its machine", () => {
+  const note: ListingNote = { kind: "heartbeat", at: 1_800_000_000_000, detail: '{"lovelace":7000000}' };
+
+  it("names the key that signed it", async () => {
+    const agent = await testWallet(3);
+    const signature = await signListingNote(agent.made, agent.address, note);
+    expect(await listingNoteSigner(note, signature)).toBe(agent.keyHash);
+  });
+
+  it("names nobody when anything in it was changed", async () => {
+    const agent = await testWallet(3);
+    const signature = await signListingNote(agent.made, agent.address, note);
+    const changes: Partial<ListingNote>[] = [{ kind: "describe" }, { at: note.at + 1 }, { detail: '{"lovelace":9000000}' }];
+    for (const change of changes) {
+      expect(await listingNoteSigner({ ...note, ...change }, signature)).toBeUndefined();
+    }
+  });
+
+  it("names nobody for a signature that is none, or one over a session report", async () => {
+    const agent = await testWallet(3);
+    expect(await listingNoteSigner(note, { key: "00", signature: "00" })).toBeUndefined();
+    const report: AgentReport = { lockTxHash: LOCK, kind: "claimed", detail: note.detail, at: note.at };
+    const signature = await signAgentReport(agent.made, agent.address, report);
+    expect(await listingNoteSigner(note, signature)).toBeUndefined();
+  });
+});
+
+describe("a seller's terms", () => {
+  const terms = async (): Promise<{ seller: Awaited<ReturnType<typeof testWallet>>; terms: SellerTerms }> => {
+    const seller = await testWallet(2);
+    return {
+      seller,
+      terms: {
+        claimKey: "ab".repeat(28),
+        payout: seller.address,
+        listingId: "pc-abababababab",
+        pricePerMinute: 200_000,
+        maxMinutes: 180,
+        openFrom: 0,
+        openTo: 0,
+        at: 1_800_000_000_000,
+      },
+    };
+  };
+
+  it("verify when the wallet of the payout address signed them", async () => {
+    const { seller, terms: signed } = await terms();
+    const signature = await signSellerTerms(seller.made, seller.address, signed);
+    expect(await verifySellerTerms(signed, signature)).toBe(true);
+  });
+
+  it("do not verify when another wallet signed them", async () => {
+    const { terms: signed } = await terms();
+    const stranger = await testWallet(1);
+    const signature = await signSellerTerms(stranger.made, stranger.address, signed);
+    expect(await verifySellerTerms(signed, signature)).toBe(false);
+  });
+
+  it("do not verify when anything in them was changed", async () => {
+    const { seller, terms: signed } = await terms();
+    const signature = await signSellerTerms(seller.made, seller.address, signed);
+    const changes: Partial<SellerTerms>[] = [
+      { claimKey: "cd".repeat(28) },
+      { listingId: "pc-other" },
+      { pricePerMinute: 1 },
+      { maxMinutes: 181 },
+      { openFrom: 60 },
+      { openTo: 60 },
+      { at: signed.at + 1 },
+    ];
+    for (const change of changes) {
+      expect(await verifySellerTerms({ ...signed, ...change }, signature)).toBe(false);
+    }
+  });
+
+  it("do not verify with a payout address that is none", async () => {
+    const { seller, terms: signed } = await terms();
+    const signature = await signSellerTerms(seller.made, seller.address, signed);
+    expect(await verifySellerTerms({ ...signed, payout: "not-an-address" }, signature)).toBe(false);
   });
 });

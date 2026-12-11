@@ -27,6 +27,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <span className="network" title="The Cardano network this site uses">
               {network}
             </span>
+            <Link className="top-link" href="/sell">
+              Become a seller
+            </Link>
             <WalletButton network={network} />
           </header>
           <main>{children}</main>

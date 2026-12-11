@@ -1,6 +1,7 @@
 import { ed25519 } from "@noble/curves/ed25519";
-import { checkSignature } from "@meshsdk/core";
-import { Ed25519PublicKey, getPublicKeyFromCoseKey } from "@meshsdk/core-cst";
+import { checkSignature, deserializeAddress } from "@meshsdk/core";
+import { getPublicKeyFromCoseKey } from "@meshsdk/core-cst";
+import { blake2b } from "@noble/hashes/blake2b";
 
 // Everything other than receipts that the buyer's browser and the seller's
 // agent tell each other through the backend. The backend only carries these
@@ -28,6 +29,15 @@ const bytesToHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const text = (message: string) => new TextEncoder().encode(message);
+
+/**
+ * The hash a Cardano address carries of a payment key: blake2b-224. Computed
+ * here and not with the SDK's key class, whose hashing waits on a WebAssembly
+ * module: called before that has loaded, as the first request to a freshly
+ * started server does, it throws, and a good signature would be refused.
+ */
+const keyHashOf = (publicKey: Uint8Array): string =>
+  bytesToHex(blake2b(new Uint8Array(publicKey), { dkLen: 28 }));
 
 function lock(lockTxHash: string): string {
   if (!TX_HASH.test(lockTxHash)) {
@@ -165,10 +175,109 @@ export async function verifyAgentReport(
   claimKey: string,
 ): Promise<boolean> {
   try {
-    const publicKey = getPublicKeyFromCoseKey(signature.key);
-    const keyHash = Ed25519PublicKey.fromBytes(new Uint8Array(publicKey)).hash().hex();
+    const keyHash = keyHashOf(getPublicKeyFromCoseKey(signature.key));
     if (keyHash !== claimKey.toLowerCase()) return false;
     return await checkSignature(agentReportMessage(report), signature);
+  } catch {
+    return false;
+  }
+}
+
+/** The payment key hash that made a CIP-8 signature over `message`, if it is one. */
+async function signerOf(message: string, signature: AgentSignature): Promise<string | undefined> {
+  try {
+    const keyHash = keyHashOf(getPublicKeyFromCoseKey(signature.key));
+    return (await checkSignature(message, signature)) ? keyHash : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What an agent says about the machine it runs on, signed like its reports:
+ *
+ *   describe   what the machine is; detail: JSON of its hardware, installed
+ *              games, location and the agent's address
+ *   heartbeat  the agent is running; detail: JSON { lovelace }, its balance
+ */
+export const LISTING_NOTE_KINDS = ["describe", "heartbeat"] as const;
+export type ListingNote = {
+  kind: (typeof LISTING_NOTE_KINDS)[number];
+  /** When the agent made it: POSIX milliseconds. */
+  at: number;
+  detail: string;
+};
+
+/** The text an agent signs for a note about its machine. */
+export function listingNoteMessage(note: ListingNote): string {
+  return `cafe/listing/${JSON.stringify([note.kind, note.at, note.detail])}`;
+}
+
+export function signListingNote(
+  wallet: { signData(payload: string, address?: string): Promise<AgentSignature> },
+  address: string,
+  note: ListingNote,
+): Promise<AgentSignature> {
+  return wallet.signData(listingNoteMessage(note), address);
+}
+
+/**
+ * The claim key (payment key hash) that signed this note: the agent it comes
+ * from. Undefined when the signature is not one over exactly this note.
+ */
+export function listingNoteSigner(note: ListingNote, signature: AgentSignature): Promise<string | undefined> {
+  return signerOf(listingNoteMessage(note), signature);
+}
+
+/**
+ * What a seller sets for a listing, signed with the wallet they are paid to.
+ * The signature ties three things together: the agent's key, the address the
+ * agent's claims pay, and the listing. The first one accepted makes the
+ * seller the listing's owner; later ones change its price and hours.
+ */
+export type SellerTerms = {
+  /** Payment key hash of the agent. */
+  claimKey: string;
+  /** Where the seller is paid: the address of the wallet that signs. */
+  payout: string;
+  listingId: string;
+  /** Lovelace. */
+  pricePerMinute: number;
+  maxMinutes: number;
+  /** When the machine is for rent: minutes of the day, UTC. Equal: always. */
+  openFrom: number;
+  openTo: number;
+  /** When they were signed: POSIX milliseconds. */
+  at: number;
+};
+
+/** The text a seller's wallet signs. */
+export function sellerTermsMessage(terms: SellerTerms): string {
+  return `cafe/seller/${JSON.stringify([
+    terms.claimKey,
+    terms.payout,
+    terms.listingId,
+    terms.pricePerMinute,
+    terms.maxMinutes,
+    terms.openFrom,
+    terms.openTo,
+    terms.at,
+  ])}`;
+}
+
+export function signSellerTerms(
+  wallet: { signData(payload: string, address?: string): Promise<AgentSignature> },
+  address: string,
+  terms: SellerTerms,
+): Promise<AgentSignature> {
+  return wallet.signData(sellerTermsMessage(terms), address);
+}
+
+/** Whether the payment key of `terms.payout` signed exactly these terms. */
+export async function verifySellerTerms(terms: SellerTerms, signature: AgentSignature): Promise<boolean> {
+  try {
+    const owner = deserializeAddress(terms.payout).pubKeyHash;
+    return owner !== "" && (await signerOf(sellerTermsMessage(terms), signature)) === owner;
   } catch {
     return false;
   }

@@ -41,6 +41,21 @@ describe("the checks before a session", () => {
     expect(check(escrow())).toBeUndefined();
   });
 
+  it("refuse everything while the agent has no seller, whatever the escrow and listing say", () => {
+    const nobody = { claimKey: CLAIM_KEY, seller: "", at: NOW };
+    expect(checkEscrow(escrow(), listing, nobody)).toMatch(/no seller/);
+    expect(checkEscrow(escrow({}, { seller: "" }), { ...listing, seller: "" }, nobody)).toMatch(/no seller/);
+  });
+
+  it("refuse a listing no seller has signed for", () => {
+    expect(check(escrow(), { ...listing, seller: null })).toMatch(/does not belong/);
+  });
+
+  it("refuse a listing the marketplace gives to another seller than the one the agent is bound to", () => {
+    const moved = { ...listing, seller: "addr_test1other" };
+    expect(check(escrow({}, { seller: "addr_test1other" }), moved)).toMatch(/does not belong/);
+  });
+
   it("pass the longest rental the listing allows, locked exactly", () => {
     expect(
       check(escrow({ lovelace: 36_000_000n }, { maxMinutes: 180, deadline: NOW + 190 * 60_000 })),

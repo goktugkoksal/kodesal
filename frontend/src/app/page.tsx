@@ -5,7 +5,7 @@ import { Price } from "@/components/Price";
 import { filterOptions, listListings } from "@/server/listings";
 import { store } from "@/server/store";
 import { filtersFrom } from "@/shared/filters";
-import { duration } from "@/shared/units";
+import { duration, presence, timeOfDay } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
@@ -85,12 +85,23 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
                     <Link href={`/listings/${listing.id}`}>{listing.title}</Link>
                   </h3>
                   <p className={listing.online ? "presence online" : "presence"}>
-                    {!listing.online ? "Offline" : listing.inUse ? "In use" : "Online"}, {listing.city}, {listing.country}
+                    {presence(listing)}, {listing.city}, {listing.country}
+                    {listing.openFrom !== listing.openTo && (
+                      <>
+                        , open {timeOfDay(listing.openFrom)} to {timeOfDay(listing.openTo)} UTC
+                      </>
+                    )}
                   </p>
+                  {listing.lowBalance && (
+                    <p className="fine warning">
+                      The agent&apos;s balance is low; it may not be able to close a session.
+                    </p>
+                  )}
                   <dl className="specs">
                     <dt>GPU</dt>
                     <dd>
-                      {listing.gpu}, {listing.vramGb} GB
+                      {listing.gpu}
+            {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
                     </dd>
                     <dt>Memory</dt>
                     <dd>{listing.ramGb} GB</dd>

@@ -32,6 +32,11 @@ dev: _install
 check: _install
     @npm run --silent start check
 
+# Publish the listing and print the link of the seller page, where a wallet
+# becomes this machine's seller. Says who the seller is when there is one.
+onboard: _install
+    @npm run --silent start onboard
+
 # Generate the agent's own key into .env.local and print its address and
 # claim key. Refuses when the file already holds a key.
 keygen: _install

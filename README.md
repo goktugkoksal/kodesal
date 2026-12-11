@@ -43,22 +43,65 @@ just -f off-chain/Justfile escrow claim <lockTxHash>   # asks the backend for th
 
 Without an agent nobody is let onto the machine, so the meter never starts and nothing is billed; the lock can be refunded after its deadline.
 
-The demo station is seeded from [`frontend/seed/listings.json`](frontend/seed/listings.json) and is paid out to the seller and agent recorded in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json).
+The marketplace starts empty. A station appears when a seller's agent has published it and the seller has set its price (next section), and it is shown as "Online" only while the agent's last heartbeat is less than 90 seconds old.
+
+## Become a seller
+
+On the Windows gaming PC, logged in as the account buyers will play in, open PowerShell as administrator:
+
+```powershell
+irm https://raw.githubusercontent.com/goktugkoksal/kodesal/main/setup-seller.ps1 -OutFile setup-seller.ps1
+powershell -ExecutionPolicy Bypass -File .\setup-seller.ps1 -BackendUrl http://<marketplace address>:3000 -PublicPlayUrl https://<this PC's address>
+```
+
+[`setup-seller.ps1`](setup-seller.ps1) installs Node.js and Git when they are missing, installs [MoonlightWeb](https://github.com/linckosz/moonlight-web) 0.5.0 from its release after checking the download's SHA-256, puts this project in `C:\kodesal`, gives the agent a key of its own, and registers the agent as a background task that starts with Windows. It asks for one thing, hidden: the API key of a [Demeter](https://demeter.run) Blockfrost port for preprod. At the end it prints a link:
+
+```
+http://<marketplace address>:3000/sell/pc-<id>#<one-time code>
+```
+
+Open that link in a browser that has your CIP-30 wallet. The page shows what the agent found on the PC (graphics card, processor, memory, city, installed Steam games). You set the price per hour, the longest rental and the hours the PC is open, sign with the wallet, and the PC is listed. "Fund agent" sends the agent the few ADA it needs for the fees of its claims (10 ADA by default); the marketplace marks a station whose agent holds less than 5 ADA.
+
+| Option | What it does |
+|---|---|
+| `-DryRun` | Changes nothing; says for every step whether it is done or what would be done |
+| `-AutoLogon` | For a PC nobody sits at: logs the current account in when Windows starts, so there is a desktop to stream. Asks for the password, hidden. Windows stores it in the registry in clear text |
+| `-TailscaleOnly` | Firewall: MoonlightWeb can be reached only from Tailscale addresses (`100.64.0.0/10`) |
+| `-InstallDir`, `-RepoUrl`, `-Branch` | Where the project goes and where it comes from |
+
+The script can be run again at any time: each step checks first and skips what is done, and a second run updates the project and restarts the agent. It never changes an existing `agent\.env.local`, which holds the agent's only key. Everything it does is logged to `C:\ProgramData\kodesal\setup.log`; the agent's own log is `C:\ProgramData\kodesal\agent.log`.
+
+What it changes in Windows, and why:
+
+- The agent runs as SYSTEM from a scheduled task ("Kodesal Cafe Agent"), without a window, and is restarted when it fails. `agent\.env.local` is readable by SYSTEM and administrators only.
+- MoonlightWeb holds a buyer's keyboard and mouse back while a window with administrator rights has the focus. On the built-in Administrator account every program runs that way, so for that account the script turns on Admin Approval Mode (`EnableLUA`, `FilterAdministratorToken`, `ConsentPromptBehaviorAdmin` = 1) and asks for a restart. Other accounts are left alone.
+- A "Microsoft Basic Display Adapter" that is enabled next to an NVIDIA card is disabled, since it can become the primary display and leave nothing to capture.
+- MoonlightWeb streams the account it was installed in, which is why the script is run in the account buyers play in.
+
+How a listing is kept honest:
+
+- The agent describes the machine and sends a heartbeat every 30 seconds, both signed with its claim key; the listing is the one of that key, so nobody else can change it or keep it "Online".
+- The one-time code in the link never reaches the backend until you sign: the agent publishes only its SHA-256. The first seller terms that carry the code, signed (CIP-30 `signData`) by the wallet of the payout address over the agent's key hash, the payout address, the listing id, the price and the hours, bind that address to the listing. After that only that wallet's signature changes price or hours.
+- The agent keeps the seller it was bound to in `agent/.agent-state.json` and serves only escrows that pay that address, whatever the backend says later.
+- The opening hours are shown, and the page does not offer a rental outside them; the agent itself does not enforce them.
 
 ## Run the Cafe Agent
 
 The agent runs on the machine that is rented out, next to [Sunshine](https://github.com/LizardByte/Sunshine). It needs Node.js 20 or later. For buyers to play in the browser, the machine also runs [MoonlightWeb](https://github.com/linckosz/moonlight-web), installed from its release and paired with Sunshine in its own page; for buyers to use the Moonlight app instead, Sunshine needs a user created in its web UI.
 
+`setup-seller.ps1` does all of the following on Windows. By hand:
+
 ```bash
 just agent keygen                        # a fresh key into agent/.env.local; prints its address and claim key
-just -f off-chain/Justfile escrow set-agent <address>   # the deployment, and so the listing, names that key
-just -f off-chain/Justfile escrow fund-agent            # 25 ADA from the main wallet, for fees and collateral
 # fill in the rest of agent/.env.local, then:
-just agent check                         # shows the claim key and whether the provider, backend and streaming software answer
+just agent onboard                       # publishes the listing and prints the link of the seller page
+just agent check                         # shows the claim key, the seller, the detected hardware, and what answers
 just agent                               # serve (long-running)
 ```
 
-The agent has a key of its own, generated by `keygen` and kept only in `agent/.env.local` (`AGENT_MNEMONIC`). It is not derived from the mnemonic of the main wallet, so the machine that is rented out holds nothing but the few ADA claims cost. `keygen` never prints the mnemonic and refuses to replace a key that is already there. `set-agent` and `fund-agent` are run where the main wallet is (`off-chain/.env.local`); only `agent/.env.local` goes to the rented machine. The marketplace reads the claim key from the deployment record when it starts, so restart it after `set-agent`.
+The agent has a key of its own, generated by `keygen` and kept only in `agent/.env.local` (`AGENT_MNEMONIC`). It is not derived from any other wallet, so the machine that is rented out holds nothing but the few ADA claims cost; the seller sends those from the seller page. `keygen` never prints the mnemonic and refuses to replace a key that is already there. `npm start init` (what the setup script runs) does the same and also fills in the settings it finds in the environment, and `npm start apps` lists what MoonlightWeb can stream.
+
+The agent publishes its own listing: the graphics card and its memory (`nvidia-smi`, else Windows' own inventory), processor, memory, Windows version, the installed Steam games (from Steam's `libraryfolders.vdf` and `appmanifest_*.acf`), and the city and country of its public IP address as [ipwho.is](https://ipwho.is) reports them (`LISTING_CITY` and `LISTING_COUNTRY` override that lookup). Price and hours are not the agent's to set; they come from the seller page. Until a seller is bound the agent serves nothing.
 
 Besides the key, `agent/.env.local` holds a Demeter key, `BACKEND_URL` and how buyers get onto the machine, `BUYER_ACCESS`:
 
@@ -76,17 +119,17 @@ cd off-chain && npm install && npm run build
 cd ../agent && npm install && npm start        # or: npm start check
 ```
 
-What the agent does, every few seconds:
+What the agent does, every 15 seconds (`POLL_SECONDS`):
 
 1. Reads the escrows locked at the script address and keeps those whose datum carries its claim key.
-2. Checks each new one before serving it: it pays the seller, at the listing's price, for a duration the listing allows; it locks at least price x minutes, in ADA only; its session key is 32 bytes; its deadline leaves time to claim and is at most a day after the session. An escrow that fails is refused with the reason, and can be refunded after its deadline.
+2. Checks each new one before serving it: it pays the seller this agent is bound to, at the listing's price, for a duration the listing allows; it locks at least price x minutes, in ADA only; its session key is 32 bytes; its deadline leaves time to claim and is at most a day after the session. An escrow that fails is refused with the reason, and can be refunded after its deadline.
 3. Registers the session with the backend and reports that it accepted it. One session runs at a time; a second lock is refused while the machine is in use.
 4. Lets the buyer in.
    - `browser`: asks MoonlightWeb for an invitation to the app, for one device, with keyboard and mouse and no gamepad, and reports its link and PIN to the backend for the buyer. It then watches for the buyer's stream to start. Billing starts there: the first receipt is due one minute later.
    - `moonlight`: when the buyer sends the PIN their Moonlight shows, hands it to Sunshine and reports whether the device was paired. Billing starts at the first successful pairing.
 5. Ends the session when the buyer ends it, when the buyer has not got in five minutes after it was accepted, when the receipt for the next minute is more than 30 seconds late, or when the rented time is used up. It then revokes the invitation and has MoonlightWeb stop the stream and close the app (or, with Moonlight, disables and unpairs every Sunshine client and closes the app), and submits `Claim` with the latest receipt. If the buyer cannot be shut out at that moment, the claim goes ahead and the agent keeps trying. Until that has worked it lets no next buyer in, and a close that comes late for an earlier session never touches the invitation of a newer one. With no receipt there is nothing to claim.
 
-The agent trusts the backend with nothing: the PIN, the end signal and every receipt carry the session key's signature, which the agent verifies against the key in the escrow datum. Its own reports to the backend are signed with the claim key (CIP-8). It keeps no state of its own, so it can be restarted in the middle of a session.
+The agent trusts the backend with nothing: the PIN, the end signal and every receipt carry the session key's signature, which the agent verifies against the key in the escrow datum. Its own reports to the backend are signed with the claim key (CIP-8). It keeps nothing about sessions, so it can be restarted in the middle of one; the only thing it stores is who its seller is (`agent/.agent-state.json`).
 
 The invitation's link and PIN are the one secret that passes through the backend. A lock transaction's hash is public, and so is everything the backend answers about a session to whoever knows it; the invitation is stored apart from that, shown only to a request signed with the session key less than a minute ago, and deleted when the session ends. The agent never writes it to its log. Between agent and backend it travels as plainly as `BACKEND_URL` says, so that address should be a private one (Tailscale) or `https`.
 
@@ -208,8 +251,11 @@ just test-frontend
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/listings?gpu=&location=&maxPrice=&game=` | Listings and the available filter values (`maxPrice` in ADA per hour) |
-| `GET /api/listings/<id>` | One listing |
+| `GET /api/listings?gpu=&location=&maxPrice=&game=` | The listings that have a seller, and the available filter values (`maxPrice` in ADA per hour) |
+| `GET /api/listings/<id>` | One listing, with `online` (heartbeat under 90 seconds old), `open`, `inUse` and `lowBalance` (the agent holds under 5 ADA) |
+| `POST /api/listings/<id>/terms` `{payout, pricePerMinute, maxMinutes, openFrom, openTo, at, signature, token?}` | Price and hours, signed by the wallet of `payout`. With the agent's one-time `token` on a listing that has no seller, binds that address as its seller; afterwards only the bound seller's signature is accepted |
+| `POST /api/agent/listing` `{at, detail, signature}` | The agent describes its machine (hardware, games, location, its address), signed with its claim key; creates or updates the listing of that key |
+| `POST /api/agent/heartbeat` `{at, detail, signature}` | The agent's sign of life and balance every 30 seconds, signed with its claim key |
 | `POST /api/sessions` `{lockTxHash, listingId}` | Register the session of a lock transaction; 404 until the lock is in a block |
 | `GET /api/sessions/<lockTxHash>` | The session and the agent's reports about it; `?settlement=check` also looks up the transaction that spent the escrow; only one found on-chain marks the session settled (`settledBy`), a lookup that fails or comes back empty changes nothing |
 | `POST /api/sessions/<lockTxHash>/receipts` `{minutes, signature}` | A signed receipt from the buyer's browser |
@@ -230,6 +276,7 @@ The `agent/` directory is the Cafe Agent described under "Run the Cafe Agent". I
 ```bash
 just agent            # start it (long-running)
 just agent check      # show its settings and what answers
+just agent onboard    # publish the listing, print the link of the seller page
 just build-agent
 just test-agent
 ```
@@ -264,6 +311,8 @@ This project builds on the following work by others:
 | [aiken-lang/fuzz](https://github.com/aiken-lang/fuzz) v3.0.0 | Generators for the validators' property-based tests (tests only) |
 | [MeshJS](https://meshjs.dev) (`@meshsdk/core`, `@meshsdk/core-cst`) 2.0.1 | Building, signing and submitting transactions |
 | [@noble/curves](https://github.com/paulmillr/noble-curves) 1.9.7 | ed25519 session keys and receipt signatures |
+| [@noble/hashes](https://github.com/paulmillr/noble-hashes) 1.8.2 | blake2b-224, for the key hash of a signature's public key |
+| [ipwho.is](https://ipwho.is) | The agent asks it once for the city and country of its public IP address |
 | [Next.js](https://nextjs.org) 15 and [React](https://react.dev) 19 | The marketplace pages and the backend's API routes |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | The backend's SQLite database |
 | [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), [Instrument Sans](https://github.com/Instrument/instrument-sans), [Martian Mono](https://github.com/evilmartians/mono) via [Fontsource](https://fontsource.org) | Typefaces of the pages (SIL Open Font License) |
