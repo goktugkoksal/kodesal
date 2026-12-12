@@ -270,8 +270,10 @@ async function signerOf(message: string, signature: AgentSignature): Promise<str
  *              games, location and the agent's address, and whether Steam is
  *              all it offers
  *   heartbeat  the agent is running; detail: JSON { lovelace }, its balance
+ *   view       the agent asks for what the buyer of a session left for it;
+ *              detail: the session's lock transaction hash
  */
-export const LISTING_NOTE_KINDS = ["describe", "heartbeat"] as const;
+export const LISTING_NOTE_KINDS = ["describe", "heartbeat", "view"] as const;
 export type ListingNote = {
   kind: (typeof LISTING_NOTE_KINDS)[number];
   /** When the agent made it: POSIX milliseconds. */

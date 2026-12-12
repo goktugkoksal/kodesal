@@ -10,7 +10,7 @@
   #define AppVersion "0.0.0"
 #endif
 #ifndef MarketUrl
-  #define MarketUrl "http://localhost:3000"
+  #define MarketUrl "https://playmeter.io"
 #endif
 
 [Setup]

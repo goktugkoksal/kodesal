@@ -14,7 +14,9 @@ import type { Machine } from "./detect.js";
 // Who the seller is, the agent learns once. While its listing has no seller
 // it makes a secret, announces only the secret's hash, and prints a link
 // that carries the secret. Whoever opens that link and signs with a wallet
-// becomes the seller. The marketplace then tells the agent that seller's
+// becomes the seller, once and within a day: the marketplace takes a secret
+// for 24 hours from when it first heard its hash, so the agent makes a new
+// one when the old one's day is over. The marketplace then tells the agent that seller's
 // address together with the secret; the agent recognises its own secret and
 // from then on keeps the address itself, in its state file. Later the
 // marketplace can say what it likes: the agent serves escrows paying that
@@ -24,6 +26,8 @@ import type { Machine } from "./detect.js";
 export type AgentState = {
   /** The secret of the onboarding link, while no seller is bound. */
   onboardToken?: string;
+  /** When that secret was made, POSIX milliseconds in decimal; it is good for a day. */
+  onboardAt?: string;
   /** The payout address of the seller this agent serves. */
   seller?: string;
   listingId?: string;
@@ -31,7 +35,10 @@ export type AgentState = {
 
 export type StateStore = { load(): AgentState; save(state: AgentState): void };
 
-const STATE_KEYS = ["onboardToken", "seller", "listingId"] as const;
+const STATE_KEYS = ["onboardToken", "onboardAt", "seller", "listingId"] as const;
+
+/** How long the marketplace takes an onboarding secret for. */
+export const ONBOARD_TTL_MS = 24 * 60 * 60_000;
 
 /**
  * The state in a JSON file readable by its owner only. A missing or broken
@@ -126,11 +133,21 @@ export class ListingPublisher {
     return `${this.deps.marketUrl}/sell/${encodeURIComponent(listingId)}#${onboardToken}`;
   }
 
-  /** Look at the machine and bring the listing up to date. */
-  async describe(): Promise<void> {
+  /**
+   * Look at the machine and bring the listing up to date. While there is no
+   * seller, the onboarding secret is made anew when there is none, when the
+   * one there has had its day, or when `renew` asks for it.
+   */
+  async describe(renew = false): Promise<void> {
     const machine = await this.deps.detect();
-    if (this.state.seller === undefined && this.state.onboardToken === undefined) {
-      this.keep({ ...this.state, onboardToken: (this.deps.newToken ?? newToken)() });
+    if (this.state.seller === undefined) {
+      const now = this.deps.now();
+      const madeAt = Number(this.state.onboardAt ?? Number.NaN);
+      // A secret without a time is from before secrets had an age.
+      const spent = !Number.isFinite(madeAt) || now - madeAt >= ONBOARD_TTL_MS || madeAt > now;
+      if (renew || this.state.onboardToken === undefined || spent) {
+        this.keep({ ...this.state, onboardToken: (this.deps.newToken ?? newToken)(), onboardAt: String(now) });
+      }
     }
     const { onboardToken } = this.state;
     const detail = JSON.stringify({

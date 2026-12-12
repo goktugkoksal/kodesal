@@ -1,0 +1,25 @@
+# TLS and the public face of PlayMeter. Caddy gets the certificates for both
+# names from Let's Encrypt and renews them; both names must point at this
+# server, and ports 80 and 443 must be open.
+
+playmeter.io {
+	encode zstd gzip
+
+	# Nothing the API takes is anywhere near this; the app has its own, lower limits.
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Caddy puts the caller's address in X-Forwarded-For and drops whatever the
+	# caller wrote there itself; the app's rate limits go by it.
+	reverse_proxy app:3000
+}
+
+www.playmeter.io {
+	redir https://playmeter.io{uri} permanent
+}

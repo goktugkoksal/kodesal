@@ -2,6 +2,7 @@ import {
   AGENT_REPORT_KINDS,
   isAppId,
   isScreen,
+  listingNoteSigner,
   verifyAgentReport,
   verifyGame,
   verifyInviteRequest,
@@ -152,6 +153,45 @@ export function agentView(db: Db, lockTxHash: string, now: number): AgentView {
     events: agentEvents(db, lockTxHash),
     now,
   };
+}
+
+/** What an agent sends to read a session: its time and its signature over a "view" note. */
+export type ViewProof = { at: number; signature: AgentSignature };
+
+/**
+ * The agent's view of a session, for the agent of the session's listing
+ * alone: the request is a "view" note over the lock transaction's hash,
+ * signed with that listing's claim key within five minutes of the server's
+ * clock. A view holds the buyer's PIN and end signal, which nobody else is
+ * owed.
+ */
+export async function agentViewFor(
+  db: Db,
+  lockTxHash: string,
+  proof: ViewProof,
+  now: number,
+  signer: typeof listingNoteSigner = listingNoteSigner,
+): Promise<AgentView> {
+  const { at, signature } = proof ?? {};
+  if (
+    !Number.isSafeInteger(at) ||
+    typeof signature?.key !== "string" ||
+    typeof signature?.signature !== "string" ||
+    signature.key.length > 1_000 ||
+    signature.signature.length > 4_000
+  ) {
+    throw new ApiError(401, "An agent reads a session with x-agent-at, x-agent-key and x-agent-signature");
+  }
+  if (Math.abs(now - at) > REPORT_WINDOW_MS) {
+    throw new ApiError(422, "The request's time is more than five minutes from the server's clock");
+  }
+  const claimKey = await signer({ kind: "view", at, detail: lockTxHash }, signature);
+  if (claimKey === undefined) throw new ApiError(403, "The request is not signed by an agent's key");
+  const view = agentView(db, lockTxHash, now);
+  if (getListing(db, view.session.listingId)?.claimKey !== claimKey) {
+    throw new ApiError(403, "The request is not signed with the claim key of this session's listing");
+  }
+  return view;
 }
 
 /**

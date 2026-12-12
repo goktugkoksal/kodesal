@@ -4,7 +4,16 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
 import { getListing, listListings } from "./listings";
-import { describeListing, heartbeat, setTerms, sha256, type Checks, type Signed, type TermsRequest } from "./sellers";
+import {
+  describeListing,
+  heartbeat,
+  ONBOARD_TTL_MS,
+  setTerms,
+  sha256,
+  type Checks,
+  type Signed,
+  type TermsRequest,
+} from "./sellers";
 
 const NOW = 1_800_000_000_000;
 const AGENT = "ab".repeat(28);
@@ -264,6 +273,35 @@ describe("a seller's terms", () => {
     await bound();
     const theirs = terms({ payout: address(STRANGER), token: TOKEN, at: NOW + 2_000 }, STRANGER);
     expect(await refusal(() => setTerms(db, ID, theirs, NOW + 2_000, checks))).toBe(403);
+    expect(getListing(db, ID, NOW)?.seller).toBe(address(SELLER));
+  });
+
+  it("bind nobody with a secret announced more than a day ago, however often it was repeated", async () => {
+    await described();
+    const late = NOW + ONBOARD_TTL_MS + 60_000;
+    // The agent says the same hash again on the way: the day does not start over.
+    await describeListing(db, note("describe", machine, late - 120_000), late - 120_000, checks);
+    expect(await refusal(() => setTerms(db, ID, terms({ token: TOKEN, at: late }), late, checks))).toBe(403);
+    expect(getListing(db, ID, late)?.seller).toBeNull();
+  });
+
+  it("bind with the last minute of the day, and with a new secret after the old one ran out", async () => {
+    await described();
+    const late = NOW + ONBOARD_TTL_MS + 60_000;
+    const fresh = { ...machine, onboardHash: sha256("a new secret") };
+    await describeListing(db, note("describe", fresh, late), late, checks);
+    expect(await refusal(() => setTerms(db, ID, terms({ token: TOKEN, at: late + 1 }), late + 1, checks))).toBe(403);
+    await setTerms(db, ID, terms({ token: "a new secret", at: late + 2 }), late + 2, checks);
+    expect(getListing(db, ID, late)?.seller).toBe(address(SELLER));
+  });
+
+  it("bind nobody with a secret from before links had an age", async () => {
+    await described();
+    db.prepare("UPDATE listings SET onboard_at = NULL").run();
+    expect(await refusal(() => setTerms(db, ID, terms({ token: TOKEN }), NOW + 1_000, checks))).toBe(403);
+    // The agent's next description gives the link its day.
+    await describeListing(db, note("describe", machine, NOW + 2_000), NOW + 2_000, checks);
+    await setTerms(db, ID, terms({ token: TOKEN, at: NOW + 3_000 }), NOW + 3_000, checks);
     expect(getListing(db, ID, NOW)?.seller).toBe(address(SELLER));
   });
 

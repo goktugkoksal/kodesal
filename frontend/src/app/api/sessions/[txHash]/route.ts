@@ -1,4 +1,5 @@
 import { ApiError, respond } from "@/server/errors";
+import { lookupAllowed } from "@/server/guard";
 import { sessionAnswer } from "@/server/relay";
 import { refreshSettlement } from "@/server/sessions";
 import { store } from "@/server/store";
@@ -17,7 +18,8 @@ export function GET(request: Request, { params }: { params: Promise<{ txHash: st
     const { txHash } = await params;
     const { db, chain } = store();
     const check = new URL(request.url).searchParams.get("settlement") === "check";
-    if (check && chain !== undefined) await refreshSettlement(db, chain, txHash);
+    // A caller that asks too often is answered from what is on record.
+    if (check && chain !== undefined && lookupAllowed(request)) await refreshSettlement(db, chain, txHash);
     const answer = sessionAnswer(db, txHash, Date.now());
     if (answer === undefined) throw new ApiError(404, "No session is registered for this lock");
     return answer;

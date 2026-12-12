@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { firstSettings, storedKey, withAgentKey, withSettings } from "./keyfile.js";
+import { firstSettings, storedKey, withAgentKey, withBackendUrl, withSettings } from "./keyfile.js";
 
 const EXAMPLE = "# Settings\nAGENT_MNEMONIC=\n\nDEMETER_API_KEY=\nBACKEND_URL=http://localhost:3000\n";
 const WORDS = "alpha beta gamma";
@@ -122,5 +122,28 @@ describe("a first settings file", () => {
   it("is not made when a file exists, whatever is in it", () => {
     expect(firstSettings("", example, "one two three", {})).toBeUndefined();
     expect(firstSettings("AGENT_MNEMONIC=old words\n", example, "one two three", { BACKEND_URL: "x" })).toBeUndefined();
+  });
+});
+
+describe("pointing an existing settings file at another marketplace", () => {
+  const file = "AGENT_MNEMONIC=one two three\n# Where the backend runs.\nBACKEND_URL=http://100.64.0.2:3000\nPUBLIC_PLAY_URL=\n";
+
+  it("changes the BACKEND_URL line and nothing else", () => {
+    expect(withBackendUrl(file, "https://playmeter.io/")).toBe(
+      "AGENT_MNEMONIC=one two three\n# Where the backend runs.\nBACKEND_URL=https://playmeter.io\nPUBLIC_PLAY_URL=\n",
+    );
+  });
+
+  it("has nothing to change for the address the file has, none, or one that is no web address", () => {
+    expect(withBackendUrl(file, "http://100.64.0.2:3000/")).toBeUndefined();
+    expect(withBackendUrl(file, undefined)).toBeUndefined();
+    expect(withBackendUrl(file, "  ")).toBeUndefined();
+    expect(withBackendUrl(file, "playmeter.io")).toBeUndefined();
+  });
+
+  it("adds the line to a file without one", () => {
+    expect(withBackendUrl("AGENT_MNEMONIC=one\n", "https://playmeter.io")).toBe(
+      "AGENT_MNEMONIC=one\nBACKEND_URL=https://playmeter.io\n",
+    );
   });
 });

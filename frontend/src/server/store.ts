@@ -9,8 +9,11 @@ type Store = { db: Db; config: Config; chain: ChainReader | undefined; version: 
 // not open the database again. VERSION goes up whenever the database layout
 // or what a store holds changes, so that a dev server that reloads this
 // module builds its store anew instead of running on the old one.
-const VERSION = 7;
+const VERSION = 8;
 const holder = globalThis as { __cafeStore?: Partial<Store> & Pick<Store, "db"> };
+
+export const NO_PROVIDER =
+  "No chain provider key is configured on the server: it takes BLOCKFROST_PROJECT_ID or DEMETER_API_KEY";
 
 /** The database, the configuration and the chain reader. */
 export function store(): Store {
@@ -48,6 +51,6 @@ export function requireChain(): ChainReader {
     503,
     config.deployment === undefined
       ? `The protocol is not deployed on ${config.network}`
-      : "No chain provider key is configured: set BLOCKFROST_PROJECT_ID or DEMETER_API_KEY in frontend/.env.local",
+      : NO_PROVIDER,
   );
 }

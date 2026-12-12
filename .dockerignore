@@ -1,0 +1,24 @@
+# Only blueprint/, off-chain/, frontend/ and .env go into the image.
+.git
+.github
+**/node_modules
+**/.next
+**/dist
+**/*.generated.ts
+**/.env.local
+**/.agent-state.json
+**/tsconfig.tsbuildinfo
+frontend/data
+off-chain/.env
+off-chain/.sessions
+agent
+devnet
+on-chain
+installer
+tests
+spec
+*.md
+*.ps1
+Dockerfile
+docker-compose.yml
+Caddyfile

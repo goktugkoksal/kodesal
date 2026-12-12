@@ -1,4 +1,4 @@
-import type { AgentReport, AgentReportKind, AgentSignature } from "kodesal-off-chain";
+import type { AgentReport, AgentReportKind, AgentSignature, ListingNote } from "kodesal-off-chain";
 
 import type { ListingTerms } from "./checks.js";
 import type { ListingAnswer, SignedNote } from "./listing.js";
@@ -6,7 +6,9 @@ import type { SignedReceipt } from "./session.js";
 
 // The marketplace backend, as the agent uses it: it publishes the listing,
 // relays what the buyer's browser signed, and shows the buyer what the agent
-// reports. It runs elsewhere (BACKEND_URL), so this is plain HTTP.
+// reports. It runs elsewhere (BACKEND_URL), so this is plain HTTP. Whatever
+// the agent writes there, and what it reads about a session, is signed with
+// its claim key: the backend is public and takes nobody's word for who calls.
 
 export type AgentEvent = { kind: AgentReportKind; detail: string; at: number };
 
@@ -38,7 +40,12 @@ export interface Backend {
 export class HttpBackend implements Backend {
   private readonly base: string;
 
-  constructor(url: string) {
+  /** `sign` makes the agent's signature over a note; `now` is its clock. */
+  constructor(
+    url: string,
+    private readonly sign: (note: ListingNote) => Promise<AgentSignature>,
+    private readonly now: () => number = Date.now,
+  ) {
     this.base = url.replace(/\/+$/, "");
   }
 
@@ -57,7 +64,15 @@ export class HttpBackend implements Backend {
   }
 
   async view(lockTxHash: string): Promise<AgentView | undefined> {
-    const { status, json } = await this.call(`/api/agent/sessions/${lockTxHash}`);
+    // The backend shows a session's view to the agent of its listing only:
+    // a "view" note over this lock, signed now.
+    const at = this.now();
+    const signature = await this.sign({ kind: "view", at, detail: lockTxHash });
+    const { status, json } = await this.call(`/api/agent/sessions/${lockTxHash}`, undefined, {
+      "x-agent-at": String(at),
+      "x-agent-key": signature.key,
+      "x-agent-signature": signature.signature,
+    });
     if (status === 404) return undefined;
     return this.fine(status, json) as AgentView;
   }
@@ -86,12 +101,12 @@ export class HttpBackend implements Backend {
     throw new Error(`The backend answered ${status}${json.error ? `: ${String(json.error)}` : ""}`);
   }
 
-  private async call(path: string, body?: unknown) {
+  private async call(path: string, body?: unknown, headers: Record<string, string> = {}) {
     let response: Response;
     try {
       response = await fetch(this.base + path, {
         method: body === undefined ? "GET" : "POST",
-        headers: body === undefined ? undefined : { "content-type": "application/json" },
+        headers: body === undefined ? headers : { ...headers, "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(15_000),
       });

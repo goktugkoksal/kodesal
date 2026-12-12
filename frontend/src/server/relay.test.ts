@@ -17,7 +17,16 @@ import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
 import { seedListings } from "./fixtures";
 import { getListing, listListings } from "./listings";
-import { addAgentReport, agentView, readInvite, sessionAnswer, submitGame, submitPin, submitScreen } from "./relay";
+import {
+  addAgentReport,
+  agentView,
+  agentViewFor,
+  readInvite,
+  sessionAnswer,
+  submitGame,
+  submitPin,
+  submitScreen,
+} from "./relay";
 import { addReceipt, endSession, getSession, refreshSettlement, registerSession } from "./sessions";
 
 const LOCK = "5b".repeat(32);
@@ -331,6 +340,56 @@ describe("what the agent is told", () => {
 
   it("is a 404 for a lock with no session", async () => {
     expect(await refusal(() => agentView(db, "6c".repeat(32), NOW))).toBe(404);
+  });
+});
+
+describe("who is told what the agent is told", () => {
+  // Stands in for the CIP-8 check: a signature is the note it is over.
+  const signer = async (note: { kind: string; at: number; detail: string }, signature: AgentSignature) =>
+    signature.signature === JSON.stringify(note) ? signature.key : undefined;
+  const proof = (at = NOW, claimKey = parties.claimKey, lock = LOCK) => ({
+    at,
+    signature: { key: claimKey, signature: JSON.stringify({ kind: "view", at, detail: lock }) },
+  });
+
+  it("the agent of the session's listing, with its signature over this lock and time", async () => {
+    submitPin(db, LOCK, pin("4821"), NOW + 5_000);
+    const view = await agentViewFor(db, LOCK, proof(NOW + 6_000), NOW + 6_000, signer);
+    expect(view.pin).toMatchObject({ pin: "4821" });
+    expect(view).toEqual(agentView(db, LOCK, NOW + 6_000));
+  });
+
+  it("nobody without a signature", async () => {
+    const none = { at: Number.NaN, signature: { key: null, signature: null } } as never;
+    expect(await refusal(() => agentViewFor(db, LOCK, none, NOW, signer))).toBe(401);
+    expect(await refusal(() => agentViewFor(db, LOCK, undefined as never, NOW, signer))).toBe(401);
+  });
+
+  it("nobody with a signature that is none, over another lock, or over another kind of note", async () => {
+    const forged = { at: NOW, signature: { key: parties.claimKey, signature: "00" } };
+    expect(await refusal(() => agentViewFor(db, LOCK, forged, NOW, signer))).toBe(403);
+    expect(await refusal(() => agentViewFor(db, LOCK, proof(NOW, parties.claimKey, "6c".repeat(32)), NOW, signer))).toBe(403);
+    const heartbeat = {
+      at: NOW,
+      signature: { key: parties.claimKey, signature: JSON.stringify({ kind: "heartbeat", at: NOW, detail: LOCK }) },
+    };
+    expect(await refusal(() => agentViewFor(db, LOCK, heartbeat, NOW, signer))).toBe(403);
+  });
+
+  it("not another machine's agent, whatever it signs", async () => {
+    expect(await refusal(() => agentViewFor(db, LOCK, proof(NOW, "cd".repeat(28)), NOW, signer))).toBe(403);
+  });
+
+  it("nobody with a signature older or newer than five minutes", async () => {
+    const late = NOW + 5 * 60_000 + 1;
+    expect(await refusal(() => agentViewFor(db, LOCK, proof(NOW), late, signer))).toBe(422);
+    expect(await refusal(() => agentViewFor(db, LOCK, proof(late), NOW, signer))).toBe(422);
+    expect((await agentViewFor(db, LOCK, proof(NOW), late - 1, signer)).now).toBe(late - 1);
+  });
+
+  it("a 404 for the agent when the lock has no session", async () => {
+    const other = "6c".repeat(32);
+    expect(await refusal(() => agentViewFor(db, other, proof(NOW, parties.claimKey, other), NOW, signer))).toBe(404);
   });
 });
 

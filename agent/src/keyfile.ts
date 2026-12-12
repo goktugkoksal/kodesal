@@ -83,3 +83,15 @@ export function firstSettings(
   const keyed = withAgentKey(undefined, example, mnemonic);
   return keyed === undefined ? undefined : withSettings(keyed, values);
 }
+
+/**
+ * An existing settings file pointed at another marketplace: the same file
+ * with BACKEND_URL set to `url`. Undefined when there is nothing to change:
+ * no address given, one that is no http(s) address, or the one the file has.
+ */
+export function withBackendUrl(existing: string, url: string | undefined): string | undefined {
+  const wanted = url?.trim().replace(/\/+$/, "") ?? "";
+  if (!/^https?:\/\/[^/\s]+/.test(wanted)) return undefined;
+  const current = /^[ \t]*BACKEND_URL[ \t]*=[ \t]*(.*?)[ \t]*$/m.exec(existing)?.[1]?.replace(/\/+$/, "");
+  return current === wanted ? undefined : withSettings(existing, { BACKEND_URL: wanted });
+}

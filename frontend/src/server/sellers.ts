@@ -26,7 +26,8 @@ import type { ListingRow, SteamGame } from "./listings";
 //   claims pay. The first such signature binds that wallet to the listing,
 //   and is taken only together with the secret of the onboarding link the
 //   agent printed on its own machine, so that a stranger cannot make
-//   themselves the payee of somebody else's agent. From then on only that
+//   themselves the payee of somebody else's agent. That secret works once,
+//   and for a day from when the agent announced it. From then on only that
 //   wallet's signature changes the terms.
 
 /** Signed times may be this far from the server's clock. */
@@ -35,6 +36,8 @@ const MAX_GAMES = 500;
 export const MIN_PRICE_PER_MINUTE = 10_000;
 export const MAX_PRICE_PER_MINUTE = 100_000_000;
 export const MAX_RENTAL_MINUTES = 24 * 60;
+/** How long an onboarding link binds a seller, from when its agent announced it. */
+export const ONBOARD_TTL_MS = 24 * 60 * 60_000;
 
 /** The span a heartbeat marks its machine as up for (see the uptime table). */
 export const UPTIME_SLOT_MS = 5 * 60_000;
@@ -92,7 +95,12 @@ const answer = (row: ListingRow): AgentAnswer => ({
 });
 
 /** The claim key that signed an agent's note; refuses anything else. */
-async function agentOf(kind: ListingNote["kind"], request: Signed, now: number, checks: Checks): Promise<string> {
+async function agentOf(
+  kind: ListingNote["kind"],
+  request: Signed,
+  now: number,
+  checks: Pick<Checks, "signer"> = REAL,
+): Promise<string> {
   const { at, detail, signature } = request ?? {};
   if (
     !Number.isSafeInteger(at) ||
@@ -207,21 +215,26 @@ export async function describeListing(db: Db, request: Signed, now: number, chec
       `INSERT INTO listings (
          id, title, gpu, vram_gb, cpu, ram_gb, os, city, country, games, steam, price_per_minute,
          max_minutes, seller, claim_key, description, agent_address, described_at, last_seen_at, onboard_hash,
-         steam_only
+         onboard_at, steam_only
        ) VALUES (
          @id, @title, @gpu, @vramGb, @cpu, @ramGb, @os, @city, @country, @games, @steam, 0,
          0, '', @claimKey, '', @agentAddress, @at, @now, @onboardHash,
-         @steamOnly
+         CASE WHEN @onboardHash IS NULL THEN NULL ELSE @now END, @steamOnly
        )`,
     ).run(values);
   } else {
     // The secret of the onboarding link is replaced only while it can still
-    // be used: a bound listing keeps none.
+    // be used: a bound listing keeps none. Its day starts when its hash is
+    // first heard, and announcing the same one again does not extend it.
     db.prepare(
       `UPDATE listings SET
          title = @title, gpu = @gpu, vram_gb = @vramGb, cpu = @cpu, ram_gb = @ramGb, os = @os,
          city = @city, country = @country, games = @games, steam = @steam, steam_only = @steamOnly, description = '',
          agent_address = @agentAddress, described_at = @at, last_seen_at = @now,
+         onboard_at = CASE
+           WHEN bound_at IS NOT NULL THEN NULL
+           WHEN @onboardHash IS NULL OR @onboardHash IS onboard_hash THEN COALESCE(onboard_at, @now)
+           ELSE @now END,
          onboard_hash = CASE WHEN bound_at IS NULL THEN COALESCE(@onboardHash, onboard_hash) ELSE NULL END
        WHERE id = @id`,
     ).run({ ...values, claimKey: undefined });
@@ -343,6 +356,12 @@ export async function setTerms(
     if (token === undefined || row.onboard_hash === null || sha256(token) !== row.onboard_hash) {
       throw new ApiError(403, "This listing has no seller yet, and only the onboarding link its agent printed makes one");
     }
+    if (row.onboard_at === null || now - row.onboard_at > ONBOARD_TTL_MS) {
+      throw new ApiError(
+        403,
+        "This onboarding link has expired: its agent prints a new one (`npm start onboard` on the machine)",
+      );
+    }
   } else if (row.seller !== payout) {
     throw new ApiError(403, "Only the seller of this listing changes its terms");
   } else if (row.terms_at !== null && at <= row.terms_at) {
@@ -356,7 +375,7 @@ export async function setTerms(
        open_to = @openTo, name = @name, paused = @paused, terms_at = @at, seller = @payout,
        bound_at = COALESCE(bound_at, @now),
        bind_token = CASE WHEN bound_at IS NULL THEN @token ELSE bind_token END,
-       onboard_hash = NULL
+       onboard_hash = NULL, onboard_at = NULL
      WHERE id = @listingId`,
   ).run({ pricePerMinute, maxMinutes, openFrom, openTo, name, paused: paused ? 1 : 0, at, payout, now, token: token ?? null, listingId });
 }

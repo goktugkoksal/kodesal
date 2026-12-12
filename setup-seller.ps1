@@ -30,7 +30,10 @@
     key is generated on this PC and shown to nobody.
 
 .PARAMETER BackendUrl
-    Where the marketplace runs, as this PC reaches it, e.g. http://100.64.0.2:3000
+    Where the marketplace runs, as this PC reaches it: https://playmeter.io
+    for the hosted one, or the address of your own (http://100.64.0.2:3000).
+    Given again on a PC that is set up already, it points the agent at that
+    address and leaves the rest of its settings, and its key, as they are.
 
 .PARAMETER PublicPlayUrl
     Optional. Left out, buyers come in through MoonlightWeb's public address
@@ -83,6 +86,9 @@
 
 .PARAMETER DryRun
     Change nothing: say for every step whether it is done, or what would be done.
+
+.EXAMPLE
+    .\setup-seller.ps1 -BackendUrl https://playmeter.io
 
 .EXAMPLE
     .\setup-seller.ps1 -BackendUrl https://market.example.org -TailscaleOnly -PublicStreams
@@ -390,6 +396,20 @@ function Test-BuildCurrent {
         if (-not (Test-Path $path)) { return $false }
     }
     return $true
+}
+
+function Test-EnvFileSetting {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Content,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Value
+    )
+    # Whether a settings file (NAME=value lines) sets $Name to $Value. Slashes
+    # at the end of an address make no difference, a commented line is no setting.
+    $pattern = '(?m)^[ \t]*' + [regex]::Escape($Name) + '[ \t]*=[ \t]*(.*?)[ \t]*\r?$'
+    $found = [regex]::Match($Content, $pattern)
+    if (-not $found.Success) { return $false }
+    return $found.Groups[1].Value.TrimEnd('/') -eq $Value.Trim().TrimEnd('/')
 }
 
 function Get-HttpsPort {
@@ -733,7 +753,7 @@ function Step-Repository {
 function Step-AgentConfig {
     Invoke-Step -Name 'Agent settings and key (agent\.env.local)' -Done { Test-Path $AgentEnv } `
         -Plan 'generate the agent''s key and write its settings' -Do {
-        if ([string]::IsNullOrWhiteSpace($BackendUrl)) { throw 'Give -BackendUrl: where the marketplace runs, e.g. http://100.64.0.2:3000' }
+        if ([string]::IsNullOrWhiteSpace($BackendUrl)) { throw 'Give -BackendUrl: where the marketplace runs, e.g. https://playmeter.io' }
 
         # The agent writes its own file: it generates the key and takes these
         # settings from the environment of that one command. It needs no
@@ -754,6 +774,23 @@ function Step-AgentConfig {
         }
         Assert-Tool 'The agent''s first set-up' $code
         if (-not (Test-Path $AgentEnv)) { throw "The agent did not write $AgentEnv." }
+    }
+
+    # A PC that is set up already follows the marketplace to a new address:
+    # the agent changes that one line of its file and nothing else in it.
+    Invoke-Step -Name 'Agent reaches the marketplace at the address given (BACKEND_URL)' -Done {
+        if ([string]::IsNullOrWhiteSpace($BackendUrl) -or -not (Test-Path $AgentEnv)) { return $true }
+        Test-EnvFileSetting -Content ([IO.File]::ReadAllText($AgentEnv)) -Name 'BACKEND_URL' -Value $BackendUrl
+    } -Plan "set BACKEND_URL in agent\.env.local to $BackendUrl" -Do {
+        $code = 1
+        try {
+            $env:BACKEND_URL = $BackendUrl
+            $code = Invoke-Tool -Exe 'npm.cmd' -Arguments @('run', '--silent', 'start', 'init') -WorkDir $AgentDir -ShowOutput
+        }
+        finally {
+            Remove-Item 'Env:\BACKEND_URL' -ErrorAction SilentlyContinue
+        }
+        Assert-Tool 'Pointing the agent at the marketplace' $code
     }
 
     Invoke-Step -Name 'Agent files readable by administrators only' -Done {

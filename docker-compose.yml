@@ -1,0 +1,68 @@
+# PlayMeter on one server: the app (Next.js pages + API + SQLite) behind Caddy,
+# which gets and renews the TLS certificate by itself.
+#
+#   sudo docker compose up -d --build
+#
+# Secrets are not in this file or in the image: the app reads them from
+# /etc/playmeter.env on the host. The database is the host's
+# /var/lib/playmeter/cafe.sqlite.
+
+name: playmeter
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        # Fixed at build time. The network comes from the repository's .env
+        # (preprod), which compose reads by itself; to build for another
+        # address or network, pass --env-file /etc/playmeter.env.
+        CARDANO_NETWORK: ${CARDANO_NETWORK:-}
+        SITE_URL: ${SITE_URL:-https://playmeter.io}
+        NEXT_PUBLIC_MINUTE_SECONDS: ${NEXT_PUBLIC_MINUTE_SECONDS:-}
+    image: playmeter-app
+    env_file:
+      - /etc/playmeter.env
+    environment:
+      DATABASE_PATH: /var/lib/playmeter/cafe.sqlite
+    volumes:
+      - /var/lib/playmeter:/var/lib/playmeter
+    # Reached by Caddy only, over the compose network: no port of the host.
+    expose:
+      - "3000"
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates and their account key: kept across restarts.
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -101,6 +101,7 @@ export type ListingRow = {
   heartbeat_at: number | null;
   last_seen_at: number | null;
   onboard_hash: string | null;
+  onboard_at: number | null;
   bind_token: string | null;
   bound_at: number | null;
   terms_at: number | null;

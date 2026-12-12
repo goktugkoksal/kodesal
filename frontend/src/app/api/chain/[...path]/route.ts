@@ -1,19 +1,24 @@
 import { NextResponse } from "next/server";
 
+import {
+  cappedBody,
+  CHAIN_TIMEOUT_MS,
+  forwardable,
+  MAX_CHAIN_REQUEST_BYTES,
+} from "@/server/chainproxy";
+import { ApiError, bodyBytes } from "@/server/errors";
 import { callerOf, RateLimiter } from "@/server/ratelimit";
-import { store } from "@/server/store";
+import { NO_PROVIDER, store } from "@/server/store";
 
 export const dynamic = "force-dynamic";
 
 // The browser's chain provider. Pages point a Blockfrost client at /api/chain
 // and this forwards to the configured Blockfrost-compatible API, adding the
-// key on the way, so the key never reaches a browser. Reads pass through;
-// the only writes are the ones a wallet transaction needs. Sellers' agents
-// reach the chain the same way, so that a seller needs no provider key. Each
-// caller may ask only so often (server/ratelimit.ts): it is one key for all.
-
-const SEGMENT = /^[A-Za-z0-9_.-]+$/;
-const WRITABLE = new Set(["tx/submit", "utils/txs/evaluate", "utils/txs/evaluate/utxos"]);
+// key on the way, so the key never reaches a browser. Only the reads the
+// pages and the agents make pass through, and the writes a wallet transaction
+// needs (server/chainproxy.ts). Sellers' agents reach the chain the same way,
+// so that a seller needs no provider key. Each caller may ask only so often
+// (server/ratelimit.ts): it is one key for all.
 
 const refuse = (status: number, error: string) => NextResponse.json({ error }, { status });
 
@@ -29,33 +34,45 @@ async function forward(request: Request, segments: string[]) {
     );
   }
   const { upstream } = store().config;
-  if (upstream === undefined) {
-    return refuse(
-      503,
-      "No chain provider key is configured: set BLOCKFROST_PROJECT_ID or DEMETER_API_KEY in frontend/.env.local",
-    );
-  }
-  if (segments.some((segment) => !SEGMENT.test(segment) || segment.startsWith("."))) {
-    return refuse(400, "Not a provider path");
-  }
-  const path = segments.join("/");
-  if (request.method === "POST" && !WRITABLE.has(path)) {
-    return refuse(403, "This path is read-only here");
+  if (upstream === undefined) return refuse(503, NO_PROVIDER);
+
+  const target = forwardable(request.method, segments, new URL(request.url).searchParams);
+  if (!target.ok) {
+    // So that a path the pages turn out to need shows up in the server's log.
+    if (target.status === 403) console.warn(`chain proxy: refused ${request.method} ${segments.join("/").slice(0, 200)}`);
+    return refuse(target.status, target.error);
   }
 
+  let body: Uint8Array<ArrayBuffer> | undefined;
+  if (request.method === "POST") {
+    try {
+      body = await bodyBytes(request, MAX_CHAIN_REQUEST_BYTES);
+    } catch (error) {
+      return refuse(error instanceof ApiError ? error.status : 400, "The request body is too large for the chain");
+    }
+  }
   const headers: Record<string, string> = { ...upstream.headers };
   const contentType = request.headers.get("content-type");
-  if (contentType !== null) headers["content-type"] = contentType;
+  if (contentType !== null) headers["content-type"] = contentType.slice(0, 100);
   try {
-    const answer = await fetch(`${upstream.url}/${path}${new URL(request.url).search}`, {
+    const answer = await fetch(`${upstream.url}/${target.path}${target.search}`, {
       method: request.method,
       headers,
-      body: request.method === "POST" ? await request.arrayBuffer() : undefined,
+      body,
       cache: "no-store",
+      // A redirect could name the provider's address, and Demeter's holds the key.
+      redirect: "manual",
+      signal: AbortSignal.timeout(CHAIN_TIMEOUT_MS),
     });
-    return new NextResponse(await answer.arrayBuffer(), {
+    if (answer.status >= 300 && answer.status < 400) return refuse(502, "The chain provider did not answer the request");
+    const bytes = await cappedBody(answer);
+    if (bytes === undefined) return refuse(502, "The chain provider's answer is too large to pass on");
+    return new NextResponse(bytes, {
       status: answer.status,
-      headers: { "content-type": answer.headers.get("content-type") ?? "application/json" },
+      headers: {
+        "content-type": answer.headers.get("content-type") ?? "application/json",
+        "cache-control": "no-store",
+      },
     });
   } catch {
     // Not the cause: it can name the upstream URL, and Demeter's holds the key.

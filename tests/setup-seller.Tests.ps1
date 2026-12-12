@@ -259,3 +259,23 @@ Describe 'the pinned MoonlightWeb release' {
         }
     }
 }
+
+Describe 'a setting in the agent''s file' {
+    BeforeAll {
+        $file = "AGENT_MNEMONIC=one two`r`n# BACKEND_URL=http://old.example`r`nBACKEND_URL = http://100.64.0.2:3000/`r`nPUBLIC_PLAY_URL=`n"
+    }
+
+    It 'is found on its line, whatever the slashes at its end' {
+        Test-EnvFileSetting -Content $file -Name 'BACKEND_URL' -Value 'http://100.64.0.2:3000' | Should -BeTrue
+        Test-EnvFileSetting -Content $file -Name 'BACKEND_URL' -Value 'http://100.64.0.2:3000/' | Should -BeTrue
+        Test-EnvFileSetting -Content $file -Name 'PUBLIC_PLAY_URL' -Value '' | Should -BeTrue
+    }
+
+    It 'is not another value, a commented line, a longer name or a missing line' {
+        Test-EnvFileSetting -Content $file -Name 'BACKEND_URL' -Value 'https://playmeter.io' | Should -BeFalse
+        Test-EnvFileSetting -Content $file -Name 'BACKEND_URL' -Value 'http://old.example' | Should -BeFalse
+        Test-EnvFileSetting -Content $file -Name 'URL' -Value 'http://100.64.0.2:3000' | Should -BeFalse
+        Test-EnvFileSetting -Content $file -Name 'MARKET_URL' -Value '' | Should -BeFalse
+        Test-EnvFileSetting -Content '' -Name 'BACKEND_URL' -Value 'https://playmeter.io' | Should -BeFalse
+    }
+}

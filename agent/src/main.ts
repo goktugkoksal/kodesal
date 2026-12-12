@@ -28,7 +28,7 @@ import { agentSettings, type AgentSettings } from "./config.js";
 import { detectMachine, realSystem } from "./detect.js";
 import { chooseDisplay, windowsDisplaySystem, withDisplayMatch } from "./display.js";
 import { fileSection, GameLauncher, SellerGames, type SteamState } from "./games.js";
-import { firstSettings, withAgentKey } from "./keyfile.js";
+import { firstSettings, withAgentKey, withBackendUrl } from "./keyfile.js";
 import { addressLovelace, fileState, ListingPublisher } from "./listing.js";
 import { chooseApp, MoonlightWeb } from "./moonlightweb.js";
 import { usualSteamDirs } from "./steam.js";
@@ -110,7 +110,7 @@ async function setUp() {
   const claimKey = claimKeyOf(address);
 
   const get = (provider as { get?(path: string): Promise<unknown> }).get?.bind(provider);
-  const backend = new HttpBackend(settings.backendUrl);
+  const backend = new HttpBackend(settings.backendUrl, (note) => signListingNote(wallet, address, note));
   // Steam only: buyers are offered the seller's games and nothing a buyer added.
   const sellerGames = settings.steamOnly === undefined ? undefined : sellerGamesOf(settings.listing.steamDir, settings.stateFile, log);
   const detect = async () => {
@@ -440,7 +440,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
       const link = publisher.onboardingLink();
       if (link !== undefined && link !== linkShown) {
         linkShown = link;
-        log("This machine has no seller yet. To become its seller, open this link (it works once):");
+        log("This machine has no seller yet. To become its seller, open this link (it works once, within 24 hours):");
         log(`  ${link}`);
       }
     } catch (error) {
@@ -512,10 +512,11 @@ async function keygen() {
 
 /** Publish the listing and say how its seller is, or gets, bound. */
 async function onboard({ publisher }: Setup) {
-  await publisher.describe();
+  // Asked for by hand: the link printed is a new one, with its whole day ahead.
+  await publisher.describe(true);
   const link = publisher.onboardingLink();
   if (link !== undefined) {
-    console.log("This machine has no seller yet. To become its seller, open this link (it works once):");
+    console.log("This machine has no seller yet. To become its seller, open this link (it works once, within 24 hours):");
     console.log(`  ${link}`);
   } else if (publisher.seller() !== undefined) {
     console.log(`This machine's seller is ${publisher.seller()}.`);
@@ -563,13 +564,21 @@ async function apps() {
 /**
  * First set-up on a machine: generate the agent's key and write .env.local
  * from the example, with the settings found in the environment
- * (DEMETER_API_KEY, BACKEND_URL, PUBLIC_PLAY_URL, MOONLIGHTWEB_...). Does
- * nothing when the file exists: it holds the agent's only key.
+ * (DEMETER_API_KEY, BACKEND_URL, PUBLIC_PLAY_URL, MOONLIGHTWEB_...). When
+ * the file exists it holds the agent's only key and stays as it is, but for
+ * one line: BACKEND_URL follows the environment, so that a machine can be
+ * pointed at a marketplace that has moved.
  */
 async function init() {
   const FILE = ".env.local";
   if (existsSync(FILE)) {
-    console.log(`agent/${FILE} exists and is left exactly as it is.`);
+    const moved = withBackendUrl(readFileSync(FILE, "utf-8"), process.env.BACKEND_URL);
+    if (moved === undefined) {
+      console.log(`agent/${FILE} exists and is left exactly as it is.`);
+    } else {
+      writeFileSync(FILE, moved, { mode: 0o600 });
+      console.log(`agent/${FILE}: BACKEND_URL is now ${process.env.BACKEND_URL?.trim()}. Everything else in it is as it was.`);
+    }
     return;
   }
   loadDotenv({ path: "../.env", override: false });

@@ -110,6 +110,28 @@ describe("the onboarding link", () => {
     expect(publisher.onboardingLink()).toBe("http://market.example:3000/sell/pc-abababababab#first-secret");
   });
 
+  it("keeps its secret for a day, then gets a new one", async () => {
+    const publisher = world.publisher();
+    await publisher.describe();
+    world.now = NOW + 24 * 60 * 60_000 - 1;
+    await publisher.describe();
+    expect(publisher.onboardingLink()).toContain("#first-secret");
+    world.now = NOW + 24 * 60 * 60_000;
+    await publisher.describe();
+    expect(publisher.onboardingLink()).toBe("http://market.example:3000/sell/pc-abababababab#second-secret");
+    expect(world.details().at(-1)!.onboardHash).toBe(sha256("second-secret"));
+    expect(world.saved).toMatchObject({ onboardToken: "second-secret", onboardAt: String(world.now) });
+  });
+
+  it("gets a new secret when one is asked for, and in place of one kept without its time", async () => {
+    world.saved = { onboardToken: "from-an-older-version", listingId: "pc-abababababab" };
+    const publisher = world.publisher();
+    await publisher.describe();
+    expect(publisher.onboardingLink()).toContain("#first-secret");
+    await publisher.describe(true);
+    expect(publisher.onboardingLink()).toContain("#second-secret");
+  });
+
   it("is gone once a seller is bound", async () => {
     const publisher = world.publisher();
     await publisher.describe();

@@ -12,8 +12,9 @@ const SCHEMA = `
   -- A machine for rent. What it is comes from its agent (signed with the
   -- claim key), what it costs and who is paid from its seller (signed with
   -- the wallet of "seller"). Until a seller is bound (bound_at) it is not
-  -- offered. onboard_hash and bind_token belong to the one-time link that
-  -- binds the seller and are never part of an answer to the public.
+  -- offered. onboard_hash, onboard_at and bind_token belong to the one-time
+  -- link that binds the seller (good for a day from onboard_at) and are never
+  -- part of an answer to the public.
   CREATE TABLE IF NOT EXISTS listings (
     id               TEXT PRIMARY KEY,
     title            TEXT NOT NULL,
@@ -148,6 +149,7 @@ const LISTING_COLUMNS: [name: string, type: string][] = [
   ["name", "TEXT NOT NULL DEFAULT ''"],
   ["steam_only", "INTEGER NOT NULL DEFAULT 0"],
   ["paused", "INTEGER NOT NULL DEFAULT 0"],
+  ["onboard_at", "INTEGER"],
 ];
 
 /**
