@@ -3,10 +3,10 @@
 import { useEffect, useRef } from "react";
 
 /**
- * A faint grid of dots behind the opening of a page, and on a desktop a
- * second, cyan one that shows only around the pointer. The grid is CSS; this
- * only tells it where the pointer is, once a frame at most, and not at all
- * for touch screens or people who asked for less motion.
+ * A faint grid of dots behind every page, fixed to the window, and on a
+ * desktop a second, cyan one that shows only around the pointer. The grid is
+ * CSS; this only tells it where the pointer is, once a frame at most, and not
+ * at all for touch screens or people who asked for less motion.
  */
 export function DotGrid() {
   const grid = useRef<HTMLDivElement>(null);
@@ -18,12 +18,9 @@ export function DotGrid() {
     let y = 0;
     const draw = () => {
       frame = 0;
-      const box = element.getBoundingClientRect();
-      const inside = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-      element.classList.toggle("lit", inside);
-      if (!inside) return;
-      element.style.setProperty("--mx", `${x - box.left}px`);
-      element.style.setProperty("--my", `${y - box.top}px`);
+      element.classList.add("lit");
+      element.style.setProperty("--mx", `${x}px`);
+      element.style.setProperty("--my", `${y}px`);
     };
     const move = (event: PointerEvent) => {
       x = event.clientX;

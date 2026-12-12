@@ -2,7 +2,9 @@ import * as T from "three";
 
 /**
  * The picture's finish: bloom for what is brighter than white, then tone
- * mapping onto the page's own background colour.
+ * mapping, onto a canvas that is clear wherever nothing was drawn, so that
+ * the page behind it (its colour, its grid of dots) shows right up to the
+ * case.
  *
  * The scene is drawn once into a half-float target, where the fan rings and
  * the meter are several times brighter than anything lit, so a threshold
@@ -44,7 +46,6 @@ const COMPOSE = /* glsl */ `
 uniform sampler2D map;
 uniform sampler2D near;
 uniform sampler2D far;
-uniform vec3 page;
 uniform float strength;
 varying vec2 vUv;
 vec3 aces(vec3 x) {
@@ -56,13 +57,15 @@ vec3 encode(vec3 c) {
 void main() {
   vec4 scene = texture2D(map, vUv);
   vec3 glow = (texture2D(near, vUv).rgb * 0.6 + texture2D(far, vUv).rgb) * strength;
-  // Where nothing was drawn the page's colour shows, exactly; the shadow
-  // under the case darkens it.
-  float cover = clamp(scene.a, 0.0, 1.0);
-  gl_FragColor = vec4(encode(aces(scene.rgb + glow)) + page * (1.0 - cover), 1.0);
+  // Where nothing was drawn the page shows through, exactly; the shadow
+  // under the case darkens it. The colour goes out premultiplied, so light
+  // with nothing behind it (the bloom) covers as much as it is bright.
+  vec3 colour = encode(aces(scene.rgb + glow));
+  float cover = max(clamp(scene.a, 0.0, 1.0), max(colour.r, max(colour.g, colour.b)));
+  gl_FragColor = vec4(colour, cover);
 }`;
 
-export function createPost(renderer: T.WebGLRenderer, page: string) {
+export function createPost(renderer: T.WebGLRenderer) {
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const triangle = new T.BufferGeometry();
   triangle.setAttribute("position", new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -85,13 +88,10 @@ export function createPost(renderer: T.WebGLRenderer, page: string) {
     new T.ShaderMaterial({ vertexShader: VERTEX, fragmentShader, uniforms, depthTest: false, depthWrite: false });
   const bright = material(BRIGHT, { map: { value: scene.texture }, threshold: { value: 1.25 } });
   const blur = material(BLUR, { map: { value: null }, step: { value: new T.Vector2() } });
-  // The page's colour goes out as it is written in CSS, so it is not decoded.
-  const pageColor = new T.Color().setStyle(page, T.LinearSRGBColorSpace);
   const compose = material(COMPOSE, {
     map: { value: scene.texture },
     near: { value: quarter[1].texture },
     far: { value: eighth[1].texture },
-    page: { value: pageColor },
     strength: { value: 0.9 },
   });
 

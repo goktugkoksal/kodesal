@@ -1,6 +1,5 @@
 import Link from "next/link";
 
-import { DotGrid } from "@/components/DotGrid";
 import { FilterBar } from "@/components/FilterBar";
 import { Machine, SellerCard } from "@/components/Machine";
 import { StateCard } from "@/components/ui";
@@ -42,7 +41,6 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
   return (
     <>
       <section className="market-head">
-        <DotGrid />
         <div>
           <h1>Machines online now</h1>
           <p className="lede">

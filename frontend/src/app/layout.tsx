@@ -9,6 +9,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { WalletProvider } from "@/client/wallet";
+import { DotGrid } from "@/components/DotGrid";
 import { Footer } from "@/components/Footer";
 import { Nav, SiteTags } from "@/components/Nav";
 import { Logo } from "@/components/ui";
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
+        <DotGrid />
         <WalletProvider network={network}>
           <header className="top">
             <div className="top-in">

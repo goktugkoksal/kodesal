@@ -17,7 +17,6 @@ import { buildFanGeometry } from "./vendor/pc-anatomy/fan";
  * move, and the whole case leans a little toward the pointer.
  */
 
-const PAGE = "#07080b";
 const CYAN = "#00e5ff";
 const VIOLET = "#7c4dff";
 const PINK = "#ff2bd6";
@@ -125,7 +124,7 @@ function floorTexture(): T.CanvasTexture {
 
 export function createHeroScene(container: HTMLElement, options: HeroSceneOptions): HeroScene {
   const canvas = document.createElement("canvas");
-  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
+  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: true, premultipliedAlpha: true, powerPreference: "high-performance" });
   if (!renderer.capabilities.isWebGL2 || !(renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float"))) {
     renderer.dispose();
     throw new Error("hero3d: this browser cannot draw to a half-float target");
@@ -136,7 +135,7 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
   renderer.info.autoReset = false;
   container.appendChild(canvas);
 
-  const post = createPost(renderer, PAGE);
+  const post = createPost(renderer);
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(22, 1, 10, 200);
 
