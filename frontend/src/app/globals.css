@@ -98,6 +98,7 @@
 @media (prefers-reduced-motion: reduce) {
   .chroma,
   .spinner,
+  .hero-pill .live .dot,
   .bar.waiting > span {
     animation: none !important;
   }
@@ -130,7 +131,6 @@
 
 html {
   color-scheme: dark;
-  /* The hero's picture is as wide as the window, scrollbar included. */
   overflow-x: clip;
   -webkit-text-size-adjust: 100%;
 }
@@ -962,10 +962,7 @@ legend {
 /* --- Marketplace --------------------------------------------------------- */
 
 /* The marketplace's opening. The text has the left of the content column to
-   itself, on the plain page. The picture keeps to the right of the same
-   column and ends where the filter box ends, a little past it at most, so the
-   whole PC shows at any width. Its left and bottom edges fade into the page;
-   the right one barely, so that the case is not eaten. */
+   itself, on the plain page; the 3D case stands in the right of it. */
 .hero {
   --split: 46%;
   position: relative;
@@ -977,32 +974,217 @@ legend {
   padding: 48px 0 28px;
 }
 
-.hero picture {
-  --fade:
-    linear-gradient(90deg, transparent 0%, #000 18%, #000 95%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, #000 10%, #000 68%, transparent 100%);
+.hero-text {
+  width: calc(var(--split) - 24px);
+}
+
+/* The 3D case fades in once its first frame is drawn. It stands in the right of the hero, its right edge on the content
+   column's, with the example's billing pill under it. */
+
+.hero-rig {
   position: absolute;
   z-index: -1;
-  top: 46px;
-  bottom: 54px;
-  left: var(--split);
-  right: max(-40px, calc(50% - 50vw));
+  top: 12px;
+  bottom: 0;
+  right: 0;
+  width: min(calc(100% - var(--split) + 40px), 700px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.hero-stage {
+  --fade:
+    linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
   -webkit-mask-image: var(--fade);
   -webkit-mask-composite: source-in;
   mask-image: var(--fade);
   mask-composite: intersect;
 }
 
-.hero-art {
-  display: block;
+.hero-canvas,
+.hero-canvas canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: right center;
+  display: block;
 }
 
-.hero-text {
-  width: calc(var(--split) - 24px);
+.hero-canvas {
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+
+.hero-stage.live .hero-canvas {
+  opacity: 1;
+}
+
+/* The loader: the meter in small, twelve segments filling bottom to top. */
+.hero-loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font: 500 11px/1 var(--digits);
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  transition: opacity 0.4s ease;
+}
+
+.hero-stage.live .hero-loader {
+  opacity: 0;
+}
+
+.hero-loader i {
+  --segments: repeating-linear-gradient(0deg, #000 0 5px, transparent 5px 8px);
+  position: relative;
+  width: 16px;
+  height: 93px;
+}
+
+.hero-loader i::before,
+.hero-loader i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, #00e5ff, #7c4dff, #ff2bd6);
+  -webkit-mask-image: var(--segments);
+  mask-image: var(--segments);
+}
+
+.hero-loader i::before {
+  opacity: 0.16;
+}
+
+.hero-loader i::after {
+  animation: meter-fill 1.5s steps(12, jump-none) infinite;
+}
+
+@keyframes meter-fill {
+  from {
+    clip-path: inset(100% 0 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+/* With less motion asked for there is no case to wait for. */
+@media (prefers-reduced-motion: reduce) {
+  .hero-loader {
+    display: none;
+  }
+}
+
+/* A cut-corner chip drawn like a button: its line colour all over, the fill
+   laid one pixel inside. */
+.hero-pill {
+  --cut: 8px;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 7px 12px;
+  background: var(--line-strong);
+  color: var(--text-muted);
+  font: 500 12px/1.4 var(--body);
+  white-space: nowrap;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+
+.hero-pill::before {
+  --in: calc(var(--cut) - 0.6px);
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background: var(--surface);
+  clip-path: polygon(0 0, calc(100% - var(--in)) 0, 100% var(--in), 100% 100%, var(--in) 100%, 0 calc(100% - var(--in)));
+}
+
+.hero-pill > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 0 9px;
+}
+
+.hero-pill > span + span:not(.example) {
+  border-left: 1px solid var(--line-strong);
+}
+
+.hero-pill b {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.hero-pill .time {
+  min-width: 5ch;
+}
+
+.hero-pill .what {
+  color: var(--text);
+}
+
+.hero-pill .live {
+  align-items: center;
+  gap: 7px;
+  padding-left: 2px;
+  font: 700 12px/1.4 var(--display);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--live);
+}
+
+.hero-pill .live .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 8px var(--live);
+  animation: live-pulse 2.4s ease-in-out infinite;
+}
+
+.hero-pill .example {
+  align-self: center;
+  margin-left: 2px;
+  padding: 3px 6px;
+  border: 1px solid var(--line-strong);
+  font: 500 10px/1 var(--digits);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* Wrapped onto several lines, the dividers would start some of them. */
+@media (max-width: 1100px) {
+  .hero-pill > span + span:not(.example) {
+    border-left: 0;
+  }
+}
+
+@keyframes live-pulse {
+  50% {
+    opacity: 0.45;
+    box-shadow: 0 0 2px var(--live);
+  }
 }
 
 .hero h1 {
@@ -2105,8 +2287,7 @@ fieldset:disabled .choices label {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* On a phone the text comes first, on the plain page; the picture, cropped
-     to the PC, follows it as a low band. */
+  /* On a phone the hero is its text, on the plain page. */
   .hero {
     display: block;
     min-height: 0;
@@ -2147,18 +2328,19 @@ fieldset:disabled .choices label {
     font-size: 26px;
   }
 
-  .hero picture {
+  /* No 3D on a phone: the pill follows the text. */
+  .hero-rig {
     position: static;
-    display: block;
-    --fade:
-      linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%),
-      linear-gradient(180deg, transparent 0%, #000 22%, #000 72%, transparent 100%);
-    height: min(220px, 56vw);
-    margin: 12px -16px 0;
+    width: auto;
+    margin-top: 20px;
   }
 
-  .hero-art {
-    object-position: center 60%;
+  .hero-stage {
+    display: none;
+  }
+
+  .hero-pill {
+    row-gap: 6px;
   }
 
   .panel,

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { FilterBar } from "@/components/FilterBar";
+import { Hero3D } from "@/components/hero3d/Hero3D";
 import { Price } from "@/components/Price";
 import { PresenceBadge, StateCard, stateClass } from "@/components/ui";
 import { filterOptions, listListings, type Listing } from "@/server/listings";
@@ -145,6 +146,11 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
   const options = filterOptions(db);
   const online = listListings(db, {}, now).filter((listing) => presence(listing) === "Online");
   const cheapest = cheapestPerMinute(online);
+  // The hero's example session is on the machine the "lowest price" is of.
+  const cheapestOnline = online.find((listing) => listing.pricePerMinute === cheapest);
+  const example = cheapestOnline
+    ? { gpu: cheapestOnline.gpu, city: cheapestOnline.city, pricePerMinute: cheapestOnline.pricePerMinute }
+    : null;
   const matching = listListings(db, filtersFrom(params), now);
   const listings = onlineOnly(params) ? matching.filter((listing) => presence(listing) === "Online") : matching;
   const filtered = params.size > 0;
@@ -191,11 +197,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
             <span className="tag quiet">Nothing to install</span>
           </div>
         </div>
-        {/* Decorative. After the text, so that a phone shows the text first. */}
-        <picture>
-          <source media="(max-width: 767px)" srcSet="/hero-phone.webp" width={960} height={746} />
-          <img className="hero-art" src="/hero.webp" width={1920} height={1080} alt="" fetchPriority="high" />
-        </picture>
+        <Hero3D example={example} />
       </section>
 
       {config.deployment === undefined && (
