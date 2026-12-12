@@ -62,6 +62,13 @@ export type AgentDeps = {
    * comes then is refused, like one the machine is in use for.
    */
   unfit?(): string | undefined;
+  /**
+   * Why the machine cannot let a buyer in yet (on a Steam-only machine:
+   * Steam is not ready), or undefined when it can. A lock that comes then is
+   * accepted and waits, and is given up like any machine that cannot get
+   * ready in time.
+   */
+  ready?(): Promise<string | undefined>;
   /** Called at the end of a look that found no session on the machine and nothing left to close. */
   idle?(): Promise<void>;
   /**
@@ -237,6 +244,7 @@ export class Agent {
           // Nobody new is let in while the last buyer is not shut out: closing
           // late would otherwise hit the one who came after.
           if (!(await this.settleOwed())) throw new NotReady();
+          if (!has(view, browser ? "invite" : "paired") && (await this.deps.ready?.()) !== undefined) throw new NotReady();
           if (browser) {
             await this.admit(lockTxHash, datum, view);
           } else {

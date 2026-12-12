@@ -56,6 +56,7 @@ export function Machine({
           </p>
         )}
         {state === "Paused" && <p className="why">The seller has paused rentals for now. Check back later.</p>}
+        {state === "Starting up" && <p className="why">The machine is getting Steam ready. It can be rented in a few minutes.</p>}
 
         <dl className="stats specs">
           <div>

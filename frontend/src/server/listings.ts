@@ -62,6 +62,8 @@ export type Listing = {
   inUse: boolean;
   /** The seller has taken it off the market for now: its agent runs, nobody can rent it. */
   paused: boolean;
+  /** Its agent's last heartbeat said the machine is still starting up (Steam not ready): nobody can rent it yet. */
+  starting: boolean;
 };
 
 export type ListingFilters = {
@@ -111,6 +113,7 @@ export type ListingRow = {
   name: string;
   steam_only: number;
   paused: number;
+  starting: number;
   in_use: number;
 };
 
@@ -151,6 +154,7 @@ const fromRow = (row: ListingRow, now: number): Listing => ({
   open: isOpen(row.open_from, row.open_to, now),
   inUse: row.in_use === 1,
   paused: row.paused === 1,
+  starting: row.starting === 1,
 });
 
 // A session holds its machine from registration until it ends, and at most

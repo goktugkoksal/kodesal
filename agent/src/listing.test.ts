@@ -39,6 +39,7 @@ class World {
   lovelace: bigint | undefined | Error = 12_000_000n;
   log: string[] = [];
   tokens = ["first-secret", "second-secret"];
+  notReady: string | undefined | Error = undefined;
 
   publisher() {
     const send = (kind: string) => async (note: SignedNote) => {
@@ -52,6 +53,10 @@ class World {
       balance: async () => {
         if (this.lovelace instanceof Error) throw this.lovelace;
         return this.lovelace;
+      },
+      notReady: async () => {
+        if (this.notReady instanceof Error) throw this.notReady;
+        return this.notReady;
       },
       state: { load: () => structuredClone(this.saved), save: (state) => (this.saved = structuredClone(state)) },
       address: "addr_test1agent",
@@ -189,6 +194,23 @@ describe("the seller the agent serves", () => {
     await publisher.describe();
     expect(world.details()[0]).not.toHaveProperty("onboardHash");
     expect(world.tokens).toHaveLength(2);
+  });
+});
+
+describe("a heartbeat while the machine starts up", () => {
+  it("says \"starting\" while the machine cannot let a buyer in, and nothing of it once it can", async () => {
+    const publisher = world.publisher();
+    world.notReady = "Steam is updating";
+    await publisher.beat();
+    world.notReady = new Error("tasklist answered 1");
+    await publisher.beat();
+    world.notReady = undefined;
+    await publisher.beat();
+    expect(world.details()).toEqual([
+      { lovelace: 12_000_000, state: "starting" },
+      { lovelace: 12_000_000, state: "starting" },
+      { lovelace: 12_000_000 },
+    ]);
   });
 });
 

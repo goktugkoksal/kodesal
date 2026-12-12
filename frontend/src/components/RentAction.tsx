@@ -16,7 +16,7 @@ export function RentAction({
   glow,
 }: {
   listing: { id: string; sellerKey: string | null };
-  /** Online, Offline, In use, Paused or Closed now. */
+  /** Online, Offline, In use, Starting up, Paused or Closed now. */
   state: string;
   glow?: boolean;
 }) {

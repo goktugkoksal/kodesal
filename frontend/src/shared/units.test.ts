@@ -94,6 +94,13 @@ describe("a listing's status line", () => {
     expect(presence({ online: false, open: false, inUse: true })).toBe("Offline");
   });
 
+  it("says Starting up while the machine's agent says it cannot take a buyer yet", () => {
+    expect(presence({ ...station, starting: true })).toBe("Starting up");
+    expect(presence({ ...station, starting: true, paused: true, open: false })).toBe("Starting up");
+    expect(presence({ ...station, starting: true, inUse: true })).toBe("In use");
+    expect(presence({ ...station, starting: true, online: false })).toBe("Offline");
+  });
+
   it("writes hours as HH:MM", () => {
     expect(timeOfDay(0)).toBe("00:00");
     expect(timeOfDay(605)).toBe("10:05");

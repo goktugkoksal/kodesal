@@ -246,13 +246,17 @@ export async function describeListing(db: Db, request: Signed, now: number, chec
 export async function heartbeat(db: Db, request: Signed, now: number, checks = REAL): Promise<AgentAnswer> {
   const claimKey = await agentOf("heartbeat", request, now, checks);
   let lovelace: unknown;
+  let state: unknown;
   try {
-    lovelace = (JSON.parse(request.detail) as { lovelace?: unknown }).lovelace;
+    ({ lovelace, state } = JSON.parse(request.detail) as { lovelace?: unknown; state?: unknown });
   } catch {
     lovelace = undefined;
   }
-  if (lovelace !== null && whole(lovelace, 0, Number.MAX_SAFE_INTEGER) === undefined) {
-    throw new ApiError(400, "A heartbeat's detail is { lovelace }: the agent's balance, or null when unknown");
+  if ((lovelace !== null && whole(lovelace, 0, Number.MAX_SAFE_INTEGER) === undefined) || (state !== undefined && state !== "starting")) {
+    throw new ApiError(
+      400,
+      'A heartbeat\'s detail is { lovelace, state? }: the agent\'s balance, or null when unknown, and state "starting" while the machine cannot take a buyer yet',
+    );
   }
   const known = byAgent(db, claimKey);
   if (known === undefined) throw new ApiError(404, "No listing belongs to this agent's key: describe the machine first");
@@ -260,9 +264,9 @@ export async function heartbeat(db: Db, request: Signed, now: number, checks = R
     throw new ApiError(409, "A newer heartbeat of this agent is already here");
   }
   db.prepare(
-    `UPDATE listings SET heartbeat_at = ?, last_seen_at = ?, agent_lovelace = COALESCE(?, agent_lovelace)
+    `UPDATE listings SET heartbeat_at = ?, last_seen_at = ?, agent_lovelace = COALESCE(?, agent_lovelace), starting = ?
      WHERE id = ?`,
-  ).run(request.at, now, lovelace, known.id);
+  ).run(request.at, now, lovelace, state === "starting" ? 1 : 0, known.id);
   db.prepare("INSERT OR IGNORE INTO uptime VALUES (?, ?)").run(known.id, Math.floor(now / UPTIME_SLOT_MS));
   return answer(byAgent(db, claimKey)!);
 }

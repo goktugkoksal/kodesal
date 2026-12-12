@@ -34,6 +34,7 @@ import { chooseApp, MoonlightWeb } from "./moonlightweb.js";
 import { qrBitmap } from "./qr.js";
 import { usualSteamDirs } from "./steam.js";
 import { SteamSignOut, windowsSteamSystem, withSteamSignOut } from "./steamlogin.js";
+import { SteamReadiness, windowsReadySystem } from "./steamready.js";
 import { SunshineApi } from "./sunshine.js";
 
 // The Cafe Agent: runs on the seller's machine, next to Sunshine (and, when
@@ -118,11 +119,15 @@ async function setUp() {
     const machine = await detectMachine(realSystem, settings.listing);
     return sellerGames === undefined ? machine : { ...machine, games: sellerGames.offered(machine.games), steamOnly: true };
   };
+  // A Steam-only machine is offered only while Steam is ready in the account that plays.
+  const readiness =
+    settings.steamOnly === undefined ? undefined : new SteamReadiness(windowsReadySystem, steamDir(settings), log);
   const publisher = new ListingPublisher({
     backend,
     sign: (note) => signListingNote(wallet, address, note),
     detect,
     balance: async () => (get === undefined ? undefined : addressLovelace(get, address)),
+    notReady: readiness && (() => readiness.notReady()),
     state: fileState(settings.stateFile),
     address,
     marketUrl: settings.marketUrl,
@@ -130,7 +135,7 @@ async function setUp() {
     log,
   });
 
-  return { settings, name, log, scrub, wallet, contract, address, claimKey, backend, detect, publisher, sellerGames };
+  return { settings, name, log, scrub, wallet, contract, address, claimKey, backend, detect, publisher, sellerGames, readiness };
 }
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
@@ -270,7 +275,7 @@ function sellerGamesOf(steamDir: string | undefined, stateFile: string, log: (li
   });
 }
 
-async function serve({ settings, name, log, wallet, contract, address, claimKey, backend, publisher, sellerGames }: Setup) {
+async function serve({ settings, name, log, wallet, contract, address, claimKey, backend, publisher, sellerGames, readiness }: Setup) {
   const reached: BuyerAccess =
     settings.buyerAccess === "moonlight"
       ? new MoonlightApp(new SunshineApi(settings.sunshine))
@@ -390,6 +395,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     now: Date.now,
     log,
     games: launcher,
+    ready: readiness && (() => readiness.notReady()),
     // Without a seller's list nobody could tell what a buyer brought.
     unfit:
       sellerGames === undefined
@@ -435,9 +441,9 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
       if (Date.now() - described >= DESCRIBE_MS) {
         await publisher.describe();
         described = Date.now();
-      } else {
-        await publisher.beat();
       }
+      // After a description too: only the heartbeat says whether the machine is still starting up.
+      await publisher.beat();
       const link = publisher.onboardingLink();
       if (link !== undefined && link !== linkShown) {
         linkShown = link;

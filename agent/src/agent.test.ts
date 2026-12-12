@@ -689,6 +689,45 @@ describe("playing in the browser", () => {
     expect(invites()).toHaveLength(0);
   });
 
+  it("accepts a lock while Steam is not ready, and lets the buyer in once it is", async () => {
+    let why: string | undefined = "Steam is updating";
+    agent = new Agent({ ...world.deps(), ready: async () => why });
+    await agent.tick();
+    world.now += 30_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+    expect(invites()).toHaveLength(0);
+
+    why = undefined;
+    world.now += 10_000;
+    await agent.tick();
+    expect(invites()).toHaveLength(1);
+    expect(world.kinds()).not.toContain("machine-problem");
+  });
+
+  it("gives the session up when Steam is still not ready after ninety seconds", async () => {
+    agent = new Agent({ ...world.deps(), ready: async () => "Steam is updating" });
+    await agent.tick();
+    world.now += 91_000;
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted", "machine-problem"]);
+    expect(invites()).toHaveLength(0);
+  });
+
+  it("does not ask whether Steam is ready once the buyer has their invitation", async () => {
+    let asked = 0;
+    let why: string | undefined;
+    agent = new Agent({ ...world.deps(), ready: async () => (asked++, why) });
+    await agent.tick();
+    expect(invites()).toHaveLength(1);
+    const before = asked;
+    why = "Steam is updating";
+    world.now += 91_000;
+    await agent.tick();
+    expect(asked).toBe(before);
+    expect(world.kinds()).not.toContain("machine-problem");
+  });
+
   it("writes one line for each try that fails", async () => {
     access.inviteFails = true;
     await agent.tick();

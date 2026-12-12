@@ -230,6 +230,8 @@ function Manager({
                 ? "Nobody can rent it"
                 : state === "In use"
                   ? "Someone is playing"
+                  : state === "Starting up"
+                    ? "Steam is installing or updating; buyers can rent it once it's ready"
                   : state === "Closed now"
                     ? `Open ${timeOfDay(listing.openFrom)}–${timeOfDay(listing.openTo)} UTC`
                     : "Buyers can rent it"}

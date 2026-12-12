@@ -214,6 +214,16 @@ describe("a heartbeat", () => {
     expect(getListing(db, ID, NOW + 200_000)?.online).toBe(false);
   });
 
+  it("says whether the machine is still starting up, which holds until the next heartbeat", async () => {
+    await bound();
+    await heartbeat(db, note("heartbeat", { lovelace: null, state: "starting" }, NOW + 5_000), NOW + 5_000, checks);
+    expect(getListing(db, ID, NOW + 5_000)).toMatchObject({ online: true, starting: true });
+    await heartbeat(db, note("heartbeat", { lovelace: null }, NOW + 35_000), NOW + 35_000, checks);
+    expect(getListing(db, ID, NOW + 35_000)).toMatchObject({ online: true, starting: false });
+    const odd = note("heartbeat", { lovelace: null, state: "ready to go" }, NOW + 65_000);
+    expect(await refusal(() => heartbeat(db, odd, NOW + 65_000, checks))).toBe(400);
+  });
+
   it("that was sent before does not count again", async () => {
     await bound();
     const beat = note("heartbeat", { lovelace: null }, NOW + 5_000);

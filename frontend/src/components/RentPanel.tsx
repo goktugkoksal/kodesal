@@ -184,7 +184,7 @@ export function RentPanel(props: {
     );
   }
 
-  const blocked = !listing.online || !listing.open || listing.inUse || listing.paused;
+  const blocked = !listing.online || !listing.open || listing.inUse || listing.paused || listing.starting;
 
   return (
     <>
@@ -270,7 +270,9 @@ export function RentPanel(props: {
             ? "Offline right now"
             : listing.inUse
               ? "In use right now"
-              : listing.paused
+              : listing.starting
+                ? "Starting up, back in a moment"
+                : listing.paused
                 ? "Paused by the seller"
                 : !listing.open
                 ? "Closed right now"

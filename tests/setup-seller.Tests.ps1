@@ -198,6 +198,14 @@ Describe 'a Steam-only account' {
     It 'does not stay paused by a file an agent left behind' {
         $ShellText | Should -BeLike '*DateLastModified, Now) < 120*'
     }
+    It 'counts a Steam of this account that started anew after an update as running, and so does not start another' {
+        $ShellText | Should -BeLike '*Win32_Process WHERE Name = ''steam.exe''*'
+        $ShellText | Should -BeLike '*If LCase(owner) = me Then SteamAlive = True*'
+        $ShellText.IndexOf('If SteamAlive() Then') | Should -BeLessThan $ShellText.IndexOf('-bigpicture')
+        # A WMI that cannot be reached must not stop the shell.
+        $ShellText.IndexOf('On Error Resume Next') | Should -BeLessThan $ShellText.IndexOf('GetObject("winmgmts:')
+        $ShellText | Should -BeLike '*If wmi Is Nothing Or me = "" Then Exit Function*'
+    }
     It 'never kills a process itself' {
         $ShellText | Should -Not -Match 'taskkill|Terminate'
     }
@@ -239,6 +247,70 @@ Describe 'a Steam-only account' {
         # Numbered 1, 2, 3... as the policy wants them.
         @(Get-KioskPolicyValues | Where-Object { $_.Path -like '*\DisallowRun' } | ForEach-Object { $_.Name }) |
             Should -Be @(1..$denied.Count | ForEach-Object { "$_" })
+    }
+}
+
+Describe 'Steam''s first start' {
+    BeforeAll {
+        function Lines([string[]]$Text) {
+            return (($Text | ForEach-Object { "[2026-12-01 10:00:00] $_" }) -join "`r`n") + "`r`n"
+        }
+        # The first install that got stuck in an account that is not an administrator.
+        $script:Stuck = Lines @(
+            'Startup - updater built Nov 20 2026 18:01:02',
+            'Checking for update on startup',
+            'Checking for available updates...',
+            'Downloading manifest: client-download.steampowered.com/client/steam_client_win32',
+            'Download complete.',
+            'Package file tenfoot_misc_all.zip.vz.0123 missing or incorrect size')
+        $script:Updated = Lines @(
+            'Startup - updater built Nov 20 2026 18:01:02',
+            'Downloading update (120,456 of 120,456 KB)...',
+            'Extracting package...',
+            'Installing update...',
+            'Cleaning up...',
+            'Update complete, launching...',
+            'Startup - updater built Nov 20 2026 18:01:02',
+            'Checking for available updates...',
+            'Download complete.',
+            'Nothing to do',
+            'Verifying installation...',
+            'Verification complete')
+    }
+    It 'is not finished while the bootstrap log ends in an update under way' {
+        Test-SteamBootstrapBusy -Log $Stuck | Should -BeTrue
+        Test-SteamBootstrapBusy -Log ($Updated + (Lines @('Downloading update (1,024 of 9,999 KB)...'))) | Should -BeTrue
+        Test-SteamBootstrapBusy -Log ($Updated + (Lines @('Installing update...'))) | Should -BeTrue
+    }
+    It 'is finished once the update is complete and verified' {
+        Test-SteamBootstrapBusy -Log $Updated | Should -BeFalse
+        Test-SteamBootstrapBusy -Log (Lines @('Update complete, launching...')) | Should -BeFalse
+    }
+    It 'goes by the last line that tells where Steam is' {
+        Test-SteamBootstrapBusy -Log ($Updated + (Lines @('Opted-in Controller State: 0'))) | Should -BeFalse
+        Test-SteamBootstrapBusy -Log ($Stuck + (Lines @('Opted-in Controller State: 0'))) | Should -BeTrue
+    }
+    It 'is not held up by a log that is not there or is empty' {
+        Test-SteamBootstrapBusy -Log $null | Should -BeFalse
+        Test-SteamBootstrapBusy -Log '' | Should -BeFalse
+    }
+    It 'is not finished without the client''s files' {
+        $dir = Join-Path $TestDrive 'Steam'
+        [void](New-Item -ItemType Directory -Path (Join-Path $dir 'package') -Force)
+        Test-SteamClientReady -SteamDir $dir | Should -BeFalse
+        Set-Content -Path (Join-Path $dir 'package\steam_client_win32.installed') -Value ''
+        Test-SteamClientReady -SteamDir $dir | Should -BeFalse
+        Set-Content -Path (Join-Path $dir 'steamui.dll') -Value ''
+        Test-SteamClientReady -SteamDir $dir | Should -BeTrue
+        [void](New-Item -ItemType Directory -Path (Join-Path $dir 'logs') -Force)
+        Set-Content -Path (Join-Path $dir 'logs\bootstrap_log.txt') -Value $Stuck -NoNewline
+        Test-SteamClientReady -SteamDir $dir | Should -BeFalse
+        Set-Content -Path (Join-Path $dir 'logs\bootstrap_log.txt') -Value $Updated -NoNewline
+        Test-SteamClientReady -SteamDir $dir | Should -BeTrue
+    }
+    It 'waits ten minutes at most a try' {
+        $SteamWarmUpMinutes | Should -Be 10
+        $SteamServiceName | Should -BeExactly 'Steam Client Service'
     }
 }
 

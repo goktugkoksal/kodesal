@@ -150,6 +150,7 @@ const LISTING_COLUMNS: [name: string, type: string][] = [
   ["steam_only", "INTEGER NOT NULL DEFAULT 0"],
   ["paused", "INTEGER NOT NULL DEFAULT 0"],
   ["onboard_at", "INTEGER"],
+  ["starting", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 /**

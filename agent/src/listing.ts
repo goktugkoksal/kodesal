@@ -90,6 +90,12 @@ export type PublisherDeps = {
   detect(): Promise<Machine>;
   /** The agent's balance in lovelace; undefined when it cannot be read just now. */
   balance(): Promise<bigint | undefined>;
+  /**
+   * Why the machine cannot let a buyer in yet, or undefined when it can. While
+   * there is a reason the heartbeat says "starting" and the marketplace does
+   * not offer the machine.
+   */
+  notReady?(): Promise<string | undefined>;
   state: StateStore;
   /** The agent's own address. */
   address: string;
@@ -158,7 +164,7 @@ export class ListingPublisher {
     this.take(await this.deps.backend.describe(await this.signed("describe", detail)));
   }
 
-  /** Say the agent is running, and what it holds. */
+  /** Say the agent is running, what it holds, and whether it is still starting up. */
   async beat(): Promise<void> {
     let lovelace: bigint | undefined;
     try {
@@ -166,7 +172,16 @@ export class ListingPublisher {
     } catch {
       lovelace = undefined;
     }
-    const detail = JSON.stringify({ lovelace: lovelace === undefined ? null : Number(lovelace) });
+    let starting = false;
+    try {
+      starting = (await this.deps.notReady?.()) !== undefined;
+    } catch {
+      starting = true;
+    }
+    const detail = JSON.stringify({
+      lovelace: lovelace === undefined ? null : Number(lovelace),
+      ...(starting ? { state: "starting" } : {}),
+    });
     this.take(await this.deps.backend.heartbeat(await this.signed("heartbeat", detail)));
   }
 

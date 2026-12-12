@@ -256,6 +256,11 @@ $SteamShell = Join-Path $KioskDir 'steam-shell.vbs'
 # read the folder and not write it.
 $SteamPauseDir = Join-Path $env:ProgramData 'kodesal-steam'
 $SteamPause = Join-Path $SteamPauseDir 'pause'
+# Steam's first start finishes installing its client; done here, as an
+# administrator, because it gets stuck in an account that is not one.
+$SteamWarmUpMinutes = 10
+# Lets Steam update itself later from the account that plays.
+$SteamServiceName = 'Steam Client Service'
 $AdministratorsSid = 'S-1-5-32-544'
 # What earlier versions of this script made under the project's old name;
 # each run removes what is left of them.
@@ -448,6 +453,11 @@ function Get-SteamShellScript {
     # The agent puts the file there to sign a buyer out and takes it away
     # when that is done. A pause file older than two minutes is one an agent
     # left behind when it was stopped, and does not count.
+    #
+    # Steam updates itself while it runs, between rentals too, and starts
+    # anew after an update: the steam.exe it was started as exits and another
+    # one of this account carries on. That one counts as Steam running, so
+    # Steam is not started again over it.
     $quoted = $SteamExe.Replace('"', '')
     $pause = $PauseFile.Replace('"', '')
     $lines = @(
@@ -456,6 +466,25 @@ function Get-SteamShellScript {
         'Set files = CreateObject("Scripting.FileSystemObject")',
         "steam = `"`"`"$quoted`"`"`"",
         "pause = `"$pause`"",
+        'Set wmi = Nothing',
+        'me = ""',
+        'On Error Resume Next',
+        'Set wmi = GetObject("winmgmts:\\.\root\cimv2")',
+        'me = LCase(CreateObject("WScript.Network").UserName)',
+        'On Error GoTo 0',
+        'Function SteamAlive()',
+        '    SteamAlive = False',
+        '    If wmi Is Nothing Or me = "" Then Exit Function',
+        '    On Error Resume Next',
+        '    For Each found In wmi.ExecQuery("SELECT * FROM Win32_Process WHERE Name = ''steam.exe''")',
+        '        owner = ""',
+        '        domain = ""',
+        '        If found.GetOwner(owner, domain) = 0 Then',
+        '            If LCase(owner) = me Then SteamAlive = True',
+        '        End If',
+        '    Next',
+        '    On Error GoTo 0',
+        'End Function',
         'Set running = Nothing',
         'asked = False',
         'waited = True',
@@ -468,6 +497,12 @@ function Get-SteamShellScript {
         '    End If',
         '    alive = False',
         '    If Not (running Is Nothing) Then alive = (running.Status = 0)',
+        '    If Not alive And Not paused Then',
+        '        If SteamAlive() Then',
+        '            alive = True',
+        '            WScript.Sleep 1500',
+        '        End If',
+        '    End If',
         '    If paused Then',
         '        If Not asked Then shell.Run steam & " -shutdown", 0, False',
         '        asked = True',
@@ -487,6 +522,25 @@ function Get-SteamShellScript {
         'Loop'
     )
     return ($lines -join "`r`n") + "`r`n"
+}
+
+function Test-SteamBootstrapBusy {
+    # Whether Steam's bootstrap log (logs\bootstrap_log.txt) ends in a step
+    # under way: the last line that says where Steam is is one of an update
+    # being checked for, downloaded, extracted, installed or verified. The
+    # agent reads it the same way (bootstrapBusy in agent/src/steamready.ts).
+    param([AllowNull()][AllowEmptyString()][string]$Log)
+    if ([string]::IsNullOrEmpty($Log)) { return $false }
+    $done = @('nothing to do', 'update complete', 'verification complete', 'up to date')
+    $busy = @('checking for (available )?updates?', 'downloading (manifest|update)', 'package file .* missing or incorrect size',
+        'extracting package', 'installing update', 'verifying installation', 'performing checksum verification', 'cleaning up')
+    $lines = @($Log -split "`r?`n")
+    for ($index = $lines.Count - 1; $index -ge 0; $index--) {
+        $line = $lines[$index]
+        foreach ($pattern in $done) { if ($line -match $pattern) { return $false } }
+        foreach ($pattern in $busy) { if ($line -match $pattern) { return $true } }
+    }
+    return $false
 }
 
 function Get-SteamShellCommand {
@@ -926,6 +980,114 @@ function Find-SteamExe {
     return $null
 }
 
+function Get-SteamBootstrapLog {
+    # The last 64 KiB of Steam's bootstrap log, or $null when there is none.
+    # Steam keeps the file open, so it is read with others' writes allowed.
+    param([Parameter(Mandatory = $true)][string]$SteamDir)
+    $path = Join-Path $SteamDir 'logs\bootstrap_log.txt'
+    if (-not (Test-Path $path)) { return $null }
+    try {
+        $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $length = [int][Math]::Min($stream.Length, 65536)
+            [void]$stream.Seek(-$length, [IO.SeekOrigin]::End)
+            $buffer = New-Object byte[] $length
+            $read = $stream.Read($buffer, 0, $length)
+            return [Text.Encoding]::UTF8.GetString($buffer, 0, $read)
+        }
+        finally { $stream.Dispose() }
+    }
+    catch { return $null }
+}
+
+function Test-SteamClientReady {
+    # Steam's client is installed (what its bootstrapper downloads on the
+    # first start) and no update of it is under way.
+    param([Parameter(Mandatory = $true)][string]$SteamDir)
+    if (-not (Test-Path (Join-Path $SteamDir 'package\steam_client_win32.installed'))) { return $false }
+    if (-not (Test-Path (Join-Path $SteamDir 'steamui.dll'))) { return $false }
+    return (-not (Test-SteamBootstrapBusy -Log (Get-SteamBootstrapLog -SteamDir $SteamDir)))
+}
+
+function Get-SteamProcess {
+    # Steam's processes in this setup's own session, or with -Others in every other one.
+    param(
+        [string]$Name = 'steam',
+        [switch]$Others
+    )
+    $session = (Get-Process -Id $PID).SessionId
+    return @(Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object {
+            ($_.SessionId -eq $session) -ne [bool]$Others
+        })
+}
+
+function Set-SteamPause {
+    # The pause file, written anew: the account's shell keeps Steam closed
+    # while it is younger than two minutes.
+    [void](New-Item -ItemType Directory -Path $SteamPauseDir -Force)
+    [IO.File]::WriteAllText($SteamPause, 'setup')
+}
+
+function Stop-SetupSteam {
+    # Has the Steam this setup started close itself, and ends it after a minute.
+    param([Parameter(Mandatory = $true)][string]$SteamExe)
+    if ((Get-SteamProcess).Count -eq 0) { return }
+    Start-Process -FilePath $SteamExe -ArgumentList '-shutdown' | Out-Null
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and (Get-SteamProcess).Count -gt 0) { Start-Sleep -Seconds 2 }
+    $left = Get-SteamProcess
+    if ($left.Count -gt 0) {
+        Write-Log '      Steam did not close within a minute; it was ended.'
+        $left | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Invoke-SteamWarmUp {
+    # Starts Steam once as administrator, waits until its client is fully
+    # installed and it runs (its web helper is up), and closes it again. Ten
+    # minutes at most, tried twice. The account that plays keeps its Steam
+    # closed meanwhile (the pause file); one that is still running after 30
+    # seconds is ended, since two Steams must not install into one folder.
+    param([Parameter(Mandatory = $true)][string]$SteamExe)
+    $steamDir = Split-Path -Parent $SteamExe
+    try {
+        Set-SteamPause
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $deadline -and (Get-SteamProcess -Others).Count -gt 0) { Start-Sleep -Seconds 2 }
+        $others = Get-SteamProcess -Others
+        if ($others.Count -gt 0) {
+            Write-Log '      Steam of the account that plays did not close; it was ended.'
+            $others | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Write-Log "      Starting Steam to finish installing its client (try $attempt of 2, $SteamWarmUpMinutes minutes at most)"
+            Start-Process -FilePath $SteamExe -ArgumentList '-silent' | Out-Null
+            $deadline = (Get-Date).AddMinutes($SteamWarmUpMinutes)
+            $readyLooks = 0
+            while ((Get-Date) -lt $deadline -and $readyLooks -lt 2) {
+                Start-Sleep -Seconds 5
+                Set-SteamPause
+                $running = (Get-SteamProcess -Name 'steamwebhelper').Count -gt 0
+                if ($running -and (Test-SteamClientReady -SteamDir $steamDir)) { $readyLooks++ } else { $readyLooks = 0 }
+            }
+            Stop-SetupSteam -SteamExe $SteamExe
+            if ($readyLooks -ge 2) {
+                Write-Log '      Steam''s client is installed and up to date.'
+                return
+            }
+            Write-Log "      Steam's client was not installed within $SteamWarmUpMinutes minutes."
+        }
+        throw "Steam could not finish installing its client (tried twice, $SteamWarmUpMinutes minutes each). Check that this PC reaches the internet and run the setup again. Steam's own log: $(Join-Path $steamDir 'logs\bootstrap_log.txt')"
+    }
+    finally {
+        Remove-Item -Path $SteamPause -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-SteamService {
+    return ($null -ne (Get-Service -Name $SteamServiceName -ErrorAction SilentlyContinue))
+}
+
 function Test-MoonlightWebAnswers {
     if (-not (Test-Command 'curl.exe')) { return $false }
     $previous = $ErrorActionPreference
@@ -1092,6 +1254,23 @@ function Step-Prerequisites {
         $file = Save-VerifiedDownload -Url $Downloads.Steam.Url -Sha256 $Downloads.Steam.Sha256
         Install-Downloaded -What 'Steam' -FilePath $file -Arguments $Downloads.Steam.Args
         if ($null -eq (Find-SteamExe)) { throw 'Steam was installed but steam.exe is not found.' }
+    }
+
+    # Steam's installer puts only its bootstrapper there; the client comes on
+    # its first start, which does not get through in an account that is not
+    # an administrator. So it is done here, and the service that lets Steam
+    # update itself from such an account is made sure of.
+    Invoke-Step -Name 'Steam''s client' -Done { Test-SteamClientReady -SteamDir (Split-Path -Parent (Find-SteamExe)) } `
+        -Plan "start Steam once as administrator until its client is installed and up to date ($SteamWarmUpMinutes minutes at most, tried twice), then close it" -Do {
+        Invoke-SteamWarmUp -SteamExe (Find-SteamExe)
+    }
+    Invoke-Step -Name $SteamServiceName -Done { Test-SteamService } `
+        -Plan "install the $SteamServiceName (Steam\bin\steamservice.exe /install), so that Steam can update itself in the account buyers play in" -Do {
+        $service = Join-Path (Split-Path -Parent (Find-SteamExe)) 'bin\steamservice.exe'
+        if (-not (Test-Path $service)) { throw "Steam's service program is not there ($service). Run the setup again." }
+        [void](Invoke-Tool -Exe $service -Arguments @('/install'))
+        if (-not (Test-SteamService)) { [void](Invoke-Tool -Exe $service -Arguments @('/repair')) }
+        if (-not (Test-SteamService)) { throw "The $SteamServiceName could not be installed. See $SetupLog." }
     }
 
     Write-Phase 'ViGEmBus (gamepads)'
