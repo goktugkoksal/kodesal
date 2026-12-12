@@ -44,7 +44,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
         <div>
           <h1>Machines online now</h1>
           <p className="lede">
-            Pick one, lock ADA once and play in your browser. You pay only the minutes you use.
+            Pick one, lock ADA once and play in your browser. You pay only for the minutes you use.
           </p>
         </div>
         <dl className="market-stats">

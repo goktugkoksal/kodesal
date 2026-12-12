@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Price } from "@/components/Price";
 import { PresenceBadge, stateClass } from "@/components/ui";
 import type { Listing } from "@/server/listings";
-import { cpuLabel } from "@/shared/hardware";
+import { cpuLabel, cpuShort, gpuShort } from "@/shared/hardware";
 import { ago } from "@/shared/money";
 import { ada, duration, presence, timeOfDay } from "@/shared/units";
 
@@ -40,18 +40,18 @@ export function Machine({ listing, now }: { listing: Listing; now: number }) {
           </p>
         )}
 
-        <dl className="stats three">
+        <dl className="stats specs">
           <div>
             <dt>GPU</dt>
-            <dd>
-              {listing.gpu}
-              {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
+            <dd title={listing.gpu}>
+              {gpuShort(listing.gpu)}
+              {listing.vramGb > 0 && <> · {listing.vramGb} GB</>}
             </dd>
           </div>
           <div>
             <dt>CPU · RAM</dt>
-            <dd>
-              {cpuLabel(listing.cpu)} · {listing.ramGb} GB
+            <dd title={cpuLabel(listing.cpu)}>
+              {cpuShort(listing.cpu)} · {listing.ramGb} GB
             </dd>
           </div>
           <div>

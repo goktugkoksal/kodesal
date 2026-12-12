@@ -20,6 +20,29 @@ export function cpuLabel(cpu: string): string {
   return count > 0 ? `${name} · ${count} ${count === 1 ? "thread" : "threads"}` : name;
 }
 
+/**
+ * The same in a card's narrow cell: without the maker, the generation and the
+ * tier, which leaves the family and the model ("Xeon 8259CL · 4 threads").
+ */
+export function cpuShort(cpu: string): string {
+  return cpuLabel(cpu)
+    .replace(/^\d+th Gen\s+/i, "")
+    .replace(/^(?:Intel|AMD)\s+/i, "")
+    .replace(/^Core\s+(?=i\d)/i, "")
+    .replace(/\b(?:Platinum|Gold|Silver|Bronze)\s+/i, "");
+}
+
+/** A graphics card's name in a card's narrow cell: without its maker ("Tesla T4", "RTX 4070"). */
+export function gpuShort(gpu: string): string {
+  const short = gpu
+    .replace(/\((?:R|TM|C)\)/gi, " ")
+    .replace(/^\s*(?:NVIDIA|AMD|Intel)\s+/i, "")
+    .replace(/^GeForce\s+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return short || gpu;
+}
+
 /** The longest name a seller may give a machine. */
 export const MAX_MACHINE_NAME = 40;
 

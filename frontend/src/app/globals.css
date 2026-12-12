@@ -390,8 +390,33 @@ legend,
   cursor: pointer;
 }
 
+/* Its outline, drawn as a button's is (see .btn): the edge colour all over,
+   the fill one pixel inside it in the same cut shape. Without one the dark
+   fill reads as running off the header's edge. */
+.wallet-button {
+  --edge: var(--line-strong);
+  --inside: #141822;
+  position: relative;
+  isolation: isolate;
+  background: var(--edge);
+}
+
+.wallet-button::before {
+  --in: calc(var(--cut) - 0.6px);
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background: var(--inside);
+  clip-path: polygon(0 0, calc(100% - var(--in)) 0, 100% var(--in), 100% 100%, var(--in) 100%, 0 calc(100% - var(--in)));
+}
+
 .wallet-button:hover {
-  background: #1b2130;
+  --inside: #1b2130;
+}
+
+.wallet-button.connect {
+  --edge: #00e5ff80;
 }
 
 .wallet-button.connect {
@@ -692,6 +717,21 @@ main {
 
 .stats.three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* A machine card's three: the two that hold names get the room, and no cell
+   runs past two lines. */
+.stats.specs {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto;
+}
+
+.stats.specs dd {
+  font-size: 14px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: normal;
 }
 
 .stats > div {
@@ -1264,7 +1304,9 @@ legend {
 
 .market-head .lede {
   margin-top: 10px;
+  max-width: none;
   font-size: 16px;
+  text-wrap: pretty;
 }
 
 .market-stats {
@@ -1668,19 +1710,6 @@ section:has(> .how) + .band {
 
 .live-seller a:hover {
   color: #ffc4f1;
-}
-
-.live-hint {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 10px;
-  padding: 22px;
-}
-
-.live-hint p {
-  font-size: 14px;
-  color: var(--text-faint);
 }
 
 /* Text on one side, a panel on the other. */
@@ -2892,11 +2921,24 @@ fieldset:disabled .choices label {
     order: 3;
     width: calc(100% + 32px);
     margin: 0 -16px;
-    padding: 0 16px;
+    /* The row scrolls sideways: its right edge fades out to say so, and the
+       last page has room to come clear of the fade. */
+    padding: 0 56px 0 16px;
     gap: 0 24px;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+  }
+
+  /* The wallet button is never squeezed or pushed off the row: the name gives way. */
+  .wallet {
+    flex: none;
+  }
+
+  .brand {
+    min-width: 0;
   }
 
   .nav::-webkit-scrollbar {
@@ -2919,7 +2961,8 @@ fieldset:disabled .choices label {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .stats.three {
+  .stats.three,
+  .stats.specs {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -2953,10 +2996,6 @@ fieldset:disabled .choices label {
 
   .live-seller {
     min-height: 0;
-  }
-
-  .live-hint {
-    padding: 0;
   }
 
   .entry {
@@ -3123,4 +3162,11 @@ fieldset:disabled .choices label {
 
 .wallet-button {
   --cut: 10px;
+}
+
+/* A narrow phone: the network's tag gives its place to the wallet button. */
+@media (max-width: 359px) {
+  .top .tag {
+    display: none;
+  }
 }

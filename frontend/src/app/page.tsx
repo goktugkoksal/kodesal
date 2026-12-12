@@ -195,18 +195,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
               <a href="#sellers">Become a seller →</a>
             </li>
           )}
-          {shown.length < LIVE - 1 && (
-            <li className="live-hint">
-              <span className="label">
-                {shown.length === 0 ? "No machine online right now" : `Showing up to ${LIVE} online machines`}
-              </span>
-              <p>
-                {shown.length === 0
-                  ? "Sellers come online when their PCs are free, often in the evening. Every listed machine is on the marketplace."
-                  : "Filter by game, region, GPU and price on the marketplace."}
-              </p>
-            </li>
-          )}
         </ul>
       </section>
 
