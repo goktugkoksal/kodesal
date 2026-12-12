@@ -290,7 +290,16 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
   model.add(housingMesh);
 
   const lamp = new T.MeshBasicMaterial({ toneMapped: false });
-  const meter = new T.InstancedMesh(new T.BoxGeometry(SEGMENT.width, SEGMENT.height, 0.05), lamp, METER_SEGMENTS);
+  // A segment is an outline with a fill laid just inside it. Unlit, the fill
+  // is faint and the outline a thin line of the segment's colour; lit, both
+  // are the same and it reads as one lamp.
+  const LINE = 0.04;
+  const outline = new T.InstancedMesh(new T.BoxGeometry(SEGMENT.width, SEGMENT.height, 0.05), lamp, METER_SEGMENTS);
+  const meter = new T.InstancedMesh(
+    new T.BoxGeometry(SEGMENT.width - LINE * 2, SEGMENT.height - LINE * 2, 0.06),
+    lamp,
+    METER_SEGMENTS,
+  );
   const segmentColours: T.Color[] = [];
   const spot = new T.Object3D();
   const [cyan, violet, pink] = [CYAN, VIOLET, PINK].map((color) => new T.Color(color));
@@ -303,24 +312,30 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
     spot.rotation.set(0, meterYaw, 0);
     spot.updateMatrix();
     meter.setMatrixAt(i, spot.matrix);
+    outline.setMatrixAt(i, spot.matrix);
     // The logo's gradient, bottom to top.
     const along = i / (METER_SEGMENTS - 1);
     segmentColours.push(
       along < 0.5 ? cyan.clone().lerp(violet, along * 2) : violet.clone().lerp(pink, along * 2 - 1),
     );
   }
-  /** An unlit segment still shows its colour, so the twelve read as a scale. */
-  const UNLIT = 0.2;
+  /** An unlit segment still shows its colour, so the twelve read as a scale:
+   *  faintly filled, and outlined well under what blooms. */
+  const UNLIT = 0.11;
+  const UNLIT_LINE = 0.5;
+  const LIT = 2.8;
   const shade = new T.Color();
   const showMeter = (elapsed: number) => {
     for (let i = 0; i < METER_SEGMENTS; i++) {
       const level = segmentLevel(i, elapsed);
-      meter.setColorAt(i, shade.copy(segmentColours[i]).multiplyScalar(UNLIT + level * (2.8 - UNLIT)));
+      meter.setColorAt(i, shade.copy(segmentColours[i]).multiplyScalar(UNLIT + level * (LIT - UNLIT)));
+      outline.setColorAt(i, shade.copy(segmentColours[i]).multiplyScalar(UNLIT_LINE + level * (LIT - UNLIT_LINE)));
     }
     if (meter.instanceColor) meter.instanceColor.needsUpdate = true;
+    if (outline.instanceColor) outline.instanceColor.needsUpdate = true;
   };
   showMeter(Date.now() - options.startedAt);
-  model.add(meter);
+  model.add(outline, meter);
 
   // ── The floor: a blurred blot under the feet, no shadow maps ────────────
 
