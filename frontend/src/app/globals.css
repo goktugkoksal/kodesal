@@ -3798,3 +3798,39 @@ fieldset:disabled .choices label {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }
+
+/* --- The session running in this browser, under the header ---------------- */
+
+.running-session {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-raised);
+}
+
+.running-session a {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 8px 24px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.running-session .badge {
+  font-size: 12px;
+}
+
+.running-session .open {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.running-session a:hover .open,
+.running-session a:focus-visible .open {
+  text-decoration: underline;
+}
+
+body:has(.frame.meter) .running-session {
+  display: none;
+}

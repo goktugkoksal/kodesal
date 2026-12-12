@@ -12,6 +12,7 @@ import { WalletProvider } from "@/client/wallet";
 import { DotGrid } from "@/components/DotGrid";
 import { Footer } from "@/components/Footer";
 import { Nav, SiteTags } from "@/components/Nav";
+import { RunningSession } from "@/components/RunningSession";
 import { Logo } from "@/components/ui";
 import { WalletButton } from "@/components/WalletButton";
 
@@ -54,6 +55,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <WalletButton network={network} />
             </div>
           </header>
+          <RunningSession />
           <main>{children}</main>
           <Footer />
         </WalletProvider>

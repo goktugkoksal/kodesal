@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WalletSession } from "@/server/reputation";
 import type { Session } from "@/server/sessions";
 
-import { mergeSessions, sessionState, type BrowserSession } from "./sessions";
+import { mergeSessions, runningSession, sessionState, type BrowserSession } from "./sessions";
 
 const NOW = 1_800_000_000_000;
 const hash = (byte: string) => byte.repeat(32);
@@ -119,5 +119,22 @@ describe("where a session stands", () => {
 
   it("is only locked when it is on-chain and no session was started for it", () => {
     expect(sessionState({ session: null, escrow }, NOW)).toBe("locked");
+  });
+});
+
+describe("the session running in this browser", () => {
+  it("is the newest live one", () => {
+    const older = inBrowser(hash("a1"), { startedAt: NOW - 60_000 });
+    const newer = inBrowser(hash("b2"));
+    expect(runningSession([older, newer], NOW)).toBe(hash("b2"));
+  });
+
+  it("is none when every session is over, unknown or past its deadline", () => {
+    const ended = inBrowser(hash("a1"), { status: "ended" });
+    const settled = inBrowser(hash("b2"), { status: "settled", settledBy: hash("c1") });
+    const unknown = inBrowser(hash("c3"), null);
+    expect(runningSession([ended, settled, unknown], NOW)).toBeUndefined();
+    expect(runningSession([inBrowser(hash("d4"))], NOW + 91 * 60_000)).toBeUndefined();
+    expect(runningSession([], NOW)).toBeUndefined();
   });
 });

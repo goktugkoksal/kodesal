@@ -71,3 +71,13 @@ export function sessionState(row: Pick<SessionRow, "session" | "escrow">, now: n
   if (session === null) return "locked";
   return session.status === "active" ? "live" : "settling";
 }
+
+/**
+ * The session of this browser that is running now, for the banner on every
+ * page: the newest one that is live, or undefined when none is.
+ */
+export function runningSession(browser: readonly BrowserSession[], now: number): string | undefined {
+  const live = browser.filter((one) => one.session !== null && sessionState({ session: one.session, escrow: null }, now) === "live");
+  live.sort((a, b) => lockedAt({ session: b.session, escrow: null }) - lockedAt({ session: a.session, escrow: null }));
+  return live[0]?.lockTxHash;
+}
