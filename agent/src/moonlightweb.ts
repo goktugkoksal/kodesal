@@ -18,13 +18,27 @@ import type { PairResult } from "./sunshine.js";
 //   GET  /api/hosts                          { hosts: [{ uuid, name, customName, pairState, isLocalHost }] }
 //   GET  /api/hosts/<uuid>/apps              { apps: [{ id, name, device? }] }
 //   POST /api/share/slots/2/permissions      { gamepad, keyboardMouse, hid }
-//   POST /api/share/slots/2/activate         { ttl_secs, host_uuid, app_id } -> { url, pin, permissions }
-//   GET  /api/share/status                   { slots: [{ slot, state, streaming }] }
+//   POST /api/share/slots/2/activate         { ttl_secs, host_uuid, app_id } -> { url, reach, pin, permissions }
+//   GET  /api/share/status?host=<uuid>       { slots: [{ slot, state, streaming }], link_address }
+//   POST /api/share/link-address             { host_uuid, link_address }: where a host's links lead
+//   GET  /api/internet/status                { internet_access_enabled, rendezvous: { url, online } }
 //   POST /api/share/slots/2/deactivate       revokes link, PIN and the guest's cookie
 //   POST /api/hosts/<uuid>/stop-session      ends every stream on the host and closes the app
 //
-// (backend/src/server/routes/HostRoutes.cpp, ShareRoutes.cpp, ShareManager.cpp
-// and the stop-session route in backend/src/main.cpp.)
+// (backend/src/server/routes/HostRoutes.cpp, ShareRoutes.cpp, SystemRoutes.cpp,
+// ShareManager.cpp and the stop-session route in backend/src/main.cpp.)
+//
+// Where the link leads. With MoonlightWeb's "Internet access" on, the machine
+// holds a line to MoonlightWeb's rendezvous server and has a public address
+// there, https://stream.moonlightweb.top/<id>. A link left on "Automatic" then
+// comes back as <that address>#t=<token> with reach "public": the buyer's
+// browser asks the rendezvous for the machine, the two set up a direct WebRTC
+// connection, and page, video and input all travel inside it. No VPN, no
+// certificate, no web port open on this PC. The token rides in the fragment,
+// which the rendezvous is never sent. That link is used as it comes. Only
+// when MoonlightWeb has no public address does PUBLIC_PLAY_URL count: the
+// address of MoonlightWeb's own page on this PC, as buyers reach it (a VPN
+// address, a forwarded port), with the token in the path, /p/<token>.
 //
 // There is nothing to log in with. MoonlightWeb gives a caller on the machine
 // itself, asking under the name localhost, the rights of its owner
@@ -80,9 +94,15 @@ export type MoonlightWebOptions = {
   log?: (line: string) => void;
   /** Which host, by name, when MoonlightWeb knows several. */
   host?: string;
-  /** The address buyers reach MoonlightWeb at; its own link when unset. */
+  /**
+   * The address buyers reach MoonlightWeb's own page at, for a machine
+   * without a public address of MoonlightWeb's; its own link when unset.
+   */
   publicUrl?: string;
 };
+
+/** The address MoonlightWeb's rendezvous gives this machine, and whether its line there is up. */
+export type PublicAddress = { url: string; online: boolean };
 
 export class MoonlightWeb implements BuyerAccess {
   readonly mode = "browser";
@@ -111,6 +131,18 @@ export class MoonlightWeb implements BuyerAccess {
     return { host, ...choice };
   }
 
+  /**
+   * This machine's public address at MoonlightWeb's rendezvous, or undefined
+   * when it has none ("Internet access" is off, or no address is claimed yet).
+   */
+  async publicAddress(): Promise<PublicAddress | undefined> {
+    const json = await this.call("GET", "/api/internet/status");
+    const rendezvous = json.rendezvous as { url?: unknown; online?: unknown } | undefined;
+    const url = typeof rendezvous?.url === "string" ? rendezvous.url : "";
+    if (json.internet_access_enabled !== true || !isHttps(url)) return undefined;
+    return { url, online: rendezvous?.online === true };
+  }
+
   /** The host buyers are let onto and every app it offers. */
   async apps(): Promise<{ host: Host; apps: App[] }> {
     const host = await this.host();
@@ -124,6 +156,7 @@ export class MoonlightWeb implements BuyerAccess {
     // An invitation is minted with the permissions its slot remembers, so
     // they are set first: it never exists with any others.
     await this.call("POST", `/api/share/slots/${SLOT}/permissions`, KEYBOARD_AND_MOUSE);
+    await this.automaticLinks(host);
     const needed = session.minutes * 60;
     const lifetime = LIFETIMES_S.find((choice) => choice > needed) ?? LIFETIMES_S.at(-1);
     // Activating replaces whatever the slot held: from here it is this session's.
@@ -148,11 +181,37 @@ export class MoonlightWeb implements BuyerAccess {
       await this.call("POST", `/api/share/slots/${SLOT}/deactivate`).catch(() => undefined);
       throw this.problem(wrong);
     }
+    const own = answer.url as string;
     const { publicUrl } = this.options;
-    return {
-      url: publicUrl ? `${publicUrl.replace(/\/+$/, "")}/p/${token}` : (answer.url as string),
-      pin,
-    };
+    // Said without the link: its token is half of the way in.
+    const short = session.session.slice(0, 8);
+    if (answer.reach === "public" && isHttps(own)) {
+      this.options.log?.(`${short}: the link opens at MoonlightWeb's public address`);
+      return { url: own, pin };
+    }
+    if (publicUrl) {
+      this.options.log?.(`${short}: MoonlightWeb has no public address; the link opens at PUBLIC_PLAY_URL`);
+      return { url: `${publicUrl.replace(/\/+$/, "")}/p/${token}`, pin };
+    }
+    this.options.log?.(`${short}: MoonlightWeb has no public address; the link opens on this PC's own network only`);
+    return { url: own, pin };
+  }
+
+  /**
+   * Leaves the host's links on "Automatic", MoonlightWeb's own setting for
+   * where they lead: the public address whenever the machine has one. An
+   * owner may have pinned them to the LAN or a VPN on the sharing board.
+   * Nothing here holds an invitation up: a link that comes out otherwise is
+   * dealt with where it is read.
+   */
+  private async automaticLinks(host: Host): Promise<void> {
+    try {
+      const status = await this.call("GET", `/api/share/status?host=${encodeURIComponent(host.uuid)}`);
+      if (typeof status.link_address !== "string" || status.link_address === "auto") return;
+      await this.call("POST", "/api/share/link-address", { host_uuid: host.uuid, link_address: "auto" });
+    } catch {
+      // An older MoonlightWeb has no such setting.
+    }
   }
 
   async joined(): Promise<boolean> {
@@ -306,6 +365,14 @@ export function chooseApp(
     return { problem: `no display is on a graphics card that can encode a stream: ${each}` };
   }
   return { app, why: ` on ${cardOf(app)}${note}` };
+}
+
+function isHttps(link: string): boolean {
+  try {
+    return new URL(link).protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 /** The invitation's token: MoonlightWeb writes links as …/p/<token> or …#t=<token>. */

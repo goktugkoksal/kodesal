@@ -160,11 +160,7 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
         : `read through the marketplace backend, ${settings.backendUrl}/api/chain`,
   );
   say("Seller", publisher.seller() ?? "none yet: `npm start onboard` prints the link that binds one");
-  if (settings.buyerAccess === "moonlight") {
-    say("Buyers use", `the Moonlight app, adding the host ${settings.streamHost}`);
-  } else {
-    say("Buyers use", `a browser, at ${settings.moonlightWeb.publicUrl ?? "the address MoonlightWeb puts in its links"}`);
-  }
+  say("Buyers use", await buyersUse(settings));
   say(
     "Receipts",
     `every ${settings.timing.intervalMs / 1000} s from the buyer's arrival, ${settings.timing.toleranceMs / 1000} s tolerance; ` +
@@ -233,6 +229,22 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
         }),
   ];
   if (results.includes(false)) process.exitCode = 1;
+}
+
+/** Where buyers reach this machine, as `check` says it. */
+async function buyersUse(settings: AgentSettings): Promise<string> {
+  if (settings.buyerAccess === "moonlight") return `the Moonlight app, adding the host ${settings.streamHost}`;
+  const fallback = settings.moonlightWeb.publicUrl;
+  const otherwise = fallback
+    ? `${fallback} (PUBLIC_PLAY_URL: MoonlightWeb's own page on this PC)`
+    : "the address MoonlightWeb puts in its links, this PC's own network only";
+  try {
+    const address = await new MoonlightWeb(settings.moonlightWeb).publicAddress();
+    if (address === undefined) return `${otherwise}; MoonlightWeb's "Internet access" is off, so it has no public address`;
+    return `${address.url} (public, no Tailscale)${address.online ? "" : "; its line to that address is down right now"}`;
+  } catch {
+    return `${otherwise}; MoonlightWeb did not say whether it has a public address`;
+  }
 }
 
 /**

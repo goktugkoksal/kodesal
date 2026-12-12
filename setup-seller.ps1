@@ -33,7 +33,12 @@
     Where the marketplace runs, as this PC reaches it, e.g. http://100.64.0.2:3000
 
 .PARAMETER PublicPlayUrl
-    The address buyers reach MoonlightWeb on this PC at, e.g. https://100.64.0.9
+    Optional. Left out, buyers come in through MoonlightWeb's public address
+    (https://stream.moonlightweb.top/<id>): MoonlightWeb is installed with its
+    "Internet access" on, and nothing has to be forwarded or certified. Given,
+    it is the address buyers reach MoonlightWeb's own page on this PC at, e.g.
+    a VPN address, https://100.64.0.9; MoonlightWeb is then installed with
+    "Internet access" off, and the address is used for as long as it stays off.
 
 .PARAMETER AutoLogon
     For machines nobody sits at (cloud, headless): log the current account in
@@ -42,7 +47,17 @@
     the registry in clear text; use it only on a machine made for this.
 
 .PARAMETER TailscaleOnly
-    Let MoonlightWeb be reached only from Tailscale addresses (100.64.0.0/10).
+    Let MoonlightWeb's page and ports be reached only from Tailscale addresses
+    (100.64.0.0/10). Its owner's page is then out of reach from anywhere else.
+
+.PARAMETER PublicStreams
+    Open the UDP ports MoonlightWeb streams on to every address, and nothing
+    else: never its page's port. A buyer who comes in through MoonlightWeb's
+    public address is connected to this PC directly, with no relay in between;
+    with these ports open that works from networks where it otherwise fails
+    (most mobile networks). Goes with -TailscaleOnly, which keeps the rest
+    shut. A router or a cloud firewall in front of this PC must let the same
+    ports in: UDP 3478-3481, 5349-5352 and 48550-48573.
 
 .PARAMETER SteamOnly
     Make the account buyers play in a Steam machine: Steam Big Picture takes
@@ -70,6 +85,9 @@
     Change nothing: say for every step whether it is done, or what would be done.
 
 .EXAMPLE
+    .\setup-seller.ps1 -BackendUrl https://market.example.org -TailscaleOnly -PublicStreams
+
+.EXAMPLE
     .\setup-seller.ps1 -BackendUrl http://100.64.0.2:3000 -PublicPlayUrl https://100.64.0.9 -TailscaleOnly
 
 .EXAMPLE
@@ -84,6 +102,7 @@ param(
     [string]$Branch = 'main',
     [switch]$AutoLogon,
     [switch]$TailscaleOnly,
+    [switch]$PublicStreams,
     [switch]$SteamOnly,
     [switch]$RestoreDesktop,
     [string]$AdminUser,
@@ -279,6 +298,26 @@ function Get-FirewallRuleSpecs {
         @{ Name = 'Kodesal MoonlightWeb HTTPS (Tailscale)'; Protocol = 'TCP'; Ports = @("$HttpsPort") },
         @{ Name = 'Kodesal MoonlightWeb streams (Tailscale)'; Protocol = 'UDP'; Ports = @('48550-48573', '3478-3481') }
     )
+}
+
+function Get-PublicStreamRuleSpec {
+    # What a buyer who comes in through MoonlightWeb's public address needs of
+    # this PC: the UDP ports MoonlightWeb 0.5.0 takes for the entry link and
+    # the stream (the first free of 3478-3481 and 5349-5352, and the head of
+    # 48550-48573). Never its HTTPS port: such a buyer is served the page
+    # through that link, and the owner's page stays on this PC.
+    return @{ Name = 'Kodesal MoonlightWeb streams (public)'; Protocol = 'UDP'; Ports = @('3478-3481', '5349-5352', '48550-48573') }
+}
+
+function Get-MoonlightWebInstallArguments {
+    param([string]$PublicPlayUrl)
+    # Inno Setup's unattended mode. MoonlightWeb's "Internet access" is what
+    # gives this PC its public address; a silent install leaves it off unless
+    # told otherwise. It is switched on when no other address for buyers was
+    # given, and left off when one was.
+    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+    if ([string]::IsNullOrWhiteSpace($PublicPlayUrl)) { $arguments += '/INTERNET=yes' }
+    return $arguments
 }
 
 function Get-AgentRunnerContent {
@@ -551,6 +590,20 @@ function Test-MoonlightWebAnswers {
     finally { $ErrorActionPreference = $previous }
 }
 
+function Test-MoonlightWebPublic {
+    # Whether MoonlightWeb's "Internet access" is on. Asked of it as this PC,
+    # which it answers in full.
+    if (-not (Test-Command 'curl.exe')) { return $false }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $answer = & curl.exe -k -s -m 5 "$MoonlightWebUrl/api/internet/status" 2>$null
+        return ($LASTEXITCODE -eq 0 -and "$answer" -match '"internet_access_enabled"\s*:\s*true')
+    }
+    catch { return $false }
+    finally { $ErrorActionPreference = $previous }
+}
+
 function Protect-File {
     # Only SYSTEM and Administrators may read it: a buyer's programs, which
     # run without administrator rights, cannot.
@@ -611,9 +664,11 @@ function Step-MoonlightWeb {
             throw "The downloaded MoonlightWeb installer is not the released one (SHA-256 $hash). It was deleted and nothing was installed."
         }
         Write-Log "      SHA-256 matches the release: $hash"
-        # Inno Setup's unattended mode. It leaves MoonlightWeb's "Internet
-        # access" off: buyers reach this PC at the address given to this script.
-        $process = Start-Process -FilePath $target -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+        $installArguments = Get-MoonlightWebInstallArguments -PublicPlayUrl $PublicPlayUrl
+        if ($installArguments -contains '/INTERNET=yes') {
+            Write-Log '      Installing with MoonlightWeb''s "Internet access" on: buyers come in through its public address.'
+        }
+        $process = Start-Process -FilePath $target -ArgumentList $installArguments -Wait -PassThru
         if ($process.ExitCode -ne 0 -or -not (Test-Path $MoonlightWebExe)) {
             Write-Log "      The silent install did not finish (exit code $($process.ExitCode)). Opening the installer."
             if (-not $NonInteractive) { Start-Process -FilePath $target }
@@ -679,7 +734,6 @@ function Step-AgentConfig {
     Invoke-Step -Name 'Agent settings and key (agent\.env.local)' -Done { Test-Path $AgentEnv } `
         -Plan 'generate the agent''s key and write its settings' -Do {
         if ([string]::IsNullOrWhiteSpace($BackendUrl)) { throw 'Give -BackendUrl: where the marketplace runs, e.g. http://100.64.0.2:3000' }
-        if ([string]::IsNullOrWhiteSpace($PublicPlayUrl)) { throw 'Give -PublicPlayUrl: the address buyers reach this PC at, e.g. https://100.64.0.9' }
 
         # The agent writes its own file: it generates the key and takes these
         # settings from the environment of that one command. It needs no
@@ -912,6 +966,20 @@ function Step-WindowsSettings {
             Get-NetFirewallRule -DisplayName $MoonlightWebTask | Set-NetFirewallRule -RemoteAddress $TailscaleRange
         }
     }
+
+    if ($PublicStreams) {
+        $spec = Get-PublicStreamRuleSpec
+        $ruleName = $spec.Name
+        $protocol = $spec.Protocol
+        $ports = $spec.Ports
+        Invoke-Step -Name "Firewall: $ruleName" -Done {
+            $null -ne (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
+        } -Plan "allow $protocol $($ports -join ', ') from every address" -Do {
+            [void](New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol $protocol `
+                    -LocalPort $ports -Profile Any)
+            Write-Log "      A router or a cloud firewall in front of this PC must let the same ports in: $protocol $($ports -join ', ')."
+        }
+    }
 }
 
 function Step-AdminUser {
@@ -1040,6 +1108,9 @@ function Step-Finish {
     if (-not (Test-Path $AgentEnv)) {
         Add-Warning 'The agent has no settings yet, so it was not checked or started.'
         return
+    }
+    if ([string]::IsNullOrWhiteSpace($PublicPlayUrl) -and (Test-MoonlightWebAnswers) -and -not (Test-MoonlightWebPublic)) {
+        Add-Warning "MoonlightWeb's ""Internet access"" is off, so buyers from outside this PC's network have no address to reach it at. Switch it on in MoonlightWeb's admin page on this PC ($MoonlightWebUrl), or run this again with -PublicPlayUrl."
     }
     Write-Log '[end] The agent''s own check:'
     # As the background task has them, so that the check tries the display task too.

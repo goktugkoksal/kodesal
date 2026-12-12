@@ -225,12 +225,23 @@ Describe 'the display script''s own rules' {
     }
 }
 
-Describe 'the firewall rules for Tailscale only' {
+Describe 'the firewall rules' {
     It 'open the page''s port and the stream''s ports, nothing else' {
         $specs = Get-FirewallRuleSpecs -HttpsPort 8443
         $specs.Count | Should -Be 2
         ($specs | Where-Object { $_.Protocol -eq 'TCP' }).Ports | Should -Be @('8443')
         ($specs | Where-Object { $_.Protocol -eq 'UDP' }).Ports | Should -Be @('48550-48573', '3478-3481')
+    }
+    It 'open only the stream''s UDP ports to every address, never the page''s port' {
+        $spec = Get-PublicStreamRuleSpec
+        $spec.Protocol | Should -Be 'UDP'
+        $spec.Ports | Should -Be @('3478-3481', '5349-5352', '48550-48573')
+        $spec.Ports | Should -Not -Contain '443'
+    }
+    It 'install MoonlightWeb with its public address on only when no other address is given' {
+        Get-MoonlightWebInstallArguments -PublicPlayUrl '' | Should -Contain '/INTERNET=yes'
+        Get-MoonlightWebInstallArguments -PublicPlayUrl 'https://100.64.0.9' | Should -Not -Contain '/INTERNET=yes'
+        Get-MoonlightWebInstallArguments -PublicPlayUrl 'https://100.64.0.9' | Should -Contain '/VERYSILENT'
     }
     It 'take the port from the play address, 443 when it names none' {
         Get-HttpsPort -Url 'https://100.64.0.9' | Should -Be 443

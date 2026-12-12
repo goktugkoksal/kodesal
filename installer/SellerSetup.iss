@@ -66,6 +66,7 @@ const
   OPTION_STEAM = 0;
   OPTION_LOGON = 1;
   OPTION_TAILSCALE = 2;
+  OPTION_PUBLIC = 3;
   FIELD_ADMIN_NAME = 0;
   FIELD_ADMIN_PASSWORD = 1;
   FIELD_LOGON_PASSWORD = 2;
@@ -74,11 +75,11 @@ procedure InitializeWizard;
 begin
   AddressPage := CreateInputQueryPage(wpWelcome,
     'Where things are', 'The marketplace, and how players reach this PC',
-    'The marketplace is the website where your PC is listed. The play address is the address of this PC as players'' browsers reach it, for example its Tailscale address.');
+    'The marketplace is the website where your PC is listed. Leave the play address empty: players then come in through MoonlightWeb''s public address, with nothing to forward. Fill it in only to have them use an address of your own, for example a VPN address of this PC.');
   AddressPage.Add('Marketplace address:', False);
-  AddressPage.Add('Play address of this PC (https://...):', False);
+  AddressPage.Add('Play address of this PC (optional, https://...):', False);
   AddressPage.Values[0] := '{#MarketUrl}';
-  AddressPage.Values[1] := 'https://';
+  AddressPage.Values[1] := '';
 
   OptionsPage := CreateInputOptionPage(AddressPage.ID,
     'How this PC is rented out', 'Pick what fits this PC',
@@ -86,7 +87,8 @@ begin
     False, False);
   OptionsPage.Add('Steam only: players get Steam Big Picture and nothing else (no desktop), and are signed out of Steam when their time ends');
   OptionsPage.Add('Log in automatically when Windows starts (for a PC nobody sits at)');
-  OptionsPage.Add('Tailscale only: the stream can be reached from Tailscale addresses only');
+  OptionsPage.Add('Tailscale only: MoonlightWeb''s page and ports can be reached from Tailscale addresses only');
+  OptionsPage.Add('Public streams: open the stream''s UDP ports (and nothing else) to the internet, so that players on mobile networks connect');
 
   AccountsPage := CreateInputQueryPage(OptionsPage.ID,
     'Accounts', 'Passwords are passed to Windows and stored nowhere else',
@@ -139,9 +141,9 @@ begin
       MsgBox('The marketplace address starts with http:// or https://.', mbError, MB_OK);
       Result := False;
     end
-    else if not IsAddress(Trim(AddressPage.Values[1])) then
+    else if (Trim(AddressPage.Values[1]) <> '') and not IsAddress(Trim(AddressPage.Values[1])) then
     begin
-      MsgBox('The play address is this PC''s own address, starting with https://, for example https://100.64.0.9', mbError, MB_OK);
+      MsgBox('The play address is this PC''s own address, starting with https://, for example https://100.64.0.9. Leave it empty to use MoonlightWeb''s public address.', mbError, MB_OK);
       Result := False;
     end;
   end
@@ -192,14 +194,17 @@ var
 begin
   Result := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\setup-seller.ps1') + '"'
     + ' -NonInteractive'
-    + ' -BackendUrl "' + Trim(AddressPage.Values[0]) + '"'
-    + ' -PublicPlayUrl "' + Trim(AddressPage.Values[1]) + '"';
+    + ' -BackendUrl "' + Trim(AddressPage.Values[0]) + '"';
+  if Trim(AddressPage.Values[1]) <> '' then
+    Result := Result + ' -PublicPlayUrl "' + Trim(AddressPage.Values[1]) + '"';
   if OptionsPage.Values[OPTION_STEAM] then
     Result := Result + ' -SteamOnly';
   if OptionsPage.Values[OPTION_LOGON] then
     Result := Result + ' -AutoLogon';
   if OptionsPage.Values[OPTION_TAILSCALE] then
     Result := Result + ' -TailscaleOnly';
+  if OptionsPage.Values[OPTION_PUBLIC] then
+    Result := Result + ' -PublicStreams';
   AdminName := Trim(AccountsPage.Values[FIELD_ADMIN_NAME]);
   if AdminName <> '' then
     Result := Result + ' -AdminUser "' + AdminName + '"';

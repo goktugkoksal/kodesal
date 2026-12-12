@@ -25,7 +25,10 @@ type Props = {
 
 /**
  * Playing in the browser: the seller's agent makes an invite for the session,
- * a link to the machine's stream page and a PIN to type there. Both are
+ * a link to the machine's stream page and a PIN to type there. The link opens
+ * in a tab of its own: MoonlightWeb's pages refuse to be framed
+ * (X-Frame-Options: DENY, frame-ancestors 'none'), so the stream cannot sit
+ * inside this page. Both are
  * fetched with a request signed by the session key, so only the browser that
  * locked the session is shown them. They stay in this component's memory and
  * are never stored.
@@ -152,6 +155,13 @@ export function PlayInBrowser({ lockTxHash, secretKey, events, serverNow, city, 
         Type the PIN on the stream page and press Join; the clock starts when the stream does. The
         link and PIN are yours alone and stop working when the session ends. This page can sit in a
         background tab, but do not close it or let the computer sleep.
+      </p>
+      <p className="note">
+        Streaming by{" "}
+        <a href="https://github.com/linckosz/moonlight-web" target="_blank" rel="noopener noreferrer">
+          MoonlightWeb
+        </a>{" "}
+        (GPL-3.0): video and input go directly between your browser and the machine.
       </p>
       {problem && <p className="problem">{problem}</p>}
       <p role="status" className="status-line">

@@ -55,7 +55,7 @@ The marketplace starts empty. A machine appears when a seller's agent has publis
 
 1. Download `SellerSetup.exe` from the project's [latest release](https://github.com/goktugkoksal/kodesal/releases/latest).
 2. Double-click it. The file is not signed, so Windows SmartScreen says "Windows protected your PC": choose "More info", then "Run anyway". It then asks for administrator rights.
-3. Go through the wizard: the marketplace's address, the address players reach this PC at, and three choices (Steam only, log in automatically, Tailscale only). It shows what it is doing while it works, which takes a few minutes.
+3. Go through the wizard: the marketplace's address, optionally an address of your own for players to reach this PC at (left empty, they come in through MoonlightWeb's public address), and four choices (Steam only, log in automatically, Tailscale only, public streams). It shows what it is doing while it works, which takes a few minutes.
 4. The last page has the link of the seller page and, when Windows needs it, "Restart now".
 
 ```
@@ -66,7 +66,7 @@ The wizard is a front for [`setup-seller.ps1`](setup-seller.ps1), which does all
 
 ```powershell
 irm https://raw.githubusercontent.com/goktugkoksal/kodesal/main/setup-seller.ps1 -OutFile setup-seller.ps1
-powershell -ExecutionPolicy Bypass -File .\setup-seller.ps1 -BackendUrl http://<marketplace address>:3000 -PublicPlayUrl https://<this PC's address>
+powershell -ExecutionPolicy Bypass -File .\setup-seller.ps1 -BackendUrl http://<marketplace address>:3000 -TailscaleOnly -PublicStreams
 ```
 
 It installs Node.js and Git when they are missing, installs [MoonlightWeb](https://github.com/linckosz/moonlight-web) 0.5.0 from its release after checking the download's SHA-256, puts this project in `C:\kodesal`, gives the agent a key of its own, and registers the agent as a background task that starts with Windows. A seller needs no account with a chain provider: the agent reads the chain through the marketplace (see "What a seller trusts the marketplace with" below).
@@ -77,7 +77,9 @@ Open that link in a browser that has your CIP-30 wallet. The seller page shows t
 |---|---|
 | `-DryRun` | Changes nothing; says for every step whether it is done or what would be done |
 | `-AutoLogon` | For a PC nobody sits at: logs the current account in when Windows starts, so there is a desktop to stream. Asks for the password, hidden. Windows stores it in the registry in clear text |
-| `-TailscaleOnly` | Firewall: MoonlightWeb can be reached only from Tailscale addresses (`100.64.0.0/10`) |
+| `-PublicPlayUrl <address>` | Optional. An address of your own at which buyers reach MoonlightWeb's page on this PC (a VPN address, a forwarded port). Left out, MoonlightWeb is installed with its "Internet access" on and buyers come in through its public address; see "How buyers reach the machine" |
+| `-TailscaleOnly` | Firewall: MoonlightWeb's page and ports can be reached only from Tailscale addresses (`100.64.0.0/10`); its owner's page is out of reach from anywhere else |
+| `-PublicStreams` | Firewall: opens the UDP ports the stream uses (3478-3481, 5349-5352, 48550-48573) to every address, and nothing else, never the page's port. Recommended together with `-TailscaleOnly`: buyers on mobile networks often cannot connect without it. A router or cloud firewall in front of the PC must let the same ports in |
 | `-SteamOnly` | The account buyers play in becomes a Steam machine: Steam Big Picture is its shell in place of the desktop, started again whenever it exits; Task Manager, the Run dialog, the command prompt, PowerShell and the registry editor are switched off for it; the agent signs each buyer out of Steam when their session ends and removes any game they installed; and buyers can pick one of the installed games to have started for them. Stays on in later runs |
 | `-RestoreDesktop` | Undoes `-SteamOnly` |
 | `-AdminUser <name>` | A separate administrator account for looking after the PC, created when missing (its password is asked for, hidden). With `-SteamOnly`, maintenance happens there, never in the account buyers play in |
@@ -132,10 +134,23 @@ Besides the key, `agent/.env.local` holds a Demeter key, `BACKEND_URL` and how b
 
 | `BUYER_ACCESS` | Buyers | Settings |
 |---|---|---|
-| `browser` (default) | play in a browser tab served by MoonlightWeb | `MOONLIGHTWEB_URL` (`https://localhost` with MoonlightWeb's port), `PUBLIC_PLAY_URL` (the address buyers' browsers reach it at), and optionally `MOONLIGHTWEB_APP` (see below) |
+| `browser` (default) | play in a browser tab served by MoonlightWeb | `MOONLIGHTWEB_URL` (`https://localhost` with MoonlightWeb's port), optionally `PUBLIC_PLAY_URL` (an address of your own for buyers, used only while MoonlightWeb has no public address) and `MOONLIGHTWEB_APP` (see below) |
 | `moonlight` | install Moonlight and pair it with a PIN | `SUNSHINE_URL`, `SUNSHINE_USER`, `SUNSHINE_PASSWORD`, and `STREAM_HOST`, the address buyers add in Moonlight |
 
 Which screen buyers get is chosen before every invitation, not named once. MoonlightWeb's own capture lists each display of the PC as an app called by Windows' number for it ("Display 1"), and Windows renumbers its displays; after a restart "Display 1" can be a display that no graphics card draws. So the agent reads the list each time and takes the display on the graphics card: one on an NVIDIA card first, else on any card that is not Windows' software renderer, and among those the primary one, which MoonlightWeb lists first. MoonlightWeb's list names only the card behind a display, not its encoders, so the choice goes by that name. The agent logs which display it took; `npm start apps` shows the list and the choice. A Steam-only machine is no exception: the account's shell makes Steam all that display shows, so the display is what buyers get. MoonlightWeb's own "Steam Big Picture" app is never taken there, not even when `MOONLIGHTWEB_APP` names it: it does not show the Steam the account runs, and buyers got a black screen. `MOONLIGHTWEB_APP` otherwise overrides all of this with one app by name.
+
+#### How buyers reach the machine
+
+Buyers connect through MoonlightWeb's rendezvous address (`stream.moonlightweb.top`): no port forwarding, no certificate, peer-to-peer media, opened from the PlayMeter session page. Neither the buyer nor the seller needs a VPN.
+
+With "Internet access" on, MoonlightWeb holds an outgoing connection to its rendezvous server and has an address there, `https://stream.moonlightweb.top/<id>`; `npm start check` prints it as "Buyers use". The invitation the agent sends is MoonlightWeb's own link to that address, `https://stream.moonlightweb.top/<id>#t=<token>`, with the same PIN and the same signed delivery as before. The token is in the fragment, which a browser never sends to the server it loads a page from, so the rendezvous server does not see it. The buyer's browser loads a small bootstrap page there, asks for the machine by its identifier, and sets up a WebRTC connection straight to the PC; MoonlightWeb's guest page, the video, the sound and the input all travel inside that connection. The rendezvous server carries the connection's set-up messages and nothing else.
+
+- **No relay.** MoonlightWeb runs no TURN server: the connection is direct or it is not made. Both sides send first, which gets through most home routers. It does not get through when the buyer's network gives every destination another port (most mobile networks) unless the PC accepts packets it did not ask for on MoonlightWeb's stream ports: UDP 3478-3481, 5349-5352 and 48550-48573. `-PublicStreams` opens exactly those in Windows' firewall; a router or cloud firewall in front of the PC (an AWS security group) has to let them in as well. Buyer and seller see each other's public IP address, as in any peer-to-peer connection.
+- **The owner's page stays on the PC.** MoonlightWeb gives its owner's rights to requests from the machine itself, and never to one that arrives through the rendezvous connection. A guest holds a cookie that opens the guest routes of their own invitation and the stream of their own slot, nothing else. Port 443 is not opened to the internet by anything here.
+- **The stream opens in its own tab.** MoonlightWeb's pages cannot be shown inside another site's page: they are served with `X-Frame-Options: DENY` and `frame-ancestors 'none'`, and carry a script that breaks out of a frame. The session page therefore keeps the PIN, the meter and "End session", and the stream runs in the tab "Open stream" opens.
+- **Known limit: the rendezvous service.** Reaching a machine this way depends on `stream.moonlightweb.top`, which MoonlightWeb's author runs. While it is down no new stream can be set up; one that is running goes on, since it no longer passes through it. A seller who would not depend on it gives `-PublicPlayUrl` (`PUBLIC_PLAY_URL`) with an address of their own and leaves "Internet access" off: links then lead to MoonlightWeb's own page at that address, `/p/<token>`.
+
+The agent leaves MoonlightWeb's "where links lead" setting on Automatic (`POST /api/share/link-address`), reads the public address from `GET /api/internet/status`, and takes a link for public only when MoonlightWeb says so (`reach: "public"`) and it is `https`. MoonlightWeb is by Bruno Martin, GPL-3.0, installed from its own release and run unmodified.
 
 #### The display follows the buyer's screen
 
@@ -147,7 +162,7 @@ A stream is the machine's display as it is. A buyer whose screen has another siz
 
 The agent's log names the display, the mode, the buyer's screen and the reason, or says why the display kept its mode. `npm start check` shows the display it would change and every size it lists. What this cannot do: a mode the driver does not list is not made, a stream has at most 1440 lines, and it runs at 60 frames a second whatever the buyer's screen refreshes at; those are MoonlightWeb's limits for guests. Its "MoonlightWeb Virtual Display" could make any mode, but it is a separate display that takes the primary role, and its picture may be drawn by another card than the one the game runs on; it is left disabled. On a Steam-only machine Steam opens on Windows' main display, so the display on the graphics card must be the main one; the agent's log and its check say so when it is not.
 
-The backend can be on another machine: set `BACKEND_URL` to the address it has from the agent's side, for example its Tailscale address, `http://100.x.y.z:3000`.
+The backend can be on another machine: set `BACKEND_URL` to the address it has from the agent's side, a public `https` address or a private one such as `http://100.x.y.z:3000`. The agent only ever calls out to it.
 
 On Windows, run `just` from Git Bash (it needs `sh`), or use npm directly:
 
@@ -168,7 +183,7 @@ What the agent does, every 15 seconds (`POLL_SECONDS`):
 
 The agent trusts the backend with nothing: the PIN, the screen size, the end signal and every receipt carry the session key's signature, which the agent verifies against the key in the escrow datum. Its own reports to the backend are signed with the claim key (CIP-8). It keeps nothing about sessions, so it can be restarted in the middle of one; the only thing it stores is who its seller is (`agent/.agent-state.json`).
 
-The invitation's link and PIN are the one secret that passes through the backend. A lock transaction's hash is public, and so is everything the backend answers about a session to whoever knows it; the invitation is stored apart from that, shown only to a request signed with the session key less than a minute ago, and deleted when the session ends. The agent never writes it to its log. Between agent and backend it travels as plainly as `BACKEND_URL` says, so that address should be a private one (Tailscale) or `https`.
+The invitation's link and PIN are the one secret that passes through the backend. A lock transaction's hash is public, and so is everything the backend answers about a session to whoever knows it; the invitation is stored apart from that, shown only to a request signed with the session key less than a minute ago, and deleted when the session ends. The agent never writes it to its log. Between agent and backend it travels as plainly as `BACKEND_URL` says, so that address should be `https` or a private one.
 
 The MoonlightWeb calls were written against the source of its release v0.5.0 (`backend/src/server/routes/ShareRoutes.cpp`, `HostRoutes.cpp`, `RequestGuard.cpp`), and are tested against a stand-in server, not yet against a real installation. Three things follow from how MoonlightWeb works:
 
@@ -357,7 +372,7 @@ This project builds on the following work by others:
 | [three.js](https://threejs.org) 0.187 (MIT) | Draws the 3D hero of the marketplace page |
 | [PC Anatomy](https://github.com/Yoosseph/pc-anatomy) by Yoosseph (MIT) | 3D case geometry adapted from PC Anatomy by Yoosseph (MIT), github.com/Yoosseph/pc-anatomy. The adapted files and the licence are in `frontend/src/components/hero3d/vendor/pc-anatomy/` |
 | [Sunshine](https://github.com/LizardByte/Sunshine) and [Moonlight](https://moonlight-stream.org) | The game stream host the agent controls through its configuration API, and the client buyers connect with; neither is bundled |
-| [MoonlightWeb](https://github.com/linckosz/moonlight-web) v0.5.0 (GPL-3.0) | Streams Sunshine to the buyer's browser. Installed separately on the rented machine and used unmodified; the agent calls its HTTP API, and none of its code is in this repository |
+| [MoonlightWeb](https://github.com/linckosz/moonlight-web) v0.5.0 (GPL-3.0) | Streams the rented machine to the buyer's browser, and connects the two through its author's rendezvous service (`stream.moonlightweb.top`). Installed separately on the rented machine and used unmodified; the agent calls its HTTP API, and none of its code is in this repository |
 | [Steam](https://store.steampowered.com) | What buyers play on a Steam-only machine; installed separately, started as the account's shell and signed out by the agent. Not bundled |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) | Builds `SellerSetup.exe`, the wizard around `setup-seller.ps1` |
 | [PSScriptAnalyzer](https://github.com/PowerShell/PSScriptAnalyzer) and [Pester](https://pester.dev) | Check and test `setup-seller.ps1` in CI |

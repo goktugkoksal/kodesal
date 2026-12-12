@@ -94,7 +94,7 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-seller.ps1 -DryRun -NonInteractive `
             -BackendUrl http://100.64.0.2:3000 -PublicPlayUrl https://100.64.0.9 `
-            -AutoLogon -TailscaleOnly -SteamOnly -AdminUser cafe-admin
+            -AutoLogon -TailscaleOnly -PublicStreams -SteamOnly -AdminUser cafe-admin
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path C:\kodesal) { Write-Host '::error::The dry run created C:\kodesal'; exit 1 }
           if (Test-Path C:\ProgramData\kodesal) { Write-Host '::error::The dry run created C:\ProgramData\kodesal'; exit 1 }

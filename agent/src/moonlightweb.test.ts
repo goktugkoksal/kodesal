@@ -34,11 +34,18 @@ type Stub = {
   remote: boolean;
   /** Mint invitations as a plain viewer's, whatever was asked. */
   viewerOnly: boolean;
-  /** The link an activation answers with. */
+  /** The link an activation answers with, and where it says the link opens from. */
   link: string;
+  reach: string;
+  /** Where the owner's sharing board says links lead; undefined on a MoonlightWeb without the setting. */
+  linkAddress: string | undefined;
+  /** What /api/internet/status answers. */
+  internet: Record<string, unknown>;
 };
 
 const TOKEN = "Zk3v9Qw1".repeat(8);
+/** A public address as MoonlightWeb's rendezvous gives one: its server, then the machine's identifier. */
+const PUBLIC = "https://stream.example.org/7zk3m9q2w8x4c6v1b5n0p3r7t9";
 const TTL_CHOICES = [3600, 14400, 28800, 86400, 172800, 0];
 const VIEWER = { gamepad: false, keyboardMouse: false, hid: false };
 
@@ -62,6 +69,9 @@ async function moonlightWeb(): Promise<Stub> {
     remote: false,
     viewerOnly: false,
     link: `https://10.0.3.17:8443/p/${TOKEN}`,
+    reach: "lan",
+    linkAddress: "auto",
+    internet: { internet_access_enabled: false, active: false, rendezvous: { url: "", online: false } },
   };
   const slotJson = () => ({
     slot: 2,
@@ -115,9 +125,21 @@ async function moonlightWeb(): Promise<Stub> {
         if (stub.slot.host === stop[1]) stub.slot = { ...stub.slot, state: "off", streaming: false };
         return send(200, { status: "stopped", currentGameId: 0 });
       }
-      if (route === "GET /api/share/status") {
-        return send(200, { slots: [slotJson()], streaming: Number(stub.slot.streaming), remote_reachable: false });
+      if (route === "GET /api/share/status" || route.startsWith("GET /api/share/status?host=")) {
+        return send(200, {
+          slots: [slotJson()],
+          streaming: Number(stub.slot.streaming),
+          remote_reachable: false,
+          ...(stub.linkAddress === undefined ? {} : { link_address: stub.linkAddress }),
+        });
       }
+      if (route === "POST /api/share/link-address") {
+        if (stub.linkAddress === undefined) return send(404, { error: "Not found" });
+        if (!stub.hosts.some((host) => host.uuid === body?.host_uuid)) return send(400, { error: "Pick a host" });
+        stub.linkAddress = body.link_address;
+        return send(200, { link_address: stub.linkAddress });
+      }
+      if (route === "GET /api/internet/status") return send(200, stub.internet);
       if (route === "POST /api/share/slots/2/permissions") {
         const wanted = {
           gamepad: body?.gamepad === true,
@@ -148,8 +170,8 @@ async function moonlightWeb(): Promise<Stub> {
         return send(200, {
           ...slotJson(),
           url: stub.link,
-          reach: "lan",
-          local_only: true,
+          reach: stub.reach,
+          local_only: stub.reach !== "public",
           pin: "493027",
         });
       }
@@ -267,11 +289,77 @@ describe("MoonlightWeb", () => {
     expect(stub.slot.state).toBe("off");
   });
 
-  it("reads the token from the link MoonlightWeb builds for a machine reachable from outside", async () => {
+  it("reads the token from a link that carries it in the fragment", async () => {
     const stub = await moonlightWeb();
     stub.link = `https://stream.example.org/k3x9#t=${TOKEN}`;
     const access = new MoonlightWeb({ url: stub.url, app: "Desktop", publicUrl: "https://100.64.0.9:8443" });
     expect((await access.invite(session)).url).toBe(`https://100.64.0.9:8443/p/${TOKEN}`);
+  });
+
+  it("hands on MoonlightWeb's public link as it is, whatever PUBLIC_PLAY_URL says", async () => {
+    const stub = await moonlightWeb();
+    stub.link = `${PUBLIC}#t=${TOKEN}`;
+    stub.reach = "public";
+    const lines: string[] = [];
+    const access = new MoonlightWeb({
+      url: stub.url,
+      app: "Desktop",
+      publicUrl: "https://100.64.0.9:8443",
+      log: (line) => lines.push(line),
+    });
+
+    expect(await access.invite(session)).toEqual({ url: `${PUBLIC}#t=${TOKEN}`, pin: "493027" });
+    expect(lines.join("\n")).toContain("public address");
+    expect(lines.join("\n")).not.toContain(TOKEN);
+    expect(lines.join("\n")).not.toContain("493027");
+  });
+
+  it("does not take a link for public on its word alone: it must be https", async () => {
+    const stub = await moonlightWeb();
+    stub.link = `http://stream.example.org/k3x9#t=${TOKEN}`;
+    stub.reach = "public";
+    const access = new MoonlightWeb({ url: stub.url, app: "Desktop", publicUrl: "https://100.64.0.9:8443" });
+    expect((await access.invite(session)).url).toBe(`https://100.64.0.9:8443/p/${TOKEN}`);
+  });
+
+  it("puts the host's links back on Automatic before it makes one", async () => {
+    const stub = await moonlightWeb();
+    stub.linkAddress = "tailscale";
+    await new MoonlightWeb({ url: stub.url, app: "Desktop" }).invite(session);
+
+    expect(stub.linkAddress).toBe("auto");
+    const order = routes(stub);
+    expect(order.indexOf("POST /api/share/link-address")).toBeLessThan(order.indexOf("POST /api/share/slots/2/activate"));
+    expect(stub.calls.find((call) => call.path === "/api/share/link-address")?.body).toEqual({
+      host_uuid: "host-1",
+      link_address: "auto",
+    });
+  });
+
+  it("leaves links that are on Automatic alone, and invites on a MoonlightWeb without the setting", async () => {
+    const stub = await moonlightWeb();
+    await new MoonlightWeb({ url: stub.url, app: "Desktop" }).invite(session);
+    expect(routes(stub)).not.toContain("POST /api/share/link-address");
+
+    stub.linkAddress = undefined;
+    stub.failing.add("GET /api/share/status?host=host-1");
+    expect((await new MoonlightWeb({ url: stub.url, app: "Desktop" }).invite(session)).pin).toBe("493027");
+  });
+
+  it("tells this machine's public address, and whether its line there is up", async () => {
+    const stub = await moonlightWeb();
+    const access = new MoonlightWeb({ url: stub.url });
+    expect(await access.publicAddress()).toBeUndefined();
+
+    stub.internet = { internet_access_enabled: true, active: true, rendezvous: { url: PUBLIC, online: true } };
+    expect(await access.publicAddress()).toEqual({ url: PUBLIC, online: true });
+
+    stub.internet = { internet_access_enabled: true, active: true, rendezvous: { url: PUBLIC, online: false } };
+    expect(await access.publicAddress()).toEqual({ url: PUBLIC, online: false });
+
+    // Switched off, the address it once claimed answers to nobody.
+    stub.internet = { internet_access_enabled: false, active: false, rendezvous: { url: PUBLIC, online: false } };
+    expect(await access.publicAddress()).toBeUndefined();
   });
 
   it("knows the buyer is in once their stream runs, not when they only typed the PIN", async () => {
@@ -411,7 +499,7 @@ describe("which display buyers get", () => {
     await access.invite(session);
 
     expect(stub.slot.app).toBe(2);
-    expect(log).toEqual([`${LOCK.slice(0, 8)}: buyers get "Display 2" on ${T4}`]);
+    expect(log[0]).toBe(`${LOCK.slice(0, 8)}: buyers get "Display 2" on ${T4}`);
   });
 
   it("is chosen again at every invitation, so it follows the card when Windows renumbers", async () => {
