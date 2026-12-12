@@ -25,7 +25,7 @@ const PINK = "#ff2bd6";
 const COLOURS: Record<Finish, string> = {
   panel: "#1a1e25",
   frame: "#2b323b",
-  bright: "#59636e",
+  bright: "#8793a2",
   rubber: "#08090a",
   plastic: "#0b0d10",
 };
@@ -138,7 +138,7 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
 
   const post = createPost(renderer, PAGE);
   const scene = new T.Scene();
-  const camera = new T.PerspectiveCamera(24, 1, 10, 200);
+  const camera = new T.PerspectiveCamera(22, 1, 10, 200);
 
   // Something for the metal to reflect; a bare light on dark metal is black.
   const pmrem = new T.PMREMGenerator(renderer);
@@ -155,7 +155,11 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
   const rim = new T.DirectionalLight(VIOLET, 6);
   rim.position.set(10, 9, -14);
   const fill = new T.HemisphereLight("#8fa6c8", "#07080b", 0.35);
-  scene.add(key, rim, fill);
+  // A soft lamp from the upper left, near enough that its light falls off
+  // across the side panel: a flat panel under a far light is one flat tone.
+  const soft = new T.PointLight("#dbe9ff", 520, 0, 2);
+  soft.position.set(-3, 12, 13);
+  scene.add(key, rim, fill, soft);
 
   // ── The case ────────────────────────────────────────────────────────────
 
@@ -166,6 +170,30 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
   for (const { geometry, finish } of exterior.parts) {
     (finish === "rubber" || finish === "plastic" ? matteParts : metalParts).push({ geometry, color: COLOURS[finish] });
   }
+
+  // A thin bright line along the top edges, where a real case catches light.
+  const [x0, , z0] = bounds.min;
+  const [x1, , z1] = bounds.max;
+  const top = bounds.max[1] - 0.1;
+  for (const z of [z0 + 0.1, z1 - 0.1])
+    metalParts.push({ geometry: new T.BoxGeometry(x1 - x0, 0.045, 0.045).translate((x0 + x1) / 2, top, z), color: COLOURS.bright });
+  for (const x of [x0, x1])
+    metalParts.push({ geometry: new T.BoxGeometry(0.045, 0.045, z1 - z0 - 0.2).translate(x, top, (z0 + z1) / 2), color: COLOURS.bright });
+
+  // The PlayMeter mark engraved in the side panel that faces the camera: the
+  // logo's four bars, a shade lighter than the panel, with no light of their
+  // own. Seen from outside this side, the front of the case is on the left.
+  const MARK = 0.036;
+  for (const [left, height] of [
+    [22, 72],
+    [36, 56],
+    [50, 40],
+    [64, 24],
+  ])
+    metalParts.push({
+      geometry: new T.BoxGeometry(10 * MARK, height * MARK, 0.012).translate(-(left + 5 - 48) * MARK, 3.1, z0 + 0.02),
+      color: "#2b313b",
+    });
 
   // Three fans behind the punched front, top to bottom in the brand colours.
   const FAN = 3.43;
@@ -196,7 +224,7 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
   model.add(new T.Mesh(merged(metalParts), metal), new T.Mesh(merged(matteParts), matte));
 
   const glow = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  glow.color.setScalar(3.2);
+  glow.color.setScalar(2.4);
   model.add(new T.Mesh(merged(ringParts), glow));
 
   const rotors = fanColours.map((color, index) => {
@@ -205,7 +233,7 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
       metalness: 0.2,
       roughness: 0.5,
       emissive: color,
-      emissiveIntensity: 0.32,
+      emissiveIntensity: 0.24,
     });
     const rotor = new T.Mesh(rotorGeometry, material);
     rotor.position.copy(fanAt(index));
@@ -281,11 +309,13 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
       along < 0.5 ? cyan.clone().lerp(violet, along * 2) : violet.clone().lerp(pink, along * 2 - 1),
     );
   }
+  /** An unlit segment still shows its colour, so the twelve read as a scale. */
+  const UNLIT = 0.2;
   const shade = new T.Color();
   const showMeter = (elapsed: number) => {
     for (let i = 0; i < METER_SEGMENTS; i++) {
       const level = segmentLevel(i, elapsed);
-      meter.setColorAt(i, shade.copy(segmentColours[i]).multiplyScalar(0.05 + level * 2.1));
+      meter.setColorAt(i, shade.copy(segmentColours[i]).multiplyScalar(UNLIT + level * (2.8 - UNLIT)));
     }
     if (meter.instanceColor) meter.instanceColor.needsUpdate = true;
   };
@@ -336,7 +366,7 @@ export function createHeroScene(container: HTMLElement, options: HeroSceneOption
       let reach = 0;
       for (const point of corners) {
         probe.copy(point).project(camera);
-        reach = Math.max(reach, Math.abs(probe.x) / 0.8, Math.abs(probe.y) / 0.86);
+        reach = Math.max(reach, Math.abs(probe.x) / 0.8, Math.abs(probe.y) / 0.9);
       }
       distance *= reach;
     }

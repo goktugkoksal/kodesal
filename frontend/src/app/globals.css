@@ -984,21 +984,22 @@ legend {
 .hero-rig {
   position: absolute;
   z-index: -1;
-  top: 12px;
-  bottom: 0;
+  top: 0;
+  /* The pill hangs just under the case, well clear of the filters. */
+  bottom: 32px;
   right: 0;
   width: min(calc(100% - var(--split) + 40px), 700px);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   pointer-events: none;
 }
 
 .hero-stage {
   --fade:
     linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
+    linear-gradient(180deg, transparent 0%, #000 3%, #000 98%, transparent 100%);
   position: relative;
   flex: 1;
   width: 100%;
