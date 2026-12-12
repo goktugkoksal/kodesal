@@ -288,6 +288,20 @@ legend,
   overflow-wrap: anywhere;
 }
 
+/* --- Wide screens: a wider column, header and footer edges included ------ */
+
+@media (min-width: 1600px) {
+  :root {
+    --page: 1360px;
+  }
+}
+
+@media (min-width: 1800px) {
+  :root {
+    --page: 1440px;
+  }
+}
+
 /* --- The grid of dots ---------------------------------------------------- */
 
 /* Behind every page, fixed to the window. Very faint: it is seen in empty
@@ -1287,6 +1301,50 @@ legend {
   line-height: 1;
 }
 
+/* From a laptop up the opening's type grows with the window, so the text
+   keeps the weight of the case beside it. The headline never grows past
+   what its two lines fit in the text's column (cqi), whatever the window. */
+@media (min-width: 768px) {
+  .hero-text {
+    container-type: inline-size;
+  }
+
+  .landing .hero h1 {
+    font-size: clamp(48px, min(4.2vw, 11.2cqi), 84px);
+  }
+
+  .landing .hero .lede {
+    font-size: clamp(17px, 1.05vw, 20px);
+    max-width: 34em;
+  }
+
+  .landing .hero .eyebrow {
+    font-size: clamp(13px, 0.72vw, 15px);
+  }
+
+  .landing .hero-facts {
+    font-size: clamp(14px, 0.76vw, 16px);
+  }
+}
+
+@media (min-width: 1600px) {
+  /* Half the column for the text: the headline can grow to its full size. */
+  .landing .hero {
+    --split: 50%;
+  }
+
+  .landing .hero-actions {
+    margin-top: 36px;
+  }
+
+  .landing .hero-actions .btn.big {
+    min-height: 62px;
+    padding: 0 32px;
+    font-size: 19px;
+    letter-spacing: 3.5px;
+  }
+}
+
 .hero-actions {
   margin-top: 28px;
 }
@@ -1638,6 +1696,16 @@ main:has(> .landing) {
 
   .landing .hero-stage {
     flex: 0 1 580px;
+  }
+
+  /* The case grows with the column: as wide as the right of the hero
+     allows, never cut, with room around it. */
+  .landing .hero-rig {
+    width: min(calc(100% - var(--split) + 40px), 820px);
+  }
+
+  .landing .hero-stage {
+    flex-basis: clamp(580px, 36vw, 700px);
   }
 
   /* The pill is the case's meter: it sits just under the glow on the floor,
