@@ -19,7 +19,7 @@ vi.mock("@/client/wallet", () => ({
     refresh() {},
     connecting: false,
     error: undefined,
-    connect: async () => {},
+    connect: async () => true,
     disconnect() {},
   }),
   loadLibrary: async () => ({}),

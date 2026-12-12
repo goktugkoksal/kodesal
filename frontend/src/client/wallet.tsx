@@ -41,7 +41,8 @@ type WalletContext = {
   refresh(): void;
   connecting: boolean;
   error: string | undefined;
-  connect(id: string): Promise<void>;
+  /** Resolves true once connected; false when the wallet refused or is unfit (the reason is in `error`). */
+  connect(id: string): Promise<boolean>;
   disconnect(): void;
 };
 
@@ -83,9 +84,11 @@ export function WalletProvider({ network, children }: { network: string; childre
         setProfile({});
         setWallet(connected);
         localStorage.setItem(REMEMBERED, id);
+        return true;
       } catch (cause) {
         localStorage.removeItem(REMEMBERED);
         setError(cause instanceof Error ? cause.message : "The wallet refused the connection.");
+        return false;
       } finally {
         setConnecting(false);
       }
