@@ -373,19 +373,20 @@ function Manager({
           <p className="readonly">Fixed when you onboarded the machine. Not editable here.</p>
           <p className="address">{listing.seller}</p>
           <details className="more">
-            <summary>To change it, re-onboard the machine</summary>
+            <summary>Why it cannot be changed here</summary>
             <ol className="howto">
-              <li>Pause the machine here and let a running session end.</li>
               <li>
-                On the PC, stop the agent and remove its key and state: <code>agent\.env.local</code> and{" "}
-                <code>agent\.agent-state.json</code>. The agent was bound to this address through that key.
+                The marketplace bound this listing to this address when you signed the onboarding link, and
+                keeps that binding. It cannot be moved to another address yet.
               </li>
               <li>
-                Run the setup again. It makes a new key, which is a new listing, and prints a new link: open it
-                with the wallet you want to be paid to and sign.
+                Running the setup again, or moving <code>agent\.agent-state.json</code> away, does not change it:
+                the listing stays bound to this address, and the agent serves nobody until the file is back.
               </li>
             </ol>
-            <p className="note">This listing then stays offline; its earnings so far are already in your wallet.</p>
+            <p className="note">
+              Never delete <code>agent\.env.local</code>: it holds your agent&apos;s key and wallet.
+            </p>
           </details>
         </section>
       </div>

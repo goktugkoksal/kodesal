@@ -119,7 +119,7 @@ How a listing is kept honest:
 - Name, price per hour, longest rental and Paused/Available are changed there. Every change is the same signed message as at onboarding (CIP-30 `signData`), with the time it was signed: the backend takes it only from the wallet the listing is bound to, and only when it is newer than the terms it holds, so an old change cannot be sent again. The agent reads the terms on its next look and needs no restart.
 - A new price applies to new rentals. A session that is running keeps its price: it is in the escrow's datum.
 - A paused machine is not offered and its agent refuses new locks, while it keeps running and sending heartbeats. A lock made for a paused machine goes back to the buyer after its deadline.
-- Hardware and games are what the agent detects and cannot be typed in. The payout address is changed by onboarding the machine again.
+- Hardware and games are what the agent detects and cannot be typed in. The payout address is fixed when the machine is onboarded and cannot be changed for a listing yet. Never delete `agent\.env.local`: it holds the agent's key and wallet.
 - Opening hours stay on the machine's seller page (`/sell/<id>`).
 
 ### Sellers, ratings and what they are worth
