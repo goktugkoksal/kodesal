@@ -90,8 +90,8 @@ Describe 'a Steam-only account' {
         $ShellText | Should -Match 'Loop\r\n$'
         $ShellText | Should -BeLike '*steam = """C:\Program Files (x86)\Steam\steam.exe"""*'
         $ShellText | Should -BeLike '*shell.Exec(steam & " -bigpicture")*'
-        Get-SteamShellCommand -ScriptPath 'C:\Program Files\Kodesal\steam-shell.vbs' |
-            Should -BeExactly 'wscript.exe "C:\Program Files\Kodesal\steam-shell.vbs"'
+        Get-SteamShellCommand -ScriptPath 'C:\Program Files\PlayMeter\steam-shell.vbs' |
+            Should -BeExactly 'wscript.exe "C:\Program Files\PlayMeter\steam-shell.vbs"'
     }
     It 'has Steam close itself, and stay closed, while the pause file is there' {
         $ShellText | Should -BeLike '*pause = "C:\ProgramData\kodesal-steam\pause"*'
@@ -158,27 +158,27 @@ Describe 'the task that sets the display''s mode' {
     }
     It 'is named to the agent on every machine, with its folder' {
         $values = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $false `
-            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display'
-        $values['DISPLAY_TASK'] | Should -BeExactly 'Kodesal Display Mode'
+            -DisplayTaskName 'PlayMeter Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display'
+        $values['DISPLAY_TASK'] | Should -BeExactly 'PlayMeter Display Mode'
         $values['DISPLAY_DIR'] | Should -BeExactly 'C:\ProgramData\kodesal-display'
         $values.ContainsKey('STEAM_ONLY') | Should -BeFalse
         $values.Count | Should -Be 2
     }
     It 'comes with the account to sign out of Steam on a Steam-only machine' {
         $values = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $true `
-            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display'
+            -DisplayTaskName 'PlayMeter Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display'
         $values['STEAM_ONLY'] | Should -BeExactly '1'
         $values['STREAM_USER_SID'] | Should -BeExactly 'S-1-5-21-1-2-3-1001'
         $values['STREAM_USER_PROFILE'] | Should -BeExactly 'C:\Users\player'
-        $values['DISPLAY_TASK'] | Should -BeExactly 'Kodesal Display Mode'
+        $values['DISPLAY_TASK'] | Should -BeExactly 'PlayMeter Display Mode'
     }
     It 'comes with the place of the Steam pause file on a Steam-only machine, and not elsewhere' {
         $values = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $true `
-            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display' `
+            -DisplayTaskName 'PlayMeter Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display' `
             -SteamPauseFile 'C:\ProgramData\kodesal-steam\pause'
         $values['STEAM_PAUSE'] | Should -BeExactly 'C:\ProgramData\kodesal-steam\pause'
         $plain = Get-AgentEnvironment -Stream @{ Sid = 'S-1-5-21-1-2-3-1001'; Profile = 'C:\Users\player' } -Kiosk $false `
-            -DisplayTaskName 'Kodesal Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display' `
+            -DisplayTaskName 'PlayMeter Display Mode' -DisplayExchange 'C:\ProgramData\kodesal-display' `
             -SteamPauseFile 'C:\ProgramData\kodesal-steam\pause'
         $plain.ContainsKey('STEAM_PAUSE') | Should -BeFalse
     }
@@ -277,5 +277,86 @@ Describe 'a setting in the agent''s file' {
         Test-EnvFileSetting -Content $file -Name 'URL' -Value 'http://100.64.0.2:3000' | Should -BeFalse
         Test-EnvFileSetting -Content $file -Name 'MARKET_URL' -Value '' | Should -BeFalse
         Test-EnvFileSetting -Content '' -Name 'BACKEND_URL' -Value 'https://playmeter.io' | Should -BeFalse
+    }
+}
+
+Describe 'what a PC gets without options' {
+    It 'is what the installer sets up' {
+        $BackendUrl | Should -BeExactly 'https://playmeter.io'
+        [bool]$SteamOnly | Should -BeTrue
+        [bool]$AutoLogon | Should -BeTrue
+        [bool]$PublicStreams | Should -BeTrue
+        [bool]$TailscaleOnly | Should -BeFalse
+        $AdminUser | Should -BeExactly 'playmeter-ops'
+    }
+    It 'goes by the new name' {
+        $AgentTask | Should -BeExactly 'PlayMeter Agent'
+        $DisplayTask | Should -BeExactly 'PlayMeter Display Mode'
+        $OldTasks | Should -Not -Contain $AgentTask
+        (Get-PublicStreamRuleSpec).Name | Should -Not -BeLike $OldFirewallRules
+        foreach ($spec in (Get-FirewallRuleSpecs)) { $spec.Name | Should -Not -BeLike $OldFirewallRules }
+        (Get-SteamShellScript -SteamExe 'C:\s.exe' -PauseFile 'C:\p') | Should -Not -Match 'Internet Cafe'
+    }
+}
+
+Describe 'the downloads' {
+    It 'come from their publishers over https, each with a SHA-256 and silent arguments' {
+        $Downloads.Keys | Sort-Object | Should -Be @('Git', 'Steam', 'ViGEmBus')
+        foreach ($download in $Downloads.Values) {
+            $download.Url | Should -Match '^https://(github\.com/(git-for-windows|nefarius)/|cdn\.cloudflare\.steamstatic\.com/)'
+            $download.Sha256 | Should -Match '^[0-9a-f]{64}$'
+            @($download.Args).Count | Should -BeGreaterThan 0
+        }
+        $NodeDist | Should -BeExactly 'https://nodejs.org/dist/latest-v22.x'
+    }
+    It 'take a file''s hash from a SHASUMS256.txt, only when it is named once' {
+        $sums = "aa$('0' * 62)  node-v22.11.0-x64.msi`nbb$('1' * 62)  node-v22.11.0-arm64.msi`ncc$('2' * 62)  node-v22.11.0-x64.msi.sig`n"
+        Get-ChecksumFromList -Sums $sums -FileName 'node-v22.11.0-x64.msi' | Should -BeExactly "aa$('0' * 62)"
+        Get-ChecksumFromList -Sums $sums -FileName 'node-v22.11.0-x86.msi' | Should -BeNullOrEmpty
+        Get-ChecksumFromList -Sums ($sums + $sums) -FileName 'node-v22.11.0-x64.msi' | Should -BeNullOrEmpty
+        Get-ChecksumFromList -Sums '' -FileName 'x' | Should -BeNullOrEmpty
+    }
+    It 'pick the Node.js installer of this processor and of the major version wanted' {
+        $sums = "aa$('0' * 62)  node-v22.11.0-x64.msi`r`nbb$('1' * 62)  node-v22.11.0-arm64.msi`r`ncc$('2' * 62)  node-v22.11.0-x86.msi`r`n"
+        Get-NodeMsiName -Sums $sums -Architecture 'AMD64' -Major 22 | Should -BeExactly 'node-v22.11.0-x64.msi'
+        Get-NodeMsiName -Sums $sums -Architecture 'ARM64' -Major 22 | Should -BeExactly 'node-v22.11.0-arm64.msi'
+        Get-NodeMsiName -Sums $sums -Architecture 'x86' -Major 22 | Should -BeNullOrEmpty
+        Get-NodeMsiName -Sums $sums -Architecture 'AMD64' -Major 24 | Should -BeNullOrEmpty
+    }
+    It 'count a Node.js as installed only from the major version wanted' {
+        Test-NodeVersion -Version 'v22.11.0' -Major 22 | Should -BeTrue
+        Test-NodeVersion -Version "v24.1.0`r`n" -Major 22 | Should -BeTrue
+        Test-NodeVersion -Version 'v18.20.4' -Major 22 | Should -BeFalse
+        Test-NodeVersion -Version '' -Major 22 | Should -BeFalse
+    }
+    It 'take an installer''s request for a restart as done' {
+        Get-InstallerOutcome -ExitCode 0 | Should -Be 'done'
+        Get-InstallerOutcome -ExitCode 3010 | Should -Be 'restart'
+        Get-InstallerOutcome -ExitCode 1641 | Should -Be 'restart'
+        Get-InstallerOutcome -ExitCode 1603 | Should -Be 'failed'
+    }
+}
+
+Describe 'the graphics driver' {
+    It 'is there when an NVIDIA card works as a display' {
+        Get-GpuProblem -Devices @(
+            @{ Class = 'Display'; FriendlyName = 'NVIDIA Tesla T4'; InstanceId = 'PCI\VEN_10DE&DEV_1EB8&SUBSYS_12A210DE'; Status = 'OK' }
+        ) | Should -BeNullOrEmpty
+    }
+    It 'is missing when the card runs as a Basic Display Adapter, and says where to get it' {
+        $problem = Get-GpuProblem -Devices @(
+            @{ Class = 'Display'; FriendlyName = 'Microsoft Basic Display Adapter'; InstanceId = 'PCI\VEN_10DE&DEV_1EB8&SUBSYS_12A210DE'; Status = 'OK' }
+        )
+        $problem | Should -BeLike '*NVIDIA graphics card without its driver*'
+        $problem | Should -BeLike "*$GpuGuide*"
+    }
+    It 'is missing when the card has no driver, or there is no NVIDIA card' {
+        Get-GpuProblem -Devices @(
+            @{ Class = 'Display'; FriendlyName = 'NVIDIA Tesla T4'; InstanceId = 'PCI\VEN_10DE&DEV_1EB8'; Status = 'Error' }
+        ) | Should -Not -BeNullOrEmpty
+        Get-GpuProblem -Devices @(
+            @{ Class = 'Display'; FriendlyName = 'Microsoft Hyper-V Video'; InstanceId = 'VMBUS\{1}'; Status = 'OK' }
+        ) | Should -BeLike 'No NVIDIA graphics card*'
+        Get-GpuProblem -Devices @() | Should -Not -BeNullOrEmpty
     }
 }

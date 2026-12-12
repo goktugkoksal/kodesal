@@ -100,6 +100,31 @@ jobs:
           if (Test-Path C:\ProgramData\kodesal) { Write-Host '::error::The dry run created C:\ProgramData\kodesal'; exit 1 }
           if (Get-LocalUser -Name cafe-admin -ErrorAction SilentlyContinue) { Write-Host '::error::The dry run created an account'; exit 1 }
 
+      - name: A dry run with no options (what the installer sets up) changes nothing
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-seller.ps1 -DryRun -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path C:\kodesal) { Write-Host '::error::The dry run created C:\kodesal'; exit 1 }
+          if (Get-LocalUser -Name playmeter-ops -ErrorAction SilentlyContinue) { Write-Host '::error::The dry run created an account'; exit 1 }
+
+      - name: The pinned downloads are still the published files
+        shell: powershell
+        run: |
+          . .\setup-seller.ps1
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $failed = $false
+          foreach ($name in $Downloads.Keys) {
+            $file = Join-Path $env:RUNNER_TEMP "$name.download"
+            Invoke-WebRequest -Uri $Downloads[$name].Url -OutFile $file -UseBasicParsing
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $Downloads[$name].Sha256) { $failed = $true; Write-Host "::error::$name is now $hash, not the pinned $($Downloads[$name].Sha256)" } else { Write-Host "$name matches" }
+          }
+          $sums = (Invoke-WebRequest -Uri "$NodeDist/SHASUMS256.txt" -UseBasicParsing).Content
+          $msi = Get-NodeMsiName -Sums $sums -Architecture 'AMD64' -Major $NodeMajor
+          if ($null -eq $msi -or $null -eq (Get-ChecksumFromList -Sums $sums -FileName $msi)) { $failed = $true; Write-Host '::error::No Node.js MSI in SHASUMS256.txt' } else { Write-Host "Node.js: $msi" }
+          if ($failed) { exit 1 }
+
       - name: Inno Setup
         shell: powershell
         run: |

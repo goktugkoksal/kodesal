@@ -1,7 +1,9 @@
 ; SellerSetup.exe: a wizard around setup-seller.ps1, for a seller who would
-; rather not open PowerShell. It asks for the settings, runs the script with
-; them, shows what the script logs while it works, and ends with the link of
-; the seller page. Everything that changes the PC is done by the script.
+; rather not open PowerShell. It asks for the passwords the script needs on
+; one page, runs the script with the fixed defaults (Steam only, automatic
+; logon, public streams, MoonlightWeb's page on this PC only), shows its
+; progress step by step, and ends by opening the link of the seller page.
+; Everything that changes the PC is done by the script.
 ;
 ; Built with Inno Setup 6.4 or later (https://jrsoftware.org/isinfo.php):
 ;   iscc /DAppVersion=1.0.0 /DMarketUrl=https://market.example installer\SellerSetup.iss
@@ -12,13 +14,16 @@
 #ifndef MarketUrl
   #define MarketUrl "https://playmeter.io"
 #endif
+#define OpsAccount "playmeter-ops"
 
 [Setup]
 AppId={{6E0B6C0B-6C5E-4C52-9D0C-7A2B1D5C7F11}
-AppName=Virtual Internet Cafe: seller setup
+AppName=PlayMeter
+AppVerName=PlayMeter seller setup {#AppVersion}
 AppVersion={#AppVersion}
-AppPublisher=kodesal
-DefaultDirName={autopf}\Kodesal\Setup
+AppPublisher=PlayMeter
+AppPublisherURL={#MarketUrl}
+DefaultDirName={autopf}\PlayMeter\Setup
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
@@ -27,75 +32,116 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+WizardSizePercent=130
 OutputDir=output
 OutputBaseFilename=SellerSetup
 Compression=lzma2
 SolidCompression=yes
+VersionInfoDescription=PlayMeter seller setup
+VersionInfoProductName=PlayMeter
 
 [Files]
 Source: "..\setup-seller.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Messages]
-WelcomeLabel1=Rent out this gaming PC
-WelcomeLabel2=This sets the PC up as a station of the Virtual Internet Cafe: people rent it by the minute and play its games from their browser, and you are paid in ADA for every minute they play.%n%nIt installs the streaming software (MoonlightWeb), Node.js and Git if they are missing, and a small agent that runs in the background and lets paying players in.%n%nRun it while logged in to the Windows account players will use. It takes a few minutes and can be run again at any time.
+SetupAppTitle=PlayMeter seller setup
+SetupWindowTitle=PlayMeter seller setup
+WelcomeLabel1=Rent out this gaming PC on PlayMeter
+WelcomeLabel2=Players rent this PC by the minute and play its Steam games in their browser; you are paid in ADA for every minute.%n%nThe NVIDIA driver must be installed already. Everything else (Node.js, Git, Steam, the ViGEmBus gamepad driver, the MoonlightWeb streaming server and the PlayMeter agent) is downloaded from its publisher, checked and installed.%n%nThe account you are logged in to becomes the players' account: it logs in when Windows starts and shows only Steam. You look after the PC from a separate maintenance account.%n%nIt takes 10 to 20 minutes and can be run again at any time.
 FinishedHeadingLabel=This PC is set up
-FinishedLabelNoIcons=One step is left: open the seller page in the browser that has your Cardano wallet, set your price and sign. The link is below; it works once.
-FinishedLabel=One step is left: open the seller page in the browser that has your Cardano wallet, set your price and sign. The link is below; it works once.
+FinishedLabelNoIcons=One step is left: the seller page has opened in your browser. Connect your Cardano wallet there, set your price and sign. If it did not open, copy the link below into the browser that has your wallet. It works once.
+FinishedLabel=One step is left: the seller page has opened in your browser. Connect your Cardano wallet there, set your price and sign. If it did not open, copy the link below into the browser that has your wallet. It works once.
 
 [Run]
-Filename: "{code:SellerLink}"; Description: "Open the seller page"; Flags: postinstall shellexec nowait skipifsilent; Check: HasSellerLink
 Filename: "{sys}\shutdown.exe"; Parameters: "/r /t 5"; Description: "Restart now (needed before the first rental)"; Flags: postinstall nowait skipifsilent unchecked runhidden; Check: RestartIsNeeded
 Filename: "{sys}\notepad.exe"; Parameters: """{commonappdata}\kodesal\setup.log"""; Description: "Show the setup log"; Flags: postinstall nowait skipifsilent; Check: SetupFailed
 
 [Code]
 var
-  AddressPage: TInputQueryWizardPage;
-  OptionsPage: TInputOptionWizardPage;
-  AccountsPage: TInputQueryWizardPage;
+  PasswordPage: TInputQueryWizardPage;
   LogMemo: TNewMemo;
   LinkEdit: TNewEdit;
+  CopyButton: TNewButton;
   FoundLink: String;
   LastLine: String;
   ScriptResult: Integer;
   ScriptRan: Boolean;
+  LinkOpened: Boolean;
+  NeedOpsPassword: Boolean;
+  NeedLogonPassword: Boolean;
+  PhaseCount: Integer;
 
 function SetEnvironmentVariable(lpName, lpValue: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+function LogonUser(lpszUsername, lpszDomain, lpszPassword: String; dwLogonType, dwLogonProvider: Integer; var phToken: THandle): Boolean;
+  external 'LogonUserW@advapi32.dll stdcall setuponly';
+function CloseHandle(hObject: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
 
 const
-  OPTION_STEAM = 0;
-  OPTION_LOGON = 1;
-  OPTION_TAILSCALE = 2;
-  OPTION_PUBLIC = 3;
-  FIELD_ADMIN_NAME = 0;
-  FIELD_ADMIN_PASSWORD = 1;
+  FIELD_OPS_PASSWORD = 0;
+  FIELD_OPS_AGAIN = 1;
   FIELD_LOGON_PASSWORD = 2;
+  LOGON32_LOGON_NETWORK = 3;
+  ERROR_LOGON_FAILURE = 1326;
+  WM_COPY = $0301;
+
+{ The maintenance account exists already: no password is needed for it. }
+function OpsAccountExists: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\net.exe'), 'user {#OpsAccount}', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+{ Windows logs an account in by itself already, with its password stored:
+  set by an earlier run for the players' account, which need not be the
+  account this setup runs in now (a later run from the maintenance account). }
+function AutoLogonIsSet: Boolean;
+var
+  Value: String;
+begin
+  Result := False;
+  if not (RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon', 'AutoAdminLogon', Value) and (Value = '1')) then
+    exit;
+  Result := RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon', 'DefaultPassword', Value) and (Value <> '');
+end;
+
+procedure CopyLink(Sender: TObject);
+begin
+  LinkEdit.SelStart := 0;
+  LinkEdit.SelLength := Length(LinkEdit.Text);
+  SendMessage(LinkEdit.Handle, WM_COPY, 0, 0);
+  CopyButton.Caption := 'Copied';
+end;
 
 procedure InitializeWizard;
+var
+  User: String;
 begin
-  AddressPage := CreateInputQueryPage(wpWelcome,
-    'Where things are', 'The marketplace, and how players reach this PC',
-    'The marketplace is the website where your PC is listed. Leave the play address empty: players then come in through MoonlightWeb''s public address, with nothing to forward. Fill it in only to have them use an address of your own, for example a VPN address of this PC.');
-  AddressPage.Add('Marketplace address:', False);
-  AddressPage.Add('Play address of this PC (optional, https://...):', False);
-  AddressPage.Values[0] := '{#MarketUrl}';
-  AddressPage.Values[1] := '';
+  User := GetUserNameString;
+  NeedOpsPassword := not OpsAccountExists;
+  NeedLogonPassword := not AutoLogonIsSet;
 
-  OptionsPage := CreateInputOptionPage(AddressPage.ID,
-    'How this PC is rented out', 'Pick what fits this PC',
-    'All of these can be changed later by running this setup again.',
-    False, False);
-  OptionsPage.Add('Steam only: players get Steam Big Picture and nothing else (no desktop), and are signed out of Steam when their time ends');
-  OptionsPage.Add('Log in automatically when Windows starts (for a PC nobody sits at)');
-  OptionsPage.Add('Tailscale only: MoonlightWeb''s page and ports can be reached from Tailscale addresses only');
-  OptionsPage.Add('Public streams: open the stream''s UDP ports (and nothing else) to the internet, so that players on mobile networks connect');
-
-  AccountsPage := CreateInputQueryPage(OptionsPage.ID,
-    'Accounts', 'Passwords are passed to Windows and stored nowhere else',
-    'With "Steam only" the players'' account has no desktop, so you look after the PC from a separate administrator account: name it here and it is created. For logging in automatically, Windows needs the password of the account you are logged in to now.');
-  AccountsPage.Add('Administrator account for you (for example cafe-admin):', False);
-  AccountsPage.Add('Password for that account, if it is new (8 characters or more):', True);
-  AccountsPage.Add('Password of the account you are logged in to (for automatic login):', True);
+  PasswordPage := CreateInputQueryPage(wpWelcome,
+    'Passwords', 'Two passwords, handed straight to Windows',
+    'Maintenance account: the players'' account shows only Steam, so you look after this PC from a separate administrator account, {#OpsAccount} (sign in to it, e.g. over Remote Desktop). Choose its password: 8+ characters with upper- and lower-case letters and a digit.' + #13#10
+    + 'Automatic logon: Windows logs ' + User + ' in by itself at start, so there is always a screen to stream. It needs the password of ' + User + ', the account you are in now, and keeps it in its own settings; this setup keeps no copy.');
+  PasswordPage.Add('New password for {#OpsAccount}:', True);
+  PasswordPage.Add('The same password again:', True);
+  PasswordPage.Add('Password of ' + User + ':', True);
+  if not NeedOpsPassword then
+  begin
+    PasswordPage.PromptLabels[FIELD_OPS_PASSWORD].Caption := '{#OpsAccount} exists already: no password needed.';
+    PasswordPage.Edits[FIELD_OPS_PASSWORD].Enabled := False;
+    PasswordPage.PromptLabels[FIELD_OPS_AGAIN].Visible := False;
+    PasswordPage.Edits[FIELD_OPS_AGAIN].Visible := False;
+  end;
+  if not NeedLogonPassword then
+  begin
+    PasswordPage.PromptLabels[FIELD_LOGON_PASSWORD].Caption := 'Automatic logon is set already: no password needed.';
+    PasswordPage.Edits[FIELD_LOGON_PASSWORD].Enabled := False;
+  end;
 
   LogMemo := TNewMemo.Create(WizardForm);
   LogMemo.Parent := WizardForm.InstallingPage;
@@ -107,70 +153,116 @@ begin
   LogMemo.ScrollBars := ssVertical;
   LogMemo.WordWrap := False;
 
+  { The link of the seller page, at the foot of the last page, with a button that copies it. }
+  CopyButton := TNewButton.Create(WizardForm);
+  CopyButton.Parent := WizardForm.FinishedPage;
+  CopyButton.Caption := 'Copy';
+  CopyButton.Width := ScaleX(80);
+  CopyButton.Height := ScaleY(24);
+  CopyButton.Left := WizardForm.FinishedLabel.Left + WizardForm.FinishedLabel.Width - CopyButton.Width;
+  CopyButton.Top := WizardForm.FinishedPage.ClientHeight - CopyButton.Height - ScaleY(12);
+  CopyButton.OnClick := @CopyLink;
+  CopyButton.Visible := False;
+
   LinkEdit := TNewEdit.Create(WizardForm);
   LinkEdit.Parent := WizardForm.FinishedPage;
   LinkEdit.Left := WizardForm.FinishedLabel.Left;
-  LinkEdit.Width := WizardForm.FinishedLabel.Width;
-  { At the foot of the page, clear of the check boxes under the text. }
-  LinkEdit.Top := WizardForm.FinishedPage.ClientHeight - LinkEdit.Height - ScaleY(12);
+  LinkEdit.Width := WizardForm.FinishedLabel.Width - CopyButton.Width - ScaleX(8);
+  LinkEdit.Top := CopyButton.Top + (CopyButton.Height - LinkEdit.Height) div 2;
   LinkEdit.ReadOnly := True;
   LinkEdit.Visible := False;
 end;
 
-function IsAddress(const Value: String): Boolean;
+function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((Pos('http://', Value) = 1) or (Pos('https://', Value) = 1))
-    and (Length(Value) > 10) and (Pos(' ', Value) = 0) and (Pos('"', Value) = 0);
+  Result := (PageID = PasswordPage.ID) and not NeedOpsPassword and not NeedLogonPassword;
 end;
 
-function IsAccountName(const Value: String): Boolean;
+function HasDigit(const Value: String): Boolean;
+var
+  I: Integer;
 begin
-  Result := (Value <> '') and (Length(Value) <= 20) and (Pos(' ', Value) = 0)
-    and (Pos('"', Value) = 0) and (Pos('\', Value) = 0) and (Pos('/', Value) = 0);
+  Result := False;
+  for I := 1 to Length(Value) do
+    if (Value[I] >= '0') and (Value[I] <= '9') then
+      Result := True;
+end;
+
+{ False only when Windows says outright that the password is wrong: a logon
+  refused for any other reason is left to the script to find out. }
+function LogonPasswordIsWrong(const Password: String): Boolean;
+var
+  Token: THandle;
+begin
+  Result := False;
+  Token := 0;
+  if LogonUser(GetUserNameString, '.', Password, LOGON32_LOGON_NETWORK, 0, Token) then
+    CloseHandle(Token)
+  else
+    Result := (DLLGetLastError = ERROR_LOGON_FAILURE);
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  AdminName: String;
+  Password: String;
 begin
   Result := True;
-  if CurPageID = AddressPage.ID then
+  if CurPageID <> PasswordPage.ID then
+    exit;
+  if NeedOpsPassword then
   begin
-    if not IsAddress(Trim(AddressPage.Values[0])) then
+    Password := PasswordPage.Values[FIELD_OPS_PASSWORD];
+    if (Length(Password) < 8) or (Uppercase(Password) = Password) or (Lowercase(Password) = Password) or not HasDigit(Password) then
     begin
-      MsgBox('The marketplace address starts with http:// or https://.', mbError, MB_OK);
+      MsgBox('The password for {#OpsAccount} needs 8 characters or more, with upper- and lower-case letters and a digit.', mbError, MB_OK);
       Result := False;
-    end
-    else if (Trim(AddressPage.Values[1]) <> '') and not IsAddress(Trim(AddressPage.Values[1])) then
-    begin
-      MsgBox('The play address is this PC''s own address, starting with https://, for example https://100.64.0.9. Leave it empty to use MoonlightWeb''s public address.', mbError, MB_OK);
-      Result := False;
+      exit;
     end;
-  end
-  else if CurPageID = AccountsPage.ID then
+    if Password <> PasswordPage.Values[FIELD_OPS_AGAIN] then
+    begin
+      MsgBox('The two passwords for {#OpsAccount} are not the same.', mbError, MB_OK);
+      Result := False;
+      exit;
+    end;
+  end;
+  if NeedLogonPassword then
   begin
-    AdminName := Trim(AccountsPage.Values[FIELD_ADMIN_NAME]);
-    if OptionsPage.Values[OPTION_STEAM] and (AdminName = '') then
+    Password := PasswordPage.Values[FIELD_LOGON_PASSWORD];
+    if Password = '' then
     begin
-      MsgBox('With "Steam only" the players'' account has no desktop. Name an administrator account for yourself.', mbError, MB_OK);
+      MsgBox('For the automatic logon, Windows needs the password of ' + GetUserNameString + ', the account you are logged in to.', mbError, MB_OK);
       Result := False;
     end
-    else if (AdminName <> '') and not IsAccountName(AdminName) then
+    else if LogonPasswordIsWrong(Password) then
     begin
-      MsgBox('An account name is at most 20 characters, without spaces, quotes or slashes.', mbError, MB_OK);
-      Result := False;
-    end
-    else if (AccountsPage.Values[FIELD_ADMIN_PASSWORD] <> '') and (Length(AccountsPage.Values[FIELD_ADMIN_PASSWORD]) < 8) then
-    begin
-      MsgBox('The administrator password needs 8 characters or more.', mbError, MB_OK);
-      Result := False;
-    end
-    else if OptionsPage.Values[OPTION_LOGON] and (AccountsPage.Values[FIELD_LOGON_PASSWORD] = '') then
-    begin
-      MsgBox('To log in automatically, Windows needs the password of the account you are logged in to.', mbError, MB_OK);
+      MsgBox('That is not the password of ' + GetUserNameString + '.', mbError, MB_OK);
       Result := False;
     end;
   end;
+end;
+
+{ Lines of the script that start a step read "<time>  ==> [3/14] Git for Windows". }
+procedure ShowPhase(const S: String);
+var
+  Start, Slash, Close, Number, Total: Integer;
+  Rest: String;
+begin
+  Start := Pos('==> [', S);
+  if Start = 0 then
+    exit;
+  Rest := Copy(S, Start + 5, Length(S));
+  Slash := Pos('/', Rest);
+  Close := Pos(']', Rest);
+  if (Slash = 0) or (Close < Slash) then
+    exit;
+  Number := StrToIntDef(Copy(Rest, 1, Slash - 1), 0);
+  Total := StrToIntDef(Copy(Rest, Slash + 1, Close - Slash - 1), 0);
+  if (Number <= 0) or (Total <= 0) then
+    exit;
+  PhaseCount := Total;
+  WizardForm.ProgressGauge.Max := Total;
+  WizardForm.ProgressGauge.Position := Number - 1;
+  WizardForm.StatusLabel.Caption := Format('Step %d of %d: %s', [Number, Total, Trim(Copy(Rest, Close + 1, Length(Rest)))]);
 end;
 
 procedure ScriptSays(const S: String; const Error, FirstLine: Boolean);
@@ -184,30 +276,20 @@ begin
   Start := Pos('http', S);
   if (Start > 0) and (Pos('/sell/', S) > Start) and (Pos('#', S) > Start) then
     FoundLink := Trim(Copy(S, Start, Length(S)));
-  WizardForm.StatusLabel.Caption := Copy(Trim(S), 1, 120);
+  ShowPhase(S);
+  LogMemo.SelStart := Length(LogMemo.Text);
   LogMemo.Update;
 end;
 
 function ScriptParameters: String;
-var
-  AdminName: String;
 begin
+  { Everything else is the script's default: Steam only, automatic logon,
+    public streams, MoonlightWeb's page on this PC only, maintenance account
+    {#OpsAccount}. }
   Result := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\setup-seller.ps1') + '"'
     + ' -NonInteractive'
-    + ' -BackendUrl "' + Trim(AddressPage.Values[0]) + '"';
-  if Trim(AddressPage.Values[1]) <> '' then
-    Result := Result + ' -PublicPlayUrl "' + Trim(AddressPage.Values[1]) + '"';
-  if OptionsPage.Values[OPTION_STEAM] then
-    Result := Result + ' -SteamOnly';
-  if OptionsPage.Values[OPTION_LOGON] then
-    Result := Result + ' -AutoLogon';
-  if OptionsPage.Values[OPTION_TAILSCALE] then
-    Result := Result + ' -TailscaleOnly';
-  if OptionsPage.Values[OPTION_PUBLIC] then
-    Result := Result + ' -PublicStreams';
-  AdminName := Trim(AccountsPage.Values[FIELD_ADMIN_NAME]);
-  if AdminName <> '' then
-    Result := Result + ' -AdminUser "' + AdminName + '"';
+    + ' -BackendUrl "{#MarketUrl}"'
+    + ' -AdminUser "{#OpsAccount}"';
 end;
 
 procedure RunScript;
@@ -216,13 +298,18 @@ begin
   LastLine := '';
   ScriptResult := -1;
   { Passwords go to the script in its environment, never on its command line. }
-  SetEnvironmentVariable('KODESAL_ADMIN_PASSWORD', AccountsPage.Values[FIELD_ADMIN_PASSWORD]);
-  SetEnvironmentVariable('KODESAL_AUTOLOGON_PASSWORD', AccountsPage.Values[FIELD_LOGON_PASSWORD]);
+  if NeedOpsPassword then
+    SetEnvironmentVariable('KODESAL_ADMIN_PASSWORD', PasswordPage.Values[FIELD_OPS_PASSWORD]);
+  if NeedLogonPassword then
+    SetEnvironmentVariable('KODESAL_AUTOLOGON_PASSWORD', PasswordPage.Values[FIELD_LOGON_PASSWORD]);
   try
-    WizardForm.StatusLabel.Caption := 'Setting up this PC. This takes a few minutes.';
+    WizardForm.StatusLabel.Caption := 'Setting up this PC. This takes 10 to 20 minutes.';
+    WizardForm.ProgressGauge.Min := 0;
+    WizardForm.ProgressGauge.Position := 0;
     try
+      { No window of its own: everything it says is shown here. }
       ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), ScriptParameters, '',
-        SW_SHOWNORMAL, ewWaitUntilTerminated, ScriptResult, @ScriptSays);
+        SW_HIDE, ewWaitUntilTerminated, ScriptResult, @ScriptSays);
     except
       LastLine := GetExceptionMessage;
       LogMemo.Lines.Add(LastLine);
@@ -231,6 +318,8 @@ begin
     SetEnvironmentVariable('KODESAL_ADMIN_PASSWORD', '');
     SetEnvironmentVariable('KODESAL_AUTOLOGON_PASSWORD', '');
   end;
+  if PhaseCount > 0 then
+    WizardForm.ProgressGauge.Position := WizardForm.ProgressGauge.Max;
   ScriptRan := True;
 end;
 
@@ -251,14 +340,15 @@ begin
   Result := ScriptRan and (ScriptResult = 3010);
 end;
 
-function HasSellerLink: Boolean;
+procedure OpenLink;
+var
+  Code: Integer;
 begin
-  Result := (FoundLink <> '') and not SetupFailed;
-end;
-
-function SellerLink(Param: String): String;
-begin
-  Result := FoundLink;
+  if LinkOpened then
+    exit;
+  LinkOpened := True;
+  { In the browser of the person logged in, not as the elevated setup. }
+  ShellExecAsOriginalUser('open', FoundLink, '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -275,6 +365,8 @@ begin
   begin
     LinkEdit.Text := FoundLink;
     LinkEdit.Visible := True;
+    CopyButton.Visible := True;
+    OpenLink;
   end
   else
     WizardForm.FinishedLabel.Caption := 'This PC already has a seller, or the marketplace could not be reached to make the link of the seller page. The agent runs in the background either way; its log is in C:\ProgramData\kodesal.';

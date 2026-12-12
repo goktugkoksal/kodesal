@@ -1,37 +1,52 @@
 <#
 .SYNOPSIS
-    Turns a Windows gaming PC into a seller on the Virtual Internet Cafe.
+    Turns a Windows gaming PC into a seller on PlayMeter.
 
 .DESCRIPTION
     Run once in an elevated PowerShell, logged in as the Windows account that
     buyers will play in. Every step first checks whether it is already done and
     skips it if so, so the script can be run again at any time.
 
-      1. Node.js LTS and Git (through winget when they are missing)
-      2. MoonlightWeb 0.5.0, the streaming server buyers reach from a browser
-         (https://github.com/linckosz/moonlight-web, GPL-3.0, installed as
-         released; the download is checked against its SHA-256)
-      3. this project in C:\kodesal, built
-      4. the agent's settings and its own new key (agent\.env.local); a file
+      1. a check that the NVIDIA graphics driver is installed (it stops here
+         when it is not, with where to get it)
+      2. the maintenance account (see -AdminUser)
+      3. Node.js 22 LTS, Git for Windows, Steam, ViGEmBus (the virtual
+         gamepad driver) and MoonlightWeb 0.5.0, the streaming server buyers
+         reach from a browser (https://github.com/linckosz/moonlight-web,
+         GPL-3.0). Each is downloaded from its publisher, checked against
+         the publisher's SHA-256 (Node.js: its SHASUMS256.txt; the others:
+         hashes pinned below) and installed silently. Nothing needs winget,
+         which Windows Server does not have.
+      4. this project in C:\kodesal, built
+      5. the agent's settings and its own new key (agent\.env.local); a file
          that exists is never changed, since it holds the agent's only key
-      5. the agent as a background task that starts with Windows, runs as
+      6. the account buyers play in made a Steam machine (see -SteamOnly)
+      7. the agent as a background task that starts with Windows, runs as
          SYSTEM without a window and restarts when it fails; and a second
          task, run in the playing account's own session, through which the
          agent puts the display in the mode of each buyer's screen
-      6. Windows settings the stream needs (see the notes on each below)
-      7. a check of everything, and the link of the seller page
+      8. Windows settings the stream needs (see the notes on each below)
+      9. a check of everything, and the link of the seller page
+
+    Without options it sets a PC up the way the installer does: marketplace
+    https://playmeter.io, Steam only, automatic logon, public streams, and
+    MoonlightWeb's own page reachable from this PC only. Each of those can be
+    turned off for advanced use, e.g. -SteamOnly:$false.
 
     The account it is first run in is remembered as the one buyers play in.
     Run later from another administrator account, it updates the project and
     the agent and applies the account's settings to that same account.
 
     Everything it does is written to C:\ProgramData\kodesal\setup.log. No
-    secret is printed or logged: passwords are typed hidden, and the agent's
-    key is generated on this PC and shown to nobody.
+    secret is printed or logged: passwords are typed hidden (or come from the
+    installer's own page), and the agent's key is generated on this PC and
+    shown to nobody. The passwords it needs are asked for at the start, before
+    anything is downloaded.
 
 .PARAMETER BackendUrl
     Where the marketplace runs, as this PC reaches it: https://playmeter.io
-    for the hosted one, or the address of your own (http://100.64.0.2:3000).
+    (the default) for the hosted one, or the address of your own
+    (http://100.64.0.2:3000).
     Given again on a PC that is set up already, it points the agent at that
     address and leaves the rest of its settings, and its key, as they are.
 
@@ -44,17 +59,20 @@
     "Internet access" off, and the address is used for as long as it stays off.
 
 .PARAMETER AutoLogon
-    For machines nobody sits at (cloud, headless): log the current account in
-    automatically when Windows starts, so that there is a desktop to stream.
+    On unless -AutoLogon:$false. For machines nobody sits at (cloud,
+    headless): log the account buyers play in in automatically when Windows
+    starts, so that there is a desktop to stream.
     Asks for the account's password, hidden. Windows keeps that password in
     the registry in clear text; use it only on a machine made for this.
 
 .PARAMETER TailscaleOnly
-    Let MoonlightWeb's page and ports be reached only from Tailscale addresses
-    (100.64.0.0/10). Its owner's page is then out of reach from anywhere else.
+    Advanced, off unless given. Let MoonlightWeb's page and ports be reached
+    only from Tailscale addresses (100.64.0.0/10). Without it, and with
+    -PublicStreams, MoonlightWeb's own firewall rule is switched off, so that
+    its page is reachable from this PC only.
 
 .PARAMETER PublicStreams
-    Open the UDP ports MoonlightWeb streams on to every address, and nothing
+    On unless -PublicStreams:$false. Open the UDP ports MoonlightWeb streams on to every address, and nothing
     else: never its page's port. A buyer who comes in through MoonlightWeb's
     public address is connected to this PC directly, with no relay in between;
     with these ports open that works from networks where it otherwise fails
@@ -63,21 +81,25 @@
     ports in: UDP 3478-3481, 5349-5352 and 48550-48573.
 
 .PARAMETER SteamOnly
-    Make the account buyers play in a Steam machine: Steam Big Picture takes
+    On unless -SteamOnly:$false. Make the account buyers play in a Steam machine: Steam Big Picture takes
     the place of the desktop (no taskbar, no Start menu), Task Manager, the
     Run dialog, the command prompt, PowerShell and the registry editor are
     switched off for that account, and the agent signs every buyer out of
     Steam when their session ends. Buyers are streamed that account's display
     as on any machine; it shows nothing but Steam. Stays on in later runs until
-    -RestoreDesktop. Use -AdminUser with it: the PC is then looked after from
-    that other account.
+    -RestoreDesktop. The PC is then looked after from the -AdminUser account.
 
 .PARAMETER RestoreDesktop
     Undo -SteamOnly: the account gets its desktop back.
 
 .PARAMETER AdminUser
-    The name of a separate administrator account for looking after the PC. It
-    is created when it does not exist; its password is asked for, hidden.
+    The name of a separate administrator account for looking after the PC,
+    playmeter-ops unless given. It is created when it does not exist; its
+    password is asked for, hidden. -AdminUser '' makes none.
+
+.PARAMETER SkipGpuCheck
+    Go on without a working NVIDIA driver, e.g. on a PC with another maker's
+    graphics card.
 
 .PARAMETER NonInteractive
     Never ask: used by the installer. Passwords are then taken from the
@@ -88,10 +110,10 @@
     Change nothing: say for every step whether it is done, or what would be done.
 
 .EXAMPLE
-    .\setup-seller.ps1 -BackendUrl https://playmeter.io
+    .\setup-seller.ps1
 
 .EXAMPLE
-    .\setup-seller.ps1 -BackendUrl https://market.example.org -TailscaleOnly -PublicStreams
+    .\setup-seller.ps1 -BackendUrl https://market.example.org -TailscaleOnly -AutoLogon:$false
 
 .EXAMPLE
     .\setup-seller.ps1 -BackendUrl http://100.64.0.2:3000 -PublicPlayUrl https://100.64.0.9 -TailscaleOnly
@@ -101,17 +123,19 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$BackendUrl,
+    [string]$BackendUrl = 'https://playmeter.io',
     [string]$PublicPlayUrl,
     [string]$InstallDir = 'C:\kodesal',
     [string]$RepoUrl = 'https://github.com/goktugkoksal/kodesal.git',
     [string]$Branch = 'main',
-    [switch]$AutoLogon,
+    # On by default, as the installer sets a PC up; -Name:$false turns one off.
+    [switch]$AutoLogon = $true,
     [switch]$TailscaleOnly,
-    [switch]$PublicStreams,
-    [switch]$SteamOnly,
+    [switch]$PublicStreams = $true,
+    [switch]$SteamOnly = $true,
     [switch]$RestoreDesktop,
-    [string]$AdminUser,
+    [string]$AdminUser = 'playmeter-ops',
+    [switch]$SkipGpuCheck,
     [switch]$NonInteractive,
     [switch]$DryRun
 )
@@ -142,11 +166,42 @@ $MoonlightWebUrl = 'https://localhost'
 # MoonlightWeb's own capture of this PC, as its host list names it.
 $MoonlightWebHost = 'moonlightweb-native-host'
 
+# Node.js: the newest 22.x, the version the project is built and run with,
+# checked against the SHASUMS256.txt nodejs.org publishes next to it.
+$NodeMajor = 22
+$NodeDist = "https://nodejs.org/dist/latest-v$NodeMajor.x"
+# The others publish no checksum file a script can read, so their SHA-256 is
+# pinned here: Git for Windows' as GitHub lists it on the release, Steam's
+# and ViGEmBus' as downloaded from the publisher. A changed file is refused.
+$Downloads = @{
+    Git      = @{
+        Url    = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe'
+        Sha256 = '4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f'
+        # Inno Setup's unattended mode, with Git's default components.
+        Args   = @('/VERYSILENT', '/NORESTART', '/NOCANCEL', '/SP-', '/SUPPRESSMSGBOXES')
+    }
+    Steam    = @{
+        Url    = 'https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe'
+        Sha256 = '7d3654531c32d941b8cae81c4137fc542172bfa9635f169cb392f245a0a12bcb'
+        # NSIS: silent, into Program Files (x86)\Steam.
+        Args   = @('/S')
+    }
+    ViGEmBus = @{
+        Url    = 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe'
+        Sha256 = '89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a'
+        # Advanced Installer: no window of its own, the MSI inside without UI.
+        Args   = @('/exenoui', '/qn', '/norestart')
+    }
+}
+$DownloadDir = Join-Path $env:TEMP 'playmeter-setup'
+$GpuGuide = 'https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/install-nvidia-driver.html'
+$GpuDownload = 'https://www.nvidia.com/en-us/drivers/'
+
 $DataDir = Join-Path $env:ProgramData 'kodesal'
 $SetupLog = Join-Path $DataDir 'setup.log'
 $AgentLog = Join-Path $DataDir 'agent.log'
 $AgentRunner = Join-Path $DataDir 'run-agent.cmd'
-$AgentTask = 'Kodesal Cafe Agent'
+$AgentTask = 'PlayMeter Agent'
 $AgentDir = Join-Path $InstallDir 'agent'
 $OffChainDir = Join-Path $InstallDir 'off-chain'
 $AgentEnv = Join-Path $AgentDir '.env.local'
@@ -156,11 +211,11 @@ $StreamAccountFile = Join-Path $DataDir 'streamed-account.txt'
 # change it: this task runs the agent's display-mode.ps1 in the session of the
 # account that plays. Requests and answers pass through a folder of their own,
 # which that account can write, unlike the log folder.
-$DisplayTask = 'Kodesal Display Mode'
+$DisplayTask = 'PlayMeter Display Mode'
 $DisplayDir = Join-Path $env:ProgramData 'kodesal-display'
 $DisplayScript = Join-Path $AgentDir 'display-mode.ps1'
 # Readable by the account that plays, which the log folder is not.
-$KioskDir = Join-Path $env:ProgramFiles 'Kodesal'
+$KioskDir = Join-Path $env:ProgramFiles 'PlayMeter'
 $SteamShell = Join-Path $KioskDir 'steam-shell.vbs'
 # While the agent signs a buyer out of Steam it keeps a file here, and the
 # shell script keeps Steam closed for as long. The account that plays can
@@ -168,12 +223,21 @@ $SteamShell = Join-Path $KioskDir 'steam-shell.vbs'
 $SteamPauseDir = Join-Path $env:ProgramData 'kodesal-steam'
 $SteamPause = Join-Path $SteamPauseDir 'pause'
 $AdministratorsSid = 'S-1-5-32-544'
+# What earlier versions of this script made under the project's old name;
+# each run removes what is left of them.
+$OldTasks = @('Kodesal Cafe Agent', 'Kodesal Display Mode')
+$OldFirewallRules = 'Kodesal MoonlightWeb *'
+$OldKioskDir = Join-Path $env:ProgramFiles 'Kodesal'
 
 $TailscaleRange = '100.64.0.0/10'
 $PolicyKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 $WinlogonKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 
 $script:StepNumber = 0
+$script:Phase = 0
+$PhaseCount = 14
+$script:AutoLogonSecret = $null
+$script:AdminSecret = $null
 $script:RebootNeeded = $false
 $script:Stream = $null
 $script:Kiosk = $false
@@ -224,7 +288,7 @@ function Get-SteamShellScript {
     $quoted = $SteamExe.Replace('"', '')
     $pause = $PauseFile.Replace('"', '')
     $lines = @(
-        "' Virtual Internet Cafe: Steam Big Picture as this account's shell.",
+        "' PlayMeter: Steam Big Picture as this account's shell.",
         'Set shell = CreateObject("WScript.Shell")',
         'Set files = CreateObject("Scripting.FileSystemObject")',
         "steam = `"`"`"$quoted`"`"`"",
@@ -267,6 +331,17 @@ function Get-SteamShellCommand {
     return "wscript.exe `"$ScriptPath`""
 }
 
+function Test-SteamShell {
+    # Whether an account's shell is the Steam shell of this version or of an
+    # earlier one, kept under the old name.
+    param([Parameter(Mandatory = $true)][string]$Winlogon)
+    foreach ($folder in @($KioskDir, $OldKioskDir)) {
+        $command = Get-SteamShellCommand -ScriptPath (Join-Path $folder 'steam-shell.vbs')
+        if (Test-RegValue -Path $Winlogon -Name 'Shell' -Value $command) { return $true }
+    }
+    return $false
+}
+
 function Get-KioskPolicyValues {
     # What is switched off for the account that plays, as registry values
     # under that account's own hive. Ordinary ways out of Steam, not a
@@ -301,8 +376,8 @@ function Get-FirewallRuleSpecs {
     # What a buyer's browser needs of MoonlightWeb 0.5.0: its HTTPS port (page,
     # API, signalling), the stream media block, and the shared stream ports.
     return @(
-        @{ Name = 'Kodesal MoonlightWeb HTTPS (Tailscale)'; Protocol = 'TCP'; Ports = @("$HttpsPort") },
-        @{ Name = 'Kodesal MoonlightWeb streams (Tailscale)'; Protocol = 'UDP'; Ports = @('48550-48573', '3478-3481') }
+        @{ Name = 'PlayMeter MoonlightWeb HTTPS (Tailscale)'; Protocol = 'TCP'; Ports = @("$HttpsPort") },
+        @{ Name = 'PlayMeter MoonlightWeb streams (Tailscale)'; Protocol = 'UDP'; Ports = @('48550-48573', '3478-3481') }
     )
 }
 
@@ -312,7 +387,7 @@ function Get-PublicStreamRuleSpec {
     # the stream (the first free of 3478-3481 and 5349-5352, and the head of
     # 48550-48573). Never its HTTPS port: such a buyer is served the page
     # through that link, and the owner's page stays on this PC.
-    return @{ Name = 'Kodesal MoonlightWeb streams (public)'; Protocol = 'UDP'; Ports = @('3478-3481', '5349-5352', '48550-48573') }
+    return @{ Name = 'PlayMeter MoonlightWeb streams (public)'; Protocol = 'UDP'; Ports = @('3478-3481', '5349-5352', '48550-48573') }
 }
 
 function Get-MoonlightWebInstallArguments {
@@ -416,6 +491,64 @@ function Get-HttpsPort {
     param([string]$Url)
     if ([string]::IsNullOrWhiteSpace($Url)) { return 443 }
     try { return ([uri]$Url).Port } catch { return 443 }
+}
+
+function Get-ChecksumFromList {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Sums,
+        [Parameter(Mandatory = $true)][string]$FileName
+    )
+    # The SHA-256 a SHASUMS256.txt ("<hash>  <file>" per line) gives a file,
+    # lower case; $null when it names the file not exactly once.
+    $found = @([regex]::Matches($Sums, '(?m)^([0-9a-fA-F]{64}) [ *]?' + [regex]::Escape($FileName) + '[ \t]*\r?$'))
+    if ($found.Count -ne 1) { return $null }
+    return $found[0].Groups[1].Value.ToLowerInvariant()
+}
+
+function Get-NodeMsiName {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Sums,
+        [Parameter(Mandatory = $true)][string]$Architecture,
+        [Parameter(Mandatory = $true)][int]$Major
+    )
+    # The Windows installer of that major version for this processor, as the
+    # checksum list of nodejs.org names it: node-v22.x.y-x64.msi.
+    $suffix = switch ($Architecture) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { $null } }
+    if ($null -eq $suffix) { return $null }
+    $found = @([regex]::Matches($Sums, "(?m)^[0-9a-fA-F]{64} [ *]?(node-v$Major\.\d+\.\d+-$suffix\.msi)[ \t]*\r?$"))
+    if ($found.Count -ne 1) { return $null }
+    return $found[0].Groups[1].Value
+}
+
+function Test-NodeVersion {
+    param([AllowEmptyString()][string]$Version, [Parameter(Mandatory = $true)][int]$Major)
+    # What "node --version" prints ("v22.11.0"), at least that major version.
+    if ("$Version".Trim() -notmatch '^v?(\d+)\.\d+\.\d+') { return $false }
+    return ([int]$Matches[1] -ge $Major)
+}
+
+function Get-InstallerOutcome {
+    param([int]$ExitCode)
+    # Installers' exit codes: 0 done; 3010 and 1641 done, Windows must restart.
+    if ($ExitCode -eq 0) { return 'done' }
+    if ($ExitCode -eq 3010 -or $ExitCode -eq 1641) { return 'restart' }
+    return 'failed'
+}
+
+function Get-GpuProblem {
+    param([object[]]$Devices = @())
+    # $null when an NVIDIA graphics card works with its own driver; else what
+    # to tell the seller. Each device has Class, FriendlyName, InstanceId and
+    # Status, as Get-PnpDevice gives them. Without the driver the card is a
+    # "Microsoft Basic Display Adapter" or a device with no driver at all.
+    foreach ($device in $Devices) {
+        $nvidia = ("$($device.InstanceId)" -like 'PCI\VEN_10DE*') -or ("$($device.FriendlyName)" -like '*NVIDIA*')
+        if ($nvidia -and "$($device.Class)" -eq 'Display' -and "$($device.Status)" -eq 'OK' -and
+            "$($device.FriendlyName)" -notlike '*Basic Display*') { return $null }
+    }
+    $card = @($Devices | Where-Object { "$($_.InstanceId)" -like 'PCI\VEN_10DE*' })
+    $start = if ($card.Count -gt 0) { 'This PC has an NVIDIA graphics card without its driver.' } else { 'No NVIDIA graphics card with a working driver was found.' }
+    return "$start Buyers are streamed what the card draws, so install the NVIDIA driver first, restart, and run this setup again. On an AWS instance (g4dn, g5, g6) follow $GpuGuide (the gaming driver); on your own PC get it from $GpuDownload."
 }
 
 # --- Logging and running things ---------------------------------------------------
@@ -633,38 +766,179 @@ function Protect-File {
     }
 }
 
-function Install-WithWinget {
-    param([string]$Id, [string]$Name, [string]$Command, [string]$Link)
-    if (Test-Command 'winget') {
-        $code = Invoke-Tool -Exe 'winget' -Arguments @(
-            'install', '--id', $Id, '--exact', '--source', 'winget', '--silent',
-            '--accept-package-agreements', '--accept-source-agreements'
-        )
-        Update-PathFromRegistry
-        if ($code -ne 0 -and -not (Test-Command $Command)) {
-            Write-Log "winget could not install $Name (exit code $code)."
-        }
+function Write-Phase {
+    # A line the installer reads to move its progress bar: "==> [4/14] Git for Windows".
+    param([Parameter(Mandatory = $true)][string]$Title)
+    $script:Phase++
+    Write-Log ('==> [{0}/{1}] {2}' -f $script:Phase, $PhaseCount, $Title)
+}
+
+function Save-VerifiedDownload {
+    # Downloads $Url into the setup's own folder and returns its path, only
+    # once its SHA-256 is $Sha256. A file already there with that hash is
+    # used again; one with another hash is deleted.
+    param(
+        [Parameter(Mandatory = $true)][string]$Url,
+        [Parameter(Mandatory = $true)][string]$Sha256,
+        [string]$FileName = ([uri]$Url).Segments[-1]
+    )
+    [void](New-Item -ItemType Directory -Path $DownloadDir -Force)
+    $target = Join-Path $DownloadDir $FileName
+    $wanted = $Sha256.ToLowerInvariant()
+    if ((Test-Path $target) -and (Get-FileHash -Path $target -Algorithm SHA256).Hash.ToLowerInvariant() -eq $wanted) {
+        Write-Log "      $FileName was downloaded before and its SHA-256 matches."
+        return $target
     }
-    while (-not (Test-Command $Command)) {
-        Wait-ForUser "$Name is needed and could not be installed automatically. Install it from $Link (default options)."
-        Update-PathFromRegistry
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Write-Log "      Downloading $Url"
+    Invoke-WebRequest -Uri $Url -OutFile $target -UseBasicParsing
+    $hash = (Get-FileHash -Path $target -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $wanted) {
+        Remove-Item $target -Force
+        throw "The download of $FileName is not the published file (SHA-256 $hash, expected $wanted). It was deleted and nothing was installed."
     }
+    Write-Log "      SHA-256 matches the publisher's: $hash"
+    return $target
+}
+
+function Install-Downloaded {
+    # Runs an installer silently and waits for it. A restart it asks for is
+    # remembered for the end.
+    param(
+        [Parameter(Mandatory = $true)][string]$What,
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$Arguments = @()
+    )
+    Write-Log "      Installing $What silently"
+    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -Wait -PassThru
+    $outcome = Get-InstallerOutcome -ExitCode $process.ExitCode
+    if ($outcome -eq 'failed') { throw "The installer of $What stopped with exit code $($process.ExitCode). See $SetupLog." }
+    if ($outcome -eq 'restart') { $script:RebootNeeded = $true }
+    Update-PathFromRegistry
+}
+
+function Test-NodeReady {
+    if (-not (Test-Command 'node')) { return $false }
+    return (Test-NodeVersion -Version "$(& node --version 2>$null)" -Major $NodeMajor)
+}
+
+function Test-ViGEmBus {
+    return ($null -ne (Get-Service -Name 'ViGEmBus' -ErrorAction SilentlyContinue))
+}
+
+function Get-GpuDevices {
+    # The display adapters and every NVIDIA device on the PCI bus.
+    return @(Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object {
+            $_.Class -eq 'Display' -or "$($_.InstanceId)" -like 'PCI\VEN_10DE*'
+        } | ForEach-Object {
+            @{ Class = "$($_.Class)"; FriendlyName = "$($_.FriendlyName)"; InstanceId = "$($_.InstanceId)"; Status = "$($_.Status)" }
+        })
 }
 
 # --- The steps -----------------------------------------------------------------------
 
-function Step-Prerequisites {
-    Invoke-Step -Name 'Node.js LTS' -Done { Test-Command 'node' } `
-        -Plan 'install Node.js LTS with winget (or ask for it to be installed by hand)' -Do {
-        Install-WithWinget -Id 'OpenJS.NodeJS.LTS' -Name 'Node.js LTS' -Command 'node' -Link 'https://nodejs.org/en/download'
+function Step-Gpu {
+    Write-Phase 'Graphics driver'
+    if ($SkipGpuCheck) {
+        Write-Log '      -SkipGpuCheck: the NVIDIA driver is not looked for.'
+        return
     }
+    $devices = @()
+    try { $devices = Get-GpuDevices }
+    catch { Add-Warning 'The graphics cards could not be listed, so the NVIDIA driver was not checked.'; return }
+    $problem = Get-GpuProblem -Devices $devices
+    if ($null -eq $problem) {
+        $card = @($devices | Where-Object { $_.Class -eq 'Display' -and $_.Status -eq 'OK' -and $_.FriendlyName -like '*NVIDIA*' })
+        if ($card.Count -gt 0) { Write-Log "      $($card[0].FriendlyName), driver installed." }
+        return
+    }
+    if ($DryRun) {
+        Write-Log "      would stop here: $problem"
+        return
+    }
+    throw $problem
+}
+
+function Request-Secrets {
+    # Every password this run needs, asked for before anything is downloaded,
+    # so that a wrong one stops the setup at once and not after half an hour.
+    # Nothing is asked for what is set up already.
+    if ($DryRun) { return }
+    $stream = $script:Stream
+    if ($AutoLogon -and -not (Test-AutoLogonSet -User $stream.User)) {
+        $secure = Read-Secret -Prompt "Password of $($stream.User), for the automatic logon" -EnvName 'KODESAL_AUTOLOGON_PASSWORD'
+        $secret = ConvertTo-PlainText $secure
+        if ([string]::IsNullOrEmpty($secret)) { throw "No password was given for the automatic logon of $($stream.User)." }
+        $valid = $null
+        try {
+            Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+            $context = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
+            $valid = $context.ValidateCredentials($stream.User, $secret)
+        }
+        catch { $valid = $null }
+        $secret = $null
+        if ($valid -eq $false) { throw "That is not the password of $($stream.User). Nothing was changed; run the setup again with the right one." }
+        if ($null -eq $valid) { Add-Warning 'The password could not be checked on this machine; make sure it is right, or the PC will stop at the logon screen.' }
+        $script:AutoLogonSecret = $secure
+    }
+    if (-not [string]::IsNullOrWhiteSpace($AdminUser) -and $null -eq (Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue)) {
+        $secure = Read-Secret -Prompt "A password for the new maintenance account $AdminUser" -EnvName 'KODESAL_ADMIN_PASSWORD'
+        if ($secure.Length -lt 8) { throw "The password of the maintenance account $AdminUser must have at least 8 characters. Nothing was changed." }
+        $script:AdminSecret = $secure
+    }
+}
+
+function Test-AutoLogonSet {
+    param([Parameter(Mandatory = $true)][string]$User)
+    if (-not (Test-Path $WinlogonKey)) { return $false }
+    $current = Get-ItemProperty -Path $WinlogonKey
+    $password = $current.PSObject.Properties['DefaultPassword']
+    return ((Test-RegValue -Path $WinlogonKey -Name 'AutoAdminLogon' -Value '1') -and
+        (Test-RegValue -Path $WinlogonKey -Name 'DefaultUserName' -Value $User) -and
+        $null -ne $password -and "$($password.Value)" -ne '')
+}
+
+function Step-Prerequisites {
+    Write-Phase "Node.js $NodeMajor LTS"
+    Invoke-Step -Name "Node.js $NodeMajor LTS" -Done { Test-NodeReady } `
+        -Plan "download the newest Node.js $NodeMajor MSI from nodejs.org, check it against its SHASUMS256.txt and install it silently" -Do {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $sums = (Invoke-WebRequest -Uri "$NodeDist/SHASUMS256.txt" -UseBasicParsing).Content
+        if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
+        $msi = Get-NodeMsiName -Sums $sums -Architecture $env:PROCESSOR_ARCHITECTURE -Major $NodeMajor
+        if ($null -eq $msi) { throw "nodejs.org lists no Node.js $NodeMajor installer for this processor ($($env:PROCESSOR_ARCHITECTURE))." }
+        $file = Save-VerifiedDownload -Url "$NodeDist/$msi" -Sha256 (Get-ChecksumFromList -Sums $sums -FileName $msi)
+        Install-Downloaded -What $msi -FilePath "$env:SystemRoot\System32\msiexec.exe" -Arguments @('/i', "`"$file`"", '/qn', '/norestart')
+        if (-not (Test-NodeReady)) { throw "Node.js was installed but node.exe is not found. Restart Windows and run this setup again." }
+    }
+
+    Write-Phase 'Git for Windows'
     Invoke-Step -Name 'Git' -Done { Test-Command 'git' } `
-        -Plan 'install Git with winget (or ask for it to be installed by hand)' -Do {
-        Install-WithWinget -Id 'Git.Git' -Name 'Git' -Command 'git' -Link 'https://git-scm.com/download/win'
+        -Plan 'download Git for Windows from its GitHub release, check its SHA-256 and install it silently' -Do {
+        $file = Save-VerifiedDownload -Url $Downloads.Git.Url -Sha256 $Downloads.Git.Sha256
+        Install-Downloaded -What 'Git for Windows' -FilePath $file -Arguments $Downloads.Git.Args
+        if (-not (Test-Command 'git')) { throw 'Git was installed but git.exe is not found. Restart Windows and run this setup again.' }
+    }
+
+    Write-Phase 'Steam'
+    Invoke-Step -Name 'Steam' -Done { $null -ne (Find-SteamExe) } `
+        -Plan 'download Steam''s installer from Valve, check its SHA-256 and install it silently' -Do {
+        $file = Save-VerifiedDownload -Url $Downloads.Steam.Url -Sha256 $Downloads.Steam.Sha256
+        Install-Downloaded -What 'Steam' -FilePath $file -Arguments $Downloads.Steam.Args
+        if ($null -eq (Find-SteamExe)) { throw 'Steam was installed but steam.exe is not found.' }
+    }
+
+    Write-Phase 'ViGEmBus (gamepads)'
+    Invoke-Step -Name 'ViGEmBus, the virtual gamepad driver' -Done { Test-ViGEmBus } `
+        -Plan 'download ViGEmBus from its GitHub release, check its SHA-256 and install it silently' -Do {
+        $file = Save-VerifiedDownload -Url $Downloads.ViGEmBus.Url -Sha256 $Downloads.ViGEmBus.Sha256
+        Install-Downloaded -What 'ViGEmBus' -FilePath $file -Arguments $Downloads.ViGEmBus.Args
+        if (-not (Test-ViGEmBus)) { Add-Warning 'ViGEmBus was installed but its driver is not there yet; buyers'' gamepads may not work until Windows is restarted.' }
     }
 }
 
 function Step-MoonlightWeb {
+    Write-Phase "MoonlightWeb $MoonlightWebVersion"
     Invoke-Step -Name "MoonlightWeb $MoonlightWebVersion" -Done { Test-Path $MoonlightWebExe } `
         -Plan 'download the pinned installer, verify its SHA-256 and install it silently' -Do {
         if (-not $script:Stream.IsCurrent) {
@@ -675,15 +949,7 @@ function Step-MoonlightWeb {
             throw "MoonlightWeb has no installer for this processor ($architecture)."
         }
         $installer = $MoonlightWebInstallers[$architecture]
-        $target = Join-Path $env:TEMP $installer.File
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri "$MoonlightWebBase/$($installer.File)" -OutFile $target -UseBasicParsing
-        $hash = (Get-FileHash -Path $target -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($hash -ne $installer.Sha256) {
-            Remove-Item $target -Force
-            throw "The downloaded MoonlightWeb installer is not the released one (SHA-256 $hash). It was deleted and nothing was installed."
-        }
-        Write-Log "      SHA-256 matches the release: $hash"
+        $target = Save-VerifiedDownload -Url "$MoonlightWebBase/$($installer.File)" -Sha256 $installer.Sha256
         $installArguments = Get-MoonlightWebInstallArguments -PublicPlayUrl $PublicPlayUrl
         if ($installArguments -contains '/INTERNET=yes') {
             Write-Log '      Installing with MoonlightWeb''s "Internet access" on: buyers come in through its public address.'
@@ -711,6 +977,7 @@ function Step-MoonlightWeb {
 }
 
 function Step-Repository {
+    Write-Phase 'This project, built'
     Invoke-Step -Name "Project in $InstallDir" -Done { Test-Path (Join-Path $InstallDir '.git') } `
         -Plan "clone $RepoUrl ($Branch)" -Do {
         Assert-Tool 'git clone' (Invoke-Tool -Exe 'git' -Arguments @('clone', '--branch', $Branch, $RepoUrl, $InstallDir))
@@ -751,6 +1018,7 @@ function Step-Repository {
 }
 
 function Step-AgentConfig {
+    Write-Phase 'The agent''s settings and key'
     Invoke-Step -Name 'Agent settings and key (agent\.env.local)' -Done { Test-Path $AgentEnv } `
         -Plan 'generate the agent''s key and write its settings' -Do {
         if ([string]::IsNullOrWhiteSpace($BackendUrl)) { throw 'Give -BackendUrl: where the marketplace runs, e.g. https://playmeter.io' }
@@ -808,6 +1076,7 @@ function Step-AgentConfig {
 }
 
 function Step-AgentService {
+    Write-Phase 'The agent in the background'
     Invoke-Step -Name "Folder $DataDir" -Done { Test-Path $DataDir } -Plan 'create it for the logs' -Do {
         [void](New-Item -ItemType Directory -Path $DataDir -Force)
     }
@@ -853,11 +1122,12 @@ function Step-AgentService {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries `
             -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         [void](Register-ScheduledTask -TaskName $AgentTask -Action $action -Trigger $trigger -Principal $principal `
-                -Settings $settings -Description 'Virtual Internet Cafe: serves and settles rental sessions.' -Force)
+                -Settings $settings -Description 'PlayMeter: serves and settles rental sessions.' -Force)
     }
 }
 
 function Step-DisplayTask {
+    Write-Phase 'The display follows the buyer''s screen'
     $stream = $script:Stream
     $arguments = Get-DisplayTaskArguments -ScriptPath $DisplayScript -ExchangeDir $DisplayDir
 
@@ -890,11 +1160,12 @@ function Step-DisplayTask {
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries `
             -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         [void](Register-ScheduledTask -TaskName $DisplayTask -Action $action -Principal $principal `
-                -Settings $settings -Description 'Virtual Internet Cafe: puts the display in the mode of a buyer''s screen.' -Force)
+                -Settings $settings -Description 'PlayMeter: puts the display in the mode of a buyer''s screen.' -Force)
     }
 }
 
 function Step-WindowsSettings {
+    Write-Phase 'Windows settings and firewall'
     $stream = $script:Stream
     Write-Log "      Buyers play in this Windows account: $($stream.Account) (MoonlightWeb streams the account it was set up in)."
 
@@ -921,29 +1192,15 @@ function Step-WindowsSettings {
     }
 
     if ($AutoLogon) {
-        Invoke-Step -Name "Automatic logon of $($stream.User) at start-up" -Done {
-            $current = Get-ItemProperty -Path $WinlogonKey
-            $password = $current.PSObject.Properties['DefaultPassword']
-            return ((Test-RegValue -Path $WinlogonKey -Name 'AutoAdminLogon' -Value '1') -and
-                (Test-RegValue -Path $WinlogonKey -Name 'DefaultUserName' -Value $stream.User) -and
-                $null -ne $password -and "$($password.Value)" -ne '')
-        } -Plan 'take the account''s password (hidden) and set Windows to log it in at start-up' -Do {
+        Invoke-Step -Name "Automatic logon of $($stream.User) at start-up" -Done { Test-AutoLogonSet -User $stream.User } `
+            -Plan 'set Windows to log that account in at start-up, with the password given at the start' -Do {
             $current = Get-ItemProperty -Path $WinlogonKey
             $before = $current.PSObject.Properties['DefaultUserName']
             if ($null -ne $before -and "$($before.Value)" -ne '' -and "$($before.Value)" -ne $stream.User) {
                 Write-Log "      Automatic logon was set for '$($before.Value)'; it is replaced by '$($stream.User)'."
             }
-            $secret = ConvertTo-PlainText (Read-Secret -Prompt "Password of $($stream.User), for the automatic logon" -EnvName 'KODESAL_AUTOLOGON_PASSWORD')
-            if ([string]::IsNullOrEmpty($secret)) { throw 'No password was given. Automatic logon was not changed.' }
-            $valid = $null
-            try {
-                Add-Type -AssemblyName System.DirectoryServices.AccountManagement
-                $context = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
-                $valid = $context.ValidateCredentials($stream.User, $secret)
-            }
-            catch { $valid = $null }
-            if ($valid -eq $false) { throw "That is not the password of $($stream.User). Automatic logon was not changed." }
-            if ($null -eq $valid) { Add-Warning 'The password could not be checked on this machine; make sure it is right, or the PC will stop at the logon screen.' }
+            if ($null -eq $script:AutoLogonSecret) { throw 'No password was given for the automatic logon. Automatic logon was not changed.' }
+            $secret = ConvertTo-PlainText $script:AutoLogonSecret
             $values = Get-AutoLogonValues -Account $stream.User -Domain $stream.Domain -Secret $secret
             foreach ($key in $values.Keys) {
                 Set-ItemProperty -Path $WinlogonKey -Name $key -Value $values[$key] -Type String
@@ -951,6 +1208,7 @@ function Step-WindowsSettings {
             # A count would switch automatic logon off again after that many starts.
             Remove-ItemProperty -Path $WinlogonKey -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
             $secret = $null
+            $script:AutoLogonSecret = $null
             $script:RebootNeeded = $true
         }
     }
@@ -1004,6 +1262,21 @@ function Step-WindowsSettings {
         }
     }
 
+    if ($PublicStreams -and -not $TailscaleOnly) {
+        # MoonlightWeb's installer lets its program in from everywhere, its
+        # HTTPS page (port 443) included. Buyers come in through its public
+        # address and the UDP ports below, so the rule goes off: the page is
+        # then reached from this PC only (https://localhost).
+        Invoke-Step -Name 'Firewall: MoonlightWeb''s page reachable from this PC only' -Done {
+            foreach ($rule in @(Get-NetFirewallRule -DisplayName $MoonlightWebTask -ErrorAction SilentlyContinue)) {
+                if ("$($rule.Enabled)" -eq 'True') { return $false }
+            }
+            return $true
+        } -Plan "switch off the rule '$MoonlightWebTask' its installer made, which lets its program in from every address" -Do {
+            Get-NetFirewallRule -DisplayName $MoonlightWebTask | Disable-NetFirewallRule
+        }
+    }
+
     if ($PublicStreams) {
         $spec = Get-PublicStreamRuleSpec
         $ruleName = $spec.Name
@@ -1019,7 +1292,26 @@ function Step-WindowsSettings {
     }
 }
 
+function Step-OldNames {
+    # Tasks and firewall rules earlier versions made under the old name. The
+    # ones of this version are made in the steps after this one.
+    foreach ($taskName in $OldTasks) {
+        Invoke-Step -Name "Old task '$taskName' removed" -Done {
+            $null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)
+        } -Plan 'stop it and remove it' -Do {
+            Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+        }
+    }
+    Invoke-Step -Name 'Old firewall rules removed' -Done {
+        @(Get-NetFirewallRule -DisplayName $OldFirewallRules -ErrorAction SilentlyContinue).Count -eq 0
+    } -Plan "remove the rules named '$OldFirewallRules'" -Do {
+        Get-NetFirewallRule -DisplayName $OldFirewallRules | Remove-NetFirewallRule
+    }
+}
+
 function Step-AdminUser {
+    Write-Phase 'Maintenance account'
     if ([string]::IsNullOrWhiteSpace($AdminUser)) { return }
     if ($AdminUser -eq $script:Stream.User) {
         throw "-AdminUser must be another account than the one buyers play in ($($script:Stream.User))."
@@ -1032,10 +1324,15 @@ function Step-AdminUser {
     } -Plan 'create it if it is missing (its password is taken hidden) and make it an administrator' -Do {
         $user = Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue
         if ($null -eq $user) {
-            $secure = Read-Secret -Prompt "A password for the new administrator account $AdminUser" -EnvName 'KODESAL_ADMIN_PASSWORD'
-            if ($secure.Length -lt 8) { throw 'The administrator password must have at least 8 characters. No account was made.' }
-            [void](New-LocalUser -Name $AdminUser -Password $secure -PasswordNeverExpires `
-                    -Description 'Virtual Internet Cafe: looks after this PC. Buyers never use it.')
+            if ($null -eq $script:AdminSecret) { throw "No password was given for the new maintenance account $AdminUser." }
+            try {
+                [void](New-LocalUser -Name $AdminUser -Password $script:AdminSecret -PasswordNeverExpires `
+                        -Description 'PlayMeter: looks after this PC. Buyers never use it.')
+            }
+            catch {
+                throw "Windows did not accept that password for $AdminUser ($($_.Exception.Message)) Choose a longer one with upper- and lower-case letters, digits and a symbol, and run the setup again."
+            }
+            $script:AdminSecret = $null
             Write-Log "      Created the account $AdminUser."
         }
         elseif (-not $user.Enabled) { Enable-LocalUser -Name $AdminUser }
@@ -1046,6 +1343,7 @@ function Step-AdminUser {
 }
 
 function Step-Kiosk {
+    Write-Phase 'Steam only'
     $stream = $script:Stream
     $winlogon = Join-Path $stream.Hive 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
     $command = Get-SteamShellCommand -ScriptPath $SteamShell
@@ -1054,13 +1352,13 @@ function Step-Kiosk {
     if ($RestoreDesktop) {
         Invoke-Step -Name "Desktop of $($stream.User) restored" -Done {
             if (-not (Test-Path $stream.Hive)) { return $true }
-            if (Test-RegValue -Path $winlogon -Name 'Shell' -Value $command) { return $false }
+            if (Test-SteamShell -Winlogon $winlogon) { return $false }
             foreach ($policy in $policies) {
                 if (Test-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value) { return $false }
             }
             return $true
         } -Plan 'remove the Steam shell and the Steam-only restrictions of that account (applies at its next logon)' -Do {
-            if (Test-RegValue -Path $winlogon -Name 'Shell' -Value $command) { Remove-ItemProperty -Path $winlogon -Name 'Shell' }
+            if (Test-SteamShell -Winlogon $winlogon) { Remove-ItemProperty -Path $winlogon -Name 'Shell' }
             foreach ($policy in $policies) {
                 $key = Join-Path $stream.Hive $policy.Path
                 if (Test-RegValue -Path $key -Name $policy.Name -Value $policy.Value) { Remove-ItemProperty -Path $key -Name $policy.Name }
@@ -1075,24 +1373,13 @@ function Step-Kiosk {
         Add-Warning "The account $($stream.Account) is not logged in, so its Steam-only settings could not be read or set. Log it in and run this again."
         return
     }
-    if ([string]::IsNullOrWhiteSpace($AdminUser) -and $SteamOnly) {
+    if ([string]::IsNullOrWhiteSpace($AdminUser)) {
         Add-Warning 'Steam only leaves that account without a desktop. Give -AdminUser to have another account for looking after this PC.'
     }
 
-    Invoke-Step -Name 'Steam' -Done { $null -ne (Find-SteamExe) } `
-        -Plan 'install Steam with winget (or ask for it to be installed by hand)' -Do {
-        if (Test-Command 'winget') {
-            [void](Invoke-Tool -Exe 'winget' -Arguments @(
-                    'install', '--id', 'Valve.Steam', '--exact', '--source', 'winget', '--silent',
-                    '--accept-package-agreements', '--accept-source-agreements'))
-        }
-        while ($null -eq (Find-SteamExe)) {
-            Wait-ForUser 'Steam is needed and could not be installed automatically. Install it from https://store.steampowered.com/about/'
-        }
-    }
     $steamExe = Find-SteamExe
     if ($null -eq $steamExe) {
-        # Only on a dry run: the step above would have installed it.
+        # Only on a dry run: the Steam step would have installed it.
         Write-Log '      Steam is not installed yet; the Steam-only settings follow once it is.'
         return
     }
@@ -1124,6 +1411,11 @@ function Step-Kiosk {
         $script:RebootNeeded = $true
     }
 
+    Invoke-Step -Name "Old folder $OldKioskDir removed" -Done { -not (Test-Path $OldKioskDir) } `
+        -Plan 'remove the Steam shell kept there under the old name' -Do {
+        Remove-Item -Path $OldKioskDir -Recurse -Force
+    }
+
     Invoke-Step -Name "No Task Manager, Run dialog, command prompt, PowerShell or registry editor for $($stream.User)" -Done {
         foreach ($policy in $policies) {
             if (-not (Test-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value)) { return $false }
@@ -1138,6 +1430,7 @@ function Step-Kiosk {
 }
 
 function Step-Finish {
+    Write-Phase 'Check, and the link of the seller page'
     if ($DryRun) {
         Write-Log '[end] would: run the agent''s check, print the link of the seller page and start the background task.'
         return
@@ -1207,17 +1500,18 @@ function Invoke-Setup {
     if (-not $script:Stream.IsCurrent) {
         Write-Log "This is not the account buyers play in ($($script:Stream.Account)); that account's settings are applied to it from here."
     }
-    if ($SteamOnly -and $RestoreDesktop) { throw 'Give -SteamOnly or -RestoreDesktop, not both.' }
-    # Steam only stays on once set, until -RestoreDesktop.
+    # Steam only stays on once set, until -RestoreDesktop, which wins.
     $shellKey = Join-Path $script:Stream.Hive 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    $script:Kiosk = (-not $RestoreDesktop) -and
-        ($SteamOnly -or (Test-RegValue -Path $shellKey -Name 'Shell' -Value (Get-SteamShellCommand -ScriptPath $SteamShell)))
+    $script:Kiosk = (-not $RestoreDesktop) -and ($SteamOnly -or (Test-SteamShell -Winlogon $shellKey))
 
+    Request-Secrets
+    Step-Gpu
+    Step-AdminUser
     Step-Prerequisites
     Step-MoonlightWeb
     Step-Repository
     Step-AgentConfig
-    Step-AdminUser
+    Step-OldNames
     Step-Kiosk
     Step-DisplayTask
     Step-AgentService
