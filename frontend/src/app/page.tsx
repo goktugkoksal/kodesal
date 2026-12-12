@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { DotGrid } from "@/components/DotGrid";
 import { Hero3D } from "@/components/hero3d/Hero3D";
 import { LiveMachine } from "@/components/Machine";
 import { OldAnchors } from "@/components/OldAnchors";
@@ -108,6 +109,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
     <div className="landing">
       <OldAnchors />
       <section className="hero">
+        <DotGrid />
         <div className="hero-text">
           <p className="eyebrow">Pay per minute · on Cardano</p>
           <h1>

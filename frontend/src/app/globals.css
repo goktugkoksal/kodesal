@@ -1273,6 +1273,57 @@ legend {
   color: #3a4150;
 }
 
+/* A grid of dots behind a page's opening, the width of the window, fading
+   out toward its edges. Very faint: the text, the case and the buttons are
+   what is looked at. It takes no room and no clicks. */
+.dots {
+  --grid: 22px;
+  --fade: radial-gradient(ellipse 80% 70% at 50% 44%, #000 0%, transparent 100%);
+  position: absolute;
+  z-index: -2;
+  inset: 0 calc(50% - 50vw);
+  pointer-events: none;
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+
+.dots::before,
+.dots i {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.4px);
+  background-size: var(--grid) var(--grid);
+}
+
+.dots::before {
+  --dot: rgb(232 236 242 / 0.07);
+}
+
+/* The same dots in cyan, seen only near the pointer (DotGrid.tsx says where). */
+.dots i {
+  --dot: rgb(0 229 255 / 0.35);
+  --near: radial-gradient(circle 220px at var(--mx, 50%) var(--my, 50%), #000 0%, transparent 100%);
+  opacity: 0;
+  transition: opacity 0.5s ease;
+  -webkit-mask-image: var(--near);
+  mask-image: var(--near);
+}
+
+.dots.lit i {
+  opacity: 1;
+}
+
+.market-head {
+  position: relative;
+  isolation: isolate;
+}
+
+.market-head .dots {
+  top: -48px;
+  bottom: -28px;
+}
+
 /* The marketplace's short opening: what this is, how many, from how much. */
 .market-head {
   display: flex;
