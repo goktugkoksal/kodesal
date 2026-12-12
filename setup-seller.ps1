@@ -650,7 +650,7 @@ function Step-Repository {
     } -Plan "pull the latest $Branch" -Do {
         $code = Invoke-Tool -Exe 'git' -Arguments @('-C', $InstallDir, 'pull', '--ff-only', 'origin', $Branch)
         if ($code -ne 0) {
-            Add-Warning "git pull did not go through (local changes in $InstallDir?). Continuing with the code that is there."
+            Add-Warning "git pull did not go through (local changes in ${InstallDir}). Continuing with the code that is there."
         }
     }
 
