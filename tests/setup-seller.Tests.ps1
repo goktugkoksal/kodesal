@@ -528,3 +528,67 @@ Describe 'the graphics driver' {
         Get-GpuProblem -Devices @() | Should -Not -BeNullOrEmpty
     }
 }
+
+Describe 'sound for the stream' {
+    BeforeAll {
+        function Endpoint([string]$Id, [string]$Status = 'OK', [string]$Name = 'Speakers') {
+            return [pscustomobject]@{ InstanceId = $Id; Status = $Status; FriendlyName = $Name }
+        }
+        $script:Speakers = Endpoint 'SWD\MMDEVAPI\{0.0.0.00000000}.{6a1c0c3e-0000-4000-8000-000000000001}' 'OK' 'Speakers (Steam Streaming Speakers)'
+        $script:Microphone = Endpoint 'SWD\MMDEVAPI\{0.0.1.00000000}.{6a1c0c3e-0000-4000-8000-000000000002}' 'OK' 'Microphone (Steam Streaming Microphone)'
+        $script:Unplugged = Endpoint 'SWD\MMDEVAPI\{0.0.0.00000000}.{6a1c0c3e-0000-4000-8000-000000000003}' 'Unknown' 'Speakers (Remote Audio)'
+    }
+    It 'counts only outputs as something the stream can capture' {
+        Test-ActiveRenderEndpoint -Endpoints @($Speakers) | Should -BeTrue
+        Test-ActiveRenderEndpoint -Endpoints @($Microphone) | Should -BeFalse
+        Test-ActiveRenderEndpoint -Endpoints @($Microphone, $Speakers) | Should -BeTrue
+    }
+    It 'counts an output only when it works' {
+        Test-ActiveRenderEndpoint -Endpoints @($Unplugged) | Should -BeFalse
+        Test-ActiveRenderEndpoint -Endpoints @() | Should -BeFalse
+        Test-ActiveRenderEndpoint -Endpoints @($null) | Should -BeFalse
+    }
+    It 'lists the outputs for the log, not the inputs' {
+        $lines = Get-RenderEndpointLine -Endpoints @($Speakers, $Microphone, $Unplugged)
+        $lines | Should -Be @('Speakers (Steam Streaming Speakers): OK', 'Speakers (Remote Audio): Unknown')
+    }
+    It 'has the audio services start with Windows and run' {
+        $ready = @(
+            [pscustomobject]@{ Name = 'AudioEndpointBuilder'; StartType = 'Automatic'; Status = 'Running' },
+            [pscustomobject]@{ Name = 'Audiosrv'; StartType = 'Automatic'; Status = 'Running' })
+        Test-AudioServiceReady -Services $ready | Should -BeTrue
+        # Windows Server's own state: manual and stopped.
+        $server = @(
+            [pscustomobject]@{ Name = 'AudioEndpointBuilder'; StartType = 'Manual'; Status = 'Stopped' },
+            [pscustomobject]@{ Name = 'Audiosrv'; StartType = 'Manual'; Status = 'Stopped' })
+        Test-AudioServiceReady -Services $server | Should -BeFalse
+        Test-AudioServiceReady -Services @($ready[0]) | Should -BeFalse
+        Test-AudioServiceReady -Services @($ready[0], [pscustomobject]@{ Name = 'Audiosrv'; StartType = 'Automatic'; Status = 'Stopped' }) | Should -BeFalse
+    }
+    It 'takes only the speakers out of Steam''s drivers, never its microphone' {
+        $members = Get-SteamSpeakersMember -Driver $SteamSpeakers
+        $members | Should -Be @(
+            'drivers/Windows10/x64/SteamStreamingSpeakers.inf',
+            'drivers/Windows10/x64/SteamStreamingSpeakers.sys',
+            'drivers/Windows10/x64/steamstreamingspeakers.cat')
+        ($members -join ' ') | Should -Not -Match 'Microphone'
+        $SteamSpeakers.HardwareId | Should -BeExactly 'ROOT\SteamStreamingSpeakers'
+    }
+    It 'pins a SHA-256 for each of the driver''s files' {
+        foreach ($hash in $SteamSpeakers.Files.Values) { $hash | Should -Match '^[0-9a-f]{64}$' }
+        $SteamSpeakers.Files.Count | Should -Be 3
+    }
+    It 'installs files only with their pinned hashes' {
+        $folder = Join-Path $TestDrive 'driver'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $folder 'a.inf'), 'driver')
+        $good = (Get-FileHash -LiteralPath (Join-Path $folder 'a.inf') -Algorithm SHA256).Hash.ToLowerInvariant()
+        Test-PinnedFile -Folder $folder -Expected @{ 'a.inf' = $good } | Should -BeTrue
+        Test-PinnedFile -Folder $folder -Expected @{ 'a.inf' = ('0' * 64) } | Should -BeFalse
+        Test-PinnedFile -Folder $folder -Expected @{ 'a.inf' = $good; 'a.sys' = $good } | Should -BeFalse
+    }
+    It 'is a step of its own on the installer''s progress bar' {
+        $PhaseCount | Should -Be 15
+    }
+}
+

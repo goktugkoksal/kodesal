@@ -31,18 +31,22 @@
          the publisher's SHA-256 (Node.js: its SHASUMS256.txt; the others:
          hashes pinned below) and installed silently. Nothing needs winget,
          which Windows Server does not have.
-      4. this project in C:\kodesal, built
-      5. the agent's settings and its own new key (agent\.env.local); a file
+      4. sound for the stream: the Windows audio services started and set to
+         start with Windows, and, on a PC with no sound output (Windows
+         Server), Steam's own virtual output "Steam Streaming Speakers",
+         taken from Steam's drivers and checked against pinned hashes
+      5. this project in C:\kodesal, built
+      6. the agent's settings and its own new key (agent\.env.local); a file
          that exists is never changed, since it holds the agent's only key
-      6. the account buyers play in made a Steam machine (see -SteamOnly);
+      7. the account buyers play in made a Steam machine (see -SteamOnly);
          an account an earlier version made a Steam machine gets its desktop
          and its tools back
-      7. the agent as a background task that starts with Windows, runs as
+      8. the agent as a background task that starts with Windows, runs as
          SYSTEM without a window and restarts when it fails; and a second
          task, run in playmeter-play's own session, through which the agent
          puts the display in the mode of each buyer's screen
-      8. Windows settings the stream needs (see the notes on each below)
-      9. a check of everything, and the link of the seller page
+      9. Windows settings the stream needs (see the notes on each below)
+     10. a check of everything, and the link of the seller page
 
     Without options it sets a PC up the way the installer does: marketplace
     https://playmeter.io, Steam only, automatic logon, public streams, and
@@ -262,6 +266,31 @@ $SteamWarmUpMinutes = 10
 # Lets Steam update itself later from the account that plays.
 $SteamServiceName = 'Steam Client Service'
 $AdministratorsSid = 'S-1-5-32-544'
+
+# Sound for the stream. MoonlightWeb captures the default output device
+# (WASAPI loopback) of the session it streams; with no output device there
+# it streams silence. Windows Server has none, and its audio services are
+# not started. Steam brings a virtual output, "Steam Streaming Speakers"
+# (Valve's driver, signed by Microsoft), inside Steam\bin\drivers.exe; only
+# the speakers are installed from it, never its microphone, which adds a
+# second output Windows could pick as the default. The three files are
+# checked against their SHA-256 as found in Steam's client of 2026-10-12.
+$AudioServices = @('AudioEndpointBuilder', 'Audiosrv')
+$SteamSpeakers = @{
+    HardwareId = 'ROOT\SteamStreamingSpeakers'
+    Archive    = 'bin\drivers.exe'
+    Folder     = 'drivers/Windows10/x64'
+    Inf        = 'SteamStreamingSpeakers.inf'
+    Files      = [ordered]@{
+        'SteamStreamingSpeakers.inf' = '40899fad06a5f0b23f202e96dec9fed3b7fa38979eeeb5f62613b172e927203b'
+        'SteamStreamingSpeakers.sys' = 'ee1ee0d1346328da18d70988f01bd961437e95be5ab82059a28cbcc7d4b23239'
+        'steamstreamingspeakers.cat' = '97a03a1567e6913eb7972f96f98fb0284e41d10be1de13a846a1a529c2d4bfc1'
+    }
+}
+# Where the driver's files are taken out of Steam's archive before installing.
+$SteamSpeakersDir = Join-Path $env:ProgramData 'kodesal-audio'
+# The class of sound devices, as the driver's INF names it.
+$MediaClassGuid = '4d36e96c-e325-11ce-bfc1-08002be10318'
 # What earlier versions of this script made under the project's old name;
 # each run removes what is left of them.
 $OldTasks = @('Kodesal Cafe Agent', 'Kodesal Display Mode')
@@ -274,7 +303,7 @@ $WinlogonKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 
 $script:StepNumber = 0
 $script:Phase = 0
-$PhaseCount = 14
+$PhaseCount = 15
 $script:AutoLogonSecret = $null
 $script:Former = $null
 $script:RebootNeeded = $false
@@ -762,6 +791,63 @@ function Get-GpuProblem {
     return "$start Buyers are streamed what the card draws, so install the NVIDIA driver first, restart, and run this setup again. On an AWS instance (g4dn, g5, g6) follow $GpuGuide (the gaming driver); on your own PC get it from $GpuDownload."
 }
 
+function Test-RenderEndpoint {
+    # Whether a sound device, as Get-PnpDevice -Class AudioEndpoint lists it,
+    # is an output (render) endpoint: MMDevice ids of outputs start {0.0.0.,
+    # of inputs {0.0.1.
+    param([Parameter(Mandatory = $true)]$Endpoint)
+    return ("$($Endpoint.InstanceId)" -like 'SWD\MMDEVAPI\{0.0.0.*')
+}
+
+function Test-ActiveRenderEndpoint {
+    # Whether any of these endpoints is an output that works (Status OK).
+    param([object[]]$Endpoints = @())
+    foreach ($endpoint in @($Endpoints)) {
+        if ($null -ne $endpoint -and (Test-RenderEndpoint -Endpoint $endpoint) -and "$($endpoint.Status)" -eq 'OK') { return $true }
+    }
+    return $false
+}
+
+function Get-RenderEndpointLine {
+    # The outputs among these endpoints, one line each for the log: "Speakers (Steam Streaming Speakers): OK".
+    param([object[]]$Endpoints = @())
+    return @(@($Endpoints) | Where-Object { $null -ne $_ -and (Test-RenderEndpoint -Endpoint $_) } | ForEach-Object {
+            $name = if ("$($_.FriendlyName)") { "$($_.FriendlyName)" } else { "$($_.InstanceId)" }
+            '{0}: {1}' -f $name, $_.Status
+        })
+}
+
+function Test-AudioServiceReady {
+    # Whether the audio services start with Windows and run, as Get-Service lists them.
+    param([object[]]$Services = @(), [string[]]$Names = $AudioServices)
+    foreach ($name in $Names) {
+        $service = @($Services) | Where-Object { $null -ne $_ -and $_.Name -eq $name } | Select-Object -First 1
+        if ($null -eq $service) { return $false }
+        if ("$($service.StartType)" -ne 'Automatic' -or "$($service.Status)" -ne 'Running') { return $false }
+    }
+    return $true
+}
+
+function Get-SteamSpeakersMember {
+    # The paths of the speakers' files inside Steam's drivers.exe, as tar.exe names them.
+    param([Parameter(Mandatory = $true)]$Driver)
+    return @($Driver.Files.Keys | ForEach-Object { '{0}/{1}' -f $Driver.Folder, $_ })
+}
+
+function Test-PinnedFile {
+    # Whether every file of the list is in the folder with its pinned SHA-256.
+    param(
+        [Parameter(Mandatory = $true)][string]$Folder,
+        [Parameter(Mandatory = $true)]$Expected
+    )
+    foreach ($name in $Expected.Keys) {
+        $path = Join-Path $Folder $name
+        if (-not (Test-Path -LiteralPath $path)) { return $false }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne "$($Expected[$name])".ToUpperInvariant()) { return $false }
+    }
+    return $true
+}
+
 # --- Logging and running things ---------------------------------------------------
 
 function Write-Log {
@@ -1088,6 +1174,138 @@ function Test-SteamService {
     return ($null -ne (Get-Service -Name $SteamServiceName -ErrorAction SilentlyContinue))
 }
 
+function Get-AudioEndpoint {
+    # Every sound endpoint Windows has, outputs and inputs.
+    return @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue |
+            Select-Object FriendlyName, InstanceId, Status)
+}
+
+function Write-RenderEndpoint {
+    # The check that the stream has sound to capture: every output device, logged.
+    $lines = Get-RenderEndpointLine -Endpoints (Get-AudioEndpoint)
+    if ($lines.Count -eq 0) { Write-Log '      Sound outputs: none.' }
+    foreach ($line in $lines) { Write-Log "      Sound output: $line" }
+}
+
+function Wait-ActiveRenderEndpoint {
+    param([int]$Seconds = 30)
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-ActiveRenderEndpoint -Endpoints (Get-AudioEndpoint)) { return $true }
+        Start-Sleep -Seconds 2
+    }
+    return (Test-ActiveRenderEndpoint -Endpoints (Get-AudioEndpoint))
+}
+
+function Get-SteamSpeakersDevice {
+    return @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
+            @($_.HardwareID) -contains $SteamSpeakers.HardwareId
+        })
+}
+
+function Add-DriverInstallType {
+    # SetupAPI and newdev.dll, the calls Windows' own device installers use.
+    if ('PlayMeter.DriverInstall' -as [type]) { return }
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace PlayMeter {
+    public static class DriverInstall {
+        [StructLayout(LayoutKind.Sequential)]
+        struct SP_DEVINFO_DATA { public int cbSize; public Guid ClassGuid; public int DevInst; public IntPtr Reserved; }
+
+        [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool DiInstallDriverW(IntPtr hwnd, string infPath, int flags, out bool needReboot);
+        [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr hwnd, string hardwareId, string infPath, int flags, out bool needReboot);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid classGuid, IntPtr hwnd);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool SetupDiCreateDeviceInfoW(IntPtr set, string name, ref Guid classGuid, string description, IntPtr hwnd, int flags, ref SP_DEVINFO_DATA data);
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool SetupDiSetDeviceRegistryPropertyW(IntPtr set, ref SP_DEVINFO_DATA data, int property, byte[] buffer, int size);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        static extern bool SetupDiCallClassInstaller(int function, IntPtr set, ref SP_DEVINFO_DATA data);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+
+        const int DICD_GENERATE_ID = 1;
+        const int SPDRP_HARDWAREID = 1;
+        const int DIF_REGISTERDEVICE = 0x19;
+        const int INSTALLFLAG_FORCE = 1;
+
+        static Exception Failed(string what) {
+            return new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), what + " failed");
+        }
+
+        // Puts the driver in Windows' store and installs it. An INF that names
+        // its own root device (Steam's does, in [DeviceInstall32]) gets it.
+        public static bool InstallInf(string infPath) {
+            bool reboot;
+            if (!DiInstallDriverW(IntPtr.Zero, infPath, 0, out reboot)) throw Failed("DiInstallDriver");
+            return reboot;
+        }
+
+        // A root device of its own for a hardware id, then the driver on it:
+        // what devcon install does, for an INF that makes no device itself.
+        public static bool CreateRootDevice(string hardwareId, string className, Guid classGuid, string infPath) {
+            IntPtr set = SetupDiCreateDeviceInfoList(ref classGuid, IntPtr.Zero);
+            if (set == new IntPtr(-1)) throw Failed("SetupDiCreateDeviceInfoList");
+            try {
+                SP_DEVINFO_DATA data = new SP_DEVINFO_DATA();
+                data.cbSize = Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+                if (!SetupDiCreateDeviceInfoW(set, className, ref classGuid, null, IntPtr.Zero, DICD_GENERATE_ID, ref data)) throw Failed("SetupDiCreateDeviceInfo");
+                byte[] ids = Encoding.Unicode.GetBytes(hardwareId + "\0\0");
+                if (!SetupDiSetDeviceRegistryPropertyW(set, ref data, SPDRP_HARDWAREID, ids, ids.Length)) throw Failed("SetupDiSetDeviceRegistryProperty");
+                if (!SetupDiCallClassInstaller(DIF_REGISTERDEVICE, set, ref data)) throw Failed("SetupDiCallClassInstaller");
+            }
+            finally { SetupDiDestroyDeviceInfoList(set); }
+            bool reboot;
+            if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hardwareId, infPath, INSTALLFLAG_FORCE, out reboot)) throw Failed("UpdateDriverForPlugAndPlayDevices");
+            return reboot;
+        }
+    }
+}
+'@
+}
+
+function Install-SteamSpeaker {
+    # Takes Steam Streaming Speakers out of Steam's drivers.exe, checks the
+    # files against their pinned SHA-256 and installs the driver, which makes
+    # its own root device. If none appears, the device is made here.
+    if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw "Steam's sound driver is for x64 Windows; this PC is $($env:PROCESSOR_ARCHITECTURE)." }
+    $steamExe = Find-SteamExe
+    if ($null -eq $steamExe) { throw 'Steam is not installed, so its sound driver is not there.' }
+    $archive = Join-Path (Split-Path -Parent $steamExe) $SteamSpeakers.Archive
+    if (-not (Test-Path -LiteralPath $archive)) { throw "Steam's driver archive is not there ($archive). Run the setup again once Steam has updated itself." }
+    if (-not (Test-Command 'tar.exe')) { throw 'tar.exe, which Windows has from Windows 10 1803 and Server 2019 on, is not on this PC.' }
+
+    Remove-Item -LiteralPath $SteamSpeakersDir -Recurse -Force -ErrorAction SilentlyContinue
+    [void](New-Item -ItemType Directory -Path $SteamSpeakersDir -Force)
+    $code = Invoke-Tool -Exe 'tar.exe' -Arguments (@('-xf', $archive, '-C', $SteamSpeakersDir) + (Get-SteamSpeakersMember -Driver $SteamSpeakers))
+    Assert-Tool -What "Taking the sound driver out of $archive" -ExitCode $code
+    $folder = Join-Path $SteamSpeakersDir ($SteamSpeakers.Folder -replace '/', '\')
+    if (-not (Test-PinnedFile -Folder $folder -Expected $SteamSpeakers.Files)) {
+        throw "The sound driver in $archive is not the one this setup knows (its SHA-256 differs), so it was not installed."
+    }
+    $inf = Join-Path $folder $SteamSpeakers.Inf
+
+    Add-DriverInstallType
+    $reboot = [PlayMeter.DriverInstall]::InstallInf($inf)
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline -and (Get-SteamSpeakersDevice).Count -eq 0) { Start-Sleep -Seconds 1 }
+    if ((Get-SteamSpeakersDevice).Count -eq 0) {
+        Write-Log '      The driver made no device of its own; making it.'
+        $reboot = [PlayMeter.DriverInstall]::CreateRootDevice($SteamSpeakers.HardwareId, 'MEDIA', [Guid]$MediaClassGuid, $inf) -or $reboot
+    }
+    foreach ($device in Get-SteamSpeakersDevice) {
+        Write-Log "      $($device.FriendlyName): $($device.Status)"
+    }
+    if ($reboot) { $script:RebootNeeded = $true }
+}
+
 function Test-MoonlightWebAnswers {
     if (-not (Test-Command 'curl.exe')) { return $false }
     $previous = $ErrorActionPreference
@@ -1289,6 +1507,35 @@ function Step-Prerequisites {
         }
         if (-not (Test-ViGEmBus)) { Add-Warning 'ViGEmBus was installed but its driver is not there yet; buyers'' gamepads may not work until Windows is restarted.' }
     }
+}
+
+function Step-Audio {
+    # Sound is not worth stopping the setup for: whatever goes wrong here is
+    # a warning, and the stream works without it.
+    Write-Phase 'Sound for the stream'
+    Invoke-Step -Name 'Windows audio services' -Done { Test-AudioServiceReady -Services (Get-Service -Name $AudioServices -ErrorAction SilentlyContinue) } `
+        -Plan 'set Windows Audio and Windows Audio Endpoint Builder to start with Windows, and start them' -Do {
+        try {
+            foreach ($name in $AudioServices) {
+                Set-Service -Name $name -StartupType Automatic
+                Start-Service -Name $name
+            }
+        }
+        catch { Add-Warning "The Windows audio services could not be started ($($_.Exception.Message)), so buyers may hear no sound." }
+    }
+    Invoke-Step -Name 'A sound output the stream can capture' -Done { Test-ActiveRenderEndpoint -Endpoints (Get-AudioEndpoint) } `
+        -Plan 'install Steam Streaming Speakers, the virtual sound output in Steam''s own drivers, checked against its pinned SHA-256' -Do {
+        try {
+            Install-SteamSpeaker
+            if (-not (Wait-ActiveRenderEndpoint -Seconds 30)) {
+                Add-Warning 'Steam Streaming Speakers was installed but Windows shows no working sound output yet. Restart Windows; buyers hear no sound until there is one.'
+                $script:RebootNeeded = $true
+            }
+        }
+        catch { Add-Warning "No sound output could be added ($($_.Exception.Message)). Buyers hear no sound; the stream works without it." }
+    }
+    # The check that the stream has sound to capture, in every run (it only reads).
+    Write-RenderEndpoint
 }
 
 function Step-MoonlightWeb {
@@ -1997,6 +2244,7 @@ function Invoke-Setup {
     Step-Gpu
     Step-PlayAccount
     Step-Prerequisites
+    Step-Audio
     Step-MoonlightWeb
     Step-Repository
     Step-AgentConfig
