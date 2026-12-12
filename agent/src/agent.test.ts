@@ -961,6 +961,17 @@ describe("playing in the browser", () => {
     });
   });
 
+  describe("on a machine that cannot take a buyer", () => {
+    it("refuses a lock: nobody is let in", async () => {
+      agent = new Agent({ ...world.deps(), unfit: () => "no list of the seller's Steam games is recorded on this machine" });
+      await agent.tick();
+      await agent.tick();
+      expect(world.kinds()).not.toContain("accepted");
+      expect(access.asked).toEqual([]);
+      expect(world.log.filter((line) => /refused, no list of the seller's Steam games/.test(line))).toHaveLength(1);
+    });
+  });
+
   describe("with nobody on the machine", () => {
     let idle: number;
     beforeEach(() => {

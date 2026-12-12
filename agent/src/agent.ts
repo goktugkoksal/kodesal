@@ -57,6 +57,11 @@ export type AgentDeps = {
    * signed in to Steam. Told on every look at a session that is let in.
    */
   games?: { step(session: string, appId: number): Promise<void> };
+  /**
+   * Why the machine can take no buyer just now, if it cannot. A lock that
+   * comes then is refused, like one the machine is in use for.
+   */
+  unfit?(): string | undefined;
   /** Called at the end of a look that found no session on the machine and nothing left to close. */
   idle?(): Promise<void>;
   /**
@@ -170,7 +175,7 @@ export class Agent {
     if (!has(view, "accepted")) {
       const listing = await backend.listing(datum.listingId);
       const at = view?.session.startedAt ?? this.deps.now();
-      const problem = checkEscrow(escrow, listing, { ...own, at });
+      const problem = checkEscrow(escrow, listing, { ...own, at }) ?? this.deps.unfit?.();
       if (problem !== undefined) {
         log(`${id}: refused, ${problem}`);
         if (view !== undefined) await this.report(lockTxHash, "refused", problem, view.now);

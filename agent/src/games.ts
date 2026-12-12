@@ -9,10 +9,13 @@ import { APP_MANIFEST, installedGames, parseVdf, steamLibraries, type SteamGame 
 //
 //   The seller's list   Every app that has a manifest in a Steam library when
 //                       no buyer is on the machine, with the library folders,
-//                       kept in the agent's state file. It is taken anew only
-//                       while no session runs, or by `npm start apps`: never
-//                       while a buyer's downloads could be taken for the
-//                       seller's.
+//                       kept in the agent's state file. A Steam with no game
+//                       at all has a list too, an empty one: everything a
+//                       buyer installs there is new. While no session runs
+//                       the list grows by what the seller installs; it is
+//                       never added to from a buyer being let in until what
+//                       they left is removed, and only `npm start apps`
+//                       makes it anew. Without a list no buyer is let in.
 //   Picking a game      A buyer may pick one of those games before renting.
 //                       The pick comes signed with the session key; one that
 //                       is not installed and on the list is ignored. Once the
@@ -23,6 +26,14 @@ import { APP_MANIFEST, installedGames, parseVdf, steamLibraries, type SteamGame 
 //                       its manifest, its folder under steamapps\common and
 //                       its download. What is on the list is never touched,
 //                       so updates to those games stay.
+
+/**
+ * Steamworks Common Redistributables: Steam installs it by itself next to
+ * the first game that needs it, the seller's or a buyer's. It is not a game,
+ * holds nothing of a buyer, and the seller's games may need it, so it is
+ * never removed.
+ */
+export const STEAM_REDISTRIBUTABLES = 228980;
 
 /** The seller's list: what Steam had installed with no buyer on the machine. */
 export type SellerList = {
@@ -70,12 +81,18 @@ function manifests(library: string): { appId: number; file: string }[] {
 }
 
 /**
- * What is installed right now, as a seller's list. Undefined when no Steam
- * library is found or one cannot be read: a list made then would leave out
- * games that are there, and those would later be removed as new.
+ * What is installed right now, as a seller's list. A Steam that has no game
+ * yet, or not even its steamapps folder, has an empty list. Undefined when
+ * no Steam is found or a library cannot be read: a list made then would
+ * leave out games that are there, and those would later be removed as new.
  */
 export function readSellerList(steamDirs: string[]): SellerList | undefined {
   const libraries = steamLibraries(steamDirs);
+  // A Steam that never installed anything has no steamapps folder yet; the
+  // first game a buyer installs makes it.
+  for (const dir of steamDirs) {
+    if (!libraries.includes(dir) && existsSync(dir)) libraries.push(dir);
+  }
   if (libraries.length === 0) return undefined;
   const apps = new Set<number>();
   for (const library of libraries) {
@@ -108,7 +125,7 @@ export async function removeNewGames(
   list: SellerList,
   log: (line: string) => void,
 ): Promise<number> {
-  const keep = new Set(list.apps);
+  const keep = new Set([...list.apps, STEAM_REDISTRIBUTABLES]);
   const libraries = new Set([...steamLibraries(steamDirs), ...list.libraries]);
   let failed = 0;
   const gone = async (path: string): Promise<boolean> => {
@@ -196,6 +213,8 @@ export class SellerGames {
     },
   ) {}
 
+  private warned = false;
+
   private get state(): SteamState {
     const state = this.deps.store.load();
     return state !== null && typeof state === "object" ? state : {};
@@ -212,61 +231,96 @@ export class SellerGames {
   }
 
   /**
-   * Take what is installed now as the seller's list. Called when the agent
-   * starts and whenever no session runs; does nothing while a buyer's
-   * downloads may still be there, or while Steam's libraries cannot be read.
+   * Add what is installed now to the seller's list, or make the list when
+   * there is none. Called when the agent starts and whenever no session runs;
+   * does nothing from a buyer being let in until what they left is removed
+   * (also when a removal failed and is still to be tried again), or while
+   * Steam's libraries cannot be read. Nothing leaves the list here: a library
+   * that is away for a moment does not cost the seller its games.
    */
   refresh(): void {
     const state = this.state;
     if (state.buyer !== undefined) return;
-    this.take(state);
+    const now = readSellerList(this.deps.steamDirs);
+    if (now === undefined) return;
+    const before = this.list();
+    const merged: SellerList =
+      before === undefined
+        ? now
+        : {
+            apps: [...new Set([...before.apps, ...now.apps])].sort((a, b) => a - b),
+            libraries: [...new Set([...before.libraries, ...now.libraries])],
+          };
+    if (before !== undefined && JSON.stringify(before) === JSON.stringify(merged)) return;
+    this.deps.store.save({ ...state, ...merged });
+    this.say(merged);
   }
 
   /** Take what is installed now as the seller's list, whatever came before: `npm start apps`. */
   record(): SellerList | undefined {
-    const { launched } = this.state;
-    return this.take(launched === undefined ? {} : { launched }, true);
-  }
-
-  private take(state: SteamState, always = false): SellerList | undefined {
     const now = readSellerList(this.deps.steamDirs);
     if (now === undefined) return undefined;
-    const before = this.list();
-    const same = before !== undefined && JSON.stringify(before) === JSON.stringify(now);
-    if (!same || always) this.deps.store.save({ ...state, ...now });
-    if (!same) {
-      this.deps.log(
-        `Steam: the seller's list is ${now.apps.length} installed app(s) in ${now.libraries.length} library folder(s); ` +
-          "anything a buyer adds to it is removed when their session ends",
-      );
-    }
+    const { launched } = this.state;
+    this.deps.store.save({ ...(launched === undefined ? {} : { launched }), ...now });
+    this.say(now);
     return now;
   }
 
-  /** A buyer is let onto the machine: from here on what is new in Steam's libraries is theirs. */
+  private say(list: SellerList): void {
+    this.deps.log(
+      `Steam: the seller's list is ${list.apps.length} installed app(s) in ${list.libraries.length} library folder(s); ` +
+        "anything a buyer adds to it is removed when their session ends",
+    );
+  }
+
+  /**
+   * A buyer is let onto the machine: from here on what is new in Steam's
+   * libraries is theirs. Throws without a list: nobody could tell afterwards
+   * what the buyer brought.
+   */
   letIn(session: string): void {
-    this.refresh();
+    if (this.list() === undefined) throw new Error("Steam: no seller's list is recorded, so no buyer is let in");
     const state = this.state;
     if (state.buyer !== session) this.deps.store.save({ ...state, buyer: session });
+  }
+
+  /** Whether a buyer was let in whose downloads are not removed yet. */
+  owed(): boolean {
+    return this.state.buyer !== undefined;
+  }
+
+  /** Every Steam library folder known: the ones on the list and the ones there are now, a buyer's included. */
+  libraries(): string[] {
+    return [...new Set([...(this.list()?.libraries ?? []), ...steamLibraries(this.deps.steamDirs)])];
   }
 
   /**
    * Remove what buyers added, if a buyer was on the machine since the last
    * time. Never throws: what could not be removed is said in the log and
-   * tried again at the next call.
+   * tried again at the next call, and until then the list is not added to.
    */
   async clean(): Promise<void> {
     const state = this.state;
     if (state.buyer === undefined) return;
     const list = this.list();
-    let failed = 0;
-    if (list !== undefined) {
-      try {
-        failed = await removeNewGames(this.deps.steamDirs, list, this.deps.log);
-      } catch (error) {
-        failed = 1;
-        this.deps.log(`Steam: new games could not be removed: ${(error as Error).message}`);
+    if (list === undefined) {
+      // Only a state file from before lists were required gets here. What is
+      // the seller's cannot be told any more, so nothing is removed or taken.
+      if (!this.warned) {
+        this.warned = true;
+        this.deps.log(
+          "Steam: a buyer was on this PC and no seller's list is recorded, so nothing is removed and no list is taken. " +
+            'Check the installed games, then run "npm start apps" in the agent folder.',
+        );
       }
+      return;
+    }
+    let failed = 0;
+    try {
+      failed = await removeNewGames(this.deps.steamDirs, list, this.deps.log);
+    } catch (error) {
+      failed = 1;
+      this.deps.log(`Steam: new games could not be removed: ${(error as Error).message}`);
     }
     if (failed > 0) return;
     const { buyer: _, ...rest } = this.state;

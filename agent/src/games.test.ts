@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import {
   readSellerList,
   removeNewGames,
   SellerGames,
+  STEAM_REDISTRIBUTABLES,
   type SteamState,
 } from "./games.js";
 import { fileState } from "./listing.js";
@@ -121,6 +122,68 @@ describe("the seller's list", () => {
     expect(games.offered([{ appId: 570, name: "Dota 2" }, { appId: 730, name: "Counter-Strike 2" }])).toEqual([
       { appId: 730, name: "Counter-Strike 2" },
     ]);
+  });
+
+  it("is empty, and recorded, on a Steam with no game at all", () => {
+    for (const app of [730, 228980]) rmSync(join(steam, "steamapps", `appmanifest_${app}.acf`));
+    rmSync(join(second, "steamapps", "appmanifest_1245620.acf"));
+    expect(readSellerList([steam])).toEqual({ apps: [], libraries: [steam, second] });
+    const games = sellerGames();
+    games.refresh();
+    expect(games.list()).toEqual({ apps: [], libraries: [steam, second] });
+    expect(JSON.parse(readFileSync(stateFile, "utf-8")).steam).toEqual({ apps: [], libraries: [steam, second] });
+    expect(log).toHaveLength(1);
+    // The same list again is not news.
+    sellerGames().refresh();
+    expect(log).toHaveLength(1);
+  });
+
+  it("is empty on a Steam that has not even made its steamapps folder", () => {
+    const bare = join(root, "BareSteam");
+    mkdirSync(bare);
+    expect(readSellerList([bare, join(root, "nowhere")])).toEqual({ apps: [], libraries: [bare] });
+  });
+
+  it("stays empty when a buyer installs a game on a machine that had none: the game is removed", async () => {
+    const bare = join(root, "BareSteam");
+    mkdirSync(bare);
+    const start = () =>
+      new SellerGames({ steamDirs: [bare], store: fileSection<SteamState>(stateFile, "steam"), log: (line) => log.push(line) });
+    // The agent starts: 0 games.
+    const games = start();
+    games.refresh();
+    expect(games.list()).toEqual({ apps: [], libraries: [bare] });
+
+    games.letIn(SESSION);
+    install(bare, 570, "Dota 2", "dota 2 beta");
+    download(bare, 440);
+    // Nothing takes the buyer's game for the seller's: not an idle look, not a restart of the agent.
+    games.refresh();
+    start().refresh();
+    expect(games.list()?.apps).toEqual([]);
+    expect(games.games()).toEqual([]);
+
+    await games.clean();
+    expect(there(bare, "appmanifest_570.acf")).toBe(false);
+    expect(there(bare, "common", "dota 2 beta")).toBe(false);
+    expect(there(bare, "downloading", "440")).toBe(false);
+    expect(log.filter((line) => /^Steam: removed/.test(line))).toHaveLength(2);
+    games.refresh();
+    start().refresh();
+    expect(games.list()).toEqual({ apps: [], libraries: [bare] });
+    expect(games.owed()).toBe(false);
+  });
+
+  it("is kept as it is by an agent that starts with one: nothing on it is dropped", () => {
+    // A list from an earlier version of the agent, with an app this look does not find.
+    fileSection<SteamState>(stateFile, "steam").save({ apps: [228980, 413150], libraries: [steam] });
+    const games = sellerGames();
+    games.refresh();
+    expect(games.list()).toEqual({ apps: [730, 228980, 413150, 1245620], libraries: [steam, second] });
+    // A library that is away for a moment takes nothing off the list.
+    renameSync(join(second, "steamapps"), join(second, "away"));
+    sellerGames().refresh();
+    expect(games.list()?.apps).toEqual([730, 228980, 413150, 1245620]);
   });
 
   it("is taken anew by `npm start apps`, whatever came before", () => {
@@ -242,10 +305,64 @@ describe("removing what a buyer installed", () => {
       store: fileSection<SteamState>(stateFile, "steam"),
       log: (line) => log.push(line),
     });
-    fresh.letIn(SESSION);
-    await fresh.clean();
+    // Without a list no buyer is let in.
+    expect(() => fresh.letIn(SESSION)).toThrow(/no seller's list/);
+    expect(fresh.owed()).toBe(false);
+    // A state file from before that was so: a buyer was let in and there is no list.
+    fileSection<SteamState>(stateFile, "steam").save({ buyer: SESSION });
+    const old = sellerGames();
+    await old.clean();
+    await old.clean();
+    old.refresh();
+    sellerGames().refresh();
     expect(there(steam, "appmanifest_730.acf")).toBe(true);
     expect(there(steam, "appmanifest_570.acf")).toBe(true);
+    // Nothing is taken for the seller's either, until the seller says what is.
+    expect(old.list()).toBeUndefined();
+    expect(old.owed()).toBe(true);
+    expect(log.filter((line) => /npm start apps/.test(line))).toHaveLength(1);
+    expect(old.record()?.apps).toEqual([570, 730, 228980, 1245620]);
+    expect(old.owed()).toBe(false);
+  });
+
+  it("never removes Steam's own redistributables, which come with a buyer's game", async () => {
+    rmSync(join(steam, "steamapps", "appmanifest_228980.acf"));
+    const games = sellerGames();
+    games.refresh();
+    expect(games.list()?.apps).toEqual([730, 1245620]);
+    games.letIn(SESSION);
+    install(steam, 570, "Dota 2", "dota 2 beta");
+    install(steam, STEAM_REDISTRIBUTABLES, "Steamworks Common Redistributables", "Steamworks Shared");
+    await games.clean();
+    expect(there(steam, "appmanifest_570.acf")).toBe(false);
+    expect(there(steam, "appmanifest_228980.acf")).toBe(true);
+    expect(there(steam, "common", "Steamworks Shared", "game.exe")).toBe(true);
+    expect(games.owed()).toBe(false);
+  });
+
+  it("adds nothing to the list while a removal failed and is still to be tried again", async () => {
+    const games = sellerGames();
+    games.refresh();
+    games.letIn(SESSION);
+    install(steam, 570, "Dota 2", "dota 2 beta");
+    // The game's folder cannot be removed: its files are held.
+    chmodSync(join(steam, "steamapps", "common"), 0o555);
+    try {
+      await games.clean();
+    } finally {
+      chmodSync(join(steam, "steamapps", "common"), 0o755);
+    }
+    expect(there(steam, "appmanifest_570.acf")).toBe(true);
+    expect(games.owed()).toBe(true);
+    games.refresh();
+    sellerGames().refresh();
+    expect(games.list()?.apps).toEqual([730, 228980, 1245620]);
+    // The next try removes it; only then does the list follow the machine again.
+    await games.clean();
+    expect(there(steam, "appmanifest_570.acf")).toBe(false);
+    expect(games.owed()).toBe(false);
+    games.refresh();
+    expect(games.list()?.apps).toEqual([730, 228980, 1245620]);
   });
 
   it("is done once per buyer: the list is taken anew only after it", async () => {

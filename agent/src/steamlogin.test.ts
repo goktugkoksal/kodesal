@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { BuyerAccess } from "./access.js";
 import { FakeAccess } from "./access.fake.js";
-import { hasAccounts, killed, removeVdfBlock, SteamSignOut, withSteamSignOut, type SteamSystem } from "./steamlogin.js";
+import {
+  gamesAmong,
+  hasAccounts,
+  killed,
+  parseProcesses,
+  removeVdfBlock,
+  SteamSignOut,
+  withSteamSignOut,
+  type RunningProcess,
+  type SteamSystem,
+} from "./steamlogin.js";
 
 const STEAM = "C:\\Program Files (x86)\\Steam";
 const PROFILE = "C:\\Users\\player";
@@ -97,6 +107,19 @@ class FakeSystem implements SteamSystem {
   async readRegistry(key: string, name: string) {
     return this.registry.get(`${key}\\${name}`);
   }
+  /** What runs on the machine. */
+  running_: RunningProcess[] = [];
+  /** Processes that do not close when asked. */
+  stubborn = new Set<number>();
+  listFails = false;
+  async processes() {
+    if (this.listFails) throw new Error("the process list answered 1");
+    return this.running_;
+  }
+  async closeProcess(pid: number, force: boolean) {
+    this.step(`${force ? "kill" : "close"} process ${pid}`);
+    if (force || !this.stubborn.has(pid)) this.running_ = this.running_.filter((one) => one.pid !== pid);
+  }
   async setRegistry(key: string, name: string, value: string | number) {
     this.step(`registry ${name}`);
     this.registry.set(`${key}\\${name}`, String(value));
@@ -178,6 +201,14 @@ describe("signing the buyer out of Steam", () => {
     expect(system.log).toEqual([]);
     expect(system.running).toBe(true);
     expect(system.waited).toBe(0);
+  });
+
+  it("signs out an account that is signed in right now without being remembered", async () => {
+    const system = nobodySignedIn();
+    system.registry.set(`${KEY}\\ActiveProcess\\ActiveUser`, "0x4a3b2c1");
+    expect(await signOut(system).run()).toBe("closed");
+    expect(system.running).toBe(false);
+    expect(await signOut(system).activeUser()).toBe(false);
   });
 
   it("does nothing on a machine where Steam never ran", async () => {
@@ -339,8 +370,14 @@ describe("a session's end on a Steam-only machine", () => {
     const withGames = (system = new FakeSystem()) => {
       const inner = new FakeAccess();
       const done: string[] = [];
+      let owed = false;
       const games = {
-        letIn: (session: string) => void done.push(`let in ${session.slice(0, 8)}`),
+        letIn: (session: string) => {
+          owed = true;
+          done.push(`let in ${session.slice(0, 8)}`);
+        },
+        owed: () => owed,
+        libraries: () => [STEAM, "D:\\SteamLibrary"],
         // What the machine is like at the moment new games are removed.
         clean: async () =>
           void done.push(
@@ -349,7 +386,8 @@ describe("a session's end on a Steam-only machine", () => {
               `${system.files.has(PAUSE) ? "held closed" : "free to start"}`,
           ),
       };
-      return { system, inner, done, access: withSteamSignOut(inner, signOut(system), games) };
+      const said: string[] = [];
+      return { system, inner, done, said, access: withSteamSignOut(inner, signOut(system), games, (line) => said.push(line)) };
     };
 
     it("removes them after the sign-out, while Steam is still held closed", async () => {
@@ -360,12 +398,67 @@ describe("a session's end on a Steam-only machine", () => {
       expect(system.files.has(PAUSE)).toBe(false);
     });
 
-    it("removes them when the buyer signed out by themselves", async () => {
-      const { done, access, system } = withGames(nobodySignedIn());
+    it("closes Steam to remove them also when the buyer signed out by themselves", async () => {
+      const { done, access, system, said } = withGames(nobodySignedIn());
       await access.invite({ session: LOCK, minutes: 30 });
       await access.close(LOCK);
-      expect(done.at(-1)).toMatch(/^clean, /);
+      expect(done.at(-1)).toBe("clean, Steam closed, signed out, held closed");
+      expect(system.files.has(PAUSE)).toBe(false);
+      expect(said).toEqual(["5b5b5b5b: Steam sign-out: done, Steam closed by itself and remembers nobody now"]);
+    });
+
+    it("leaves Steam as it is when no buyer was on the machine and nobody is signed in", async () => {
+      const { done, access, system, said } = withGames(nobodySignedIn());
+      system.running_ = [{ pid: 7, path: `${STEAM}\\steamapps\\common\\Stardew Valley\\Stardew Valley.exe` }];
+      await access.close("at-start");
       expect(system.log).toEqual([]);
+      expect(system.running).toBe(true);
+      expect(done).toEqual(["clean, Steam running, signed out, free to start"]);
+      expect(said).toEqual(["at-start: Steam sign-out: nobody was signed in, Steam is left as it is"]);
+    });
+
+    it("closes a game the buyer left running before the sign-out, and kills one that stays ten seconds", async () => {
+      const { access, system, said } = withGames();
+      await access.invite({ session: LOCK, minutes: 30 });
+      system.running_ = [
+        { pid: 11, path: `${STEAM}\\steamapps\\common\\Dota 2\\game\\bin\\win64\\dota2.exe` },
+        { pid: 12, path: "d:\\steamlibrary\\STEAMAPPS\\common\\Hades\\x64\\Hades.exe" },
+        { pid: 13, path: `${STEAM}\\steam.exe` },
+        { pid: 14, path: "C:\\Windows\\explorer.exe" },
+      ];
+      system.stubborn.add(12);
+      await access.close(LOCK);
+
+      expect(system.log.slice(0, 3)).toEqual(["close process 11", "close process 12", "kill process 12"]);
+      expect(system.log.indexOf("kill process 12")).toBeLessThan(system.log.indexOf(`write ${PAUSE}`));
+      expect(system.running_.map((one) => one.pid)).toEqual([13, 14]);
+      expect(said).toEqual([
+        "5b5b5b5b: Steam: closed 2 running game process(es) before the sign-out; 1 did not close in ten seconds and were killed",
+        "5b5b5b5b: Steam sign-out: done, Steam closed by itself and remembers nobody now",
+      ]);
+    });
+
+    it("signs out all the same when the running programs cannot be listed", async () => {
+      const { access, system, said, done } = withGames();
+      await access.invite({ session: LOCK, minutes: 30 });
+      system.listFails = true;
+      await access.close(LOCK);
+      expect(said[0]).toMatch(/running games could not be looked for/);
+      expect(done.at(-1)).toMatch(/^clean, Steam closed/);
+    });
+
+    it("says in the log how every sign-out went, a failed one too", async () => {
+      const { access, system, said } = withGames();
+      await access.invite({ session: LOCK, minutes: 30 });
+      system.obeysPause = false;
+      system.kill = "fails";
+      await expect(access.close(LOCK)).rejects.toThrow(/Steam sign-out/);
+      system.kill = "works";
+      await access.close(LOCK);
+      expect(said).toEqual([
+        "5b5b5b5b: Steam sign-out: failed, Steam is still running",
+        "5b5b5b5b: Steam sign-out: done, Steam had to be killed and remembers nobody now",
+      ]);
     });
 
     it("removes nothing while the buyer is not signed out", async () => {
@@ -384,6 +477,27 @@ describe("a session's end on a Steam-only machine", () => {
       await access.close(LOCK);
       expect(done).toEqual(["let in 5b5b5b5b", "let in 6c6c6c6c"]);
     });
+  });
+});
+
+describe("the programs running on the machine", () => {
+  it("are read one per line, with their program file", () => {
+    expect(parseProcesses("4|C:\\Windows\\System32\\smss.exe\r\n 812|D:\\Steam Library\\steamapps\\common\\A|B\\a.exe \r\n\r\nnoise\r\n")).toEqual([
+      { pid: 4, path: "C:\\Windows\\System32\\smss.exe" },
+      { pid: 812, path: "D:\\Steam Library\\steamapps\\common\\A|B\\a.exe" },
+    ]);
+  });
+
+  it("are a game's only inside steamapps\\common of a Steam library", () => {
+    const processes = [
+      { pid: 1, path: `${STEAM}\\steamapps\\common\\Hades\\Hades.exe` },
+      { pid: 2, path: `${STEAM}\\steam.exe` },
+      { pid: 3, path: `${STEAM}\\bin\\cef\\cef.win7x64\\steamwebhelper.exe` },
+      { pid: 4, path: `${STEAM}\\steamapps\\commonplace\\x.exe` },
+      { pid: 5, path: "E:\\Games\\steamapps\\common\\Other\\o.exe" },
+    ];
+    expect(gamesAmong(processes, [STEAM]).map((one) => one.pid)).toEqual([1]);
+    expect(gamesAmong(processes, [])).toEqual([]);
   });
 });
 

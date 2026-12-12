@@ -31,6 +31,11 @@ import { activeUser } from "./games.js";
 // to close ("steam.exe -shutdown", in the account's own session) and does not
 // start it again. Only a Steam that is still there after fifteen seconds is
 // killed, and only steam.exe: its helpers exit with it.
+//
+// A game the buyer left running holds its files open and would keep them from
+// being removed, so before all of this every process started from a Steam
+// library's steamapps\common is asked to close, and killed after ten seconds.
+// That is done only after a buyer was on the machine.
 
 /** What signing out needs of the machine; faked in tests. */
 export type SteamSystem = {
@@ -49,7 +54,16 @@ export type SteamSystem = {
   readRegistry(key: string, name: string): Promise<string | undefined>;
   /** A text value, or a number (DWORD). */
   setRegistry(key: string, name: string, value: string | number): Promise<void>;
+  /** Every running process whose program file is known. */
+  processes(): Promise<RunningProcess[]>;
+  /** Ask a process to close, or with `force` end it and what it started. Not finding it is fine. */
+  closeProcess(pid: number, force: boolean): Promise<void>;
 };
+
+export type RunningProcess = { pid: number; path: string };
+
+/** How a sign-out went: nobody was signed in, or Steam closed by itself, or it had to be killed. */
+export type SignOutResult = "nobody" | "closed" | "killed";
 
 export type SteamPlaces = {
   /** Where Steam is installed. */
@@ -67,6 +81,8 @@ export const STEAM_PAUSE_FILE = "C:\\ProgramData\\kodesal-steam\\pause";
 
 /** How long Steam is given to close by itself before it is killed. */
 const SHUTDOWN_WAIT_MS = 15_000;
+/** How long a running game is given to close by itself before it is killed. */
+const GAME_CLOSE_WAIT_MS = 10_000;
 /** How long a killed Steam is given to be gone. */
 const KILL_WAIT_MS = 5_000;
 const POLL_MS = 500;
@@ -75,6 +91,20 @@ const POLL_MS = 500;
 export function hasAccounts(loginusers: string | undefined): boolean {
   // `"users" { }` holds no account; every account is a block inside it.
   return (loginusers?.split("{").length ?? 0) > 2;
+}
+
+/** What `processes` prints, one process per line as `<pid>|<program file>`, as a list. */
+export function parseProcesses(printed: string): RunningProcess[] {
+  return printed.split(/\r?\n/).flatMap((line) => {
+    const match = /^\s*(\d+)\|(.+?)\s*$/.exec(line);
+    return match === null ? [] : [{ pid: Number(match[1]), path: match[2]! }];
+  });
+}
+
+/** The processes whose program file is in a game's folder of one of the Steam libraries. */
+export function gamesAmong(processes: RunningProcess[], libraries: string[]): RunningProcess[] {
+  const folders = libraries.map((library) => `${win32.join(library, "steamapps", "common").toLowerCase()}\\`);
+  return processes.filter(({ path }) => folders.some((folder) => win32.normalize(path).toLowerCase().startsWith(folder)));
 }
 
 /**
@@ -182,24 +212,56 @@ export class SteamSignOut {
   }
 
   /**
+   * Close every game running from one of the Steam libraries: asked first,
+   * killed after ten seconds. Resolves to how many processes there were and
+   * how many of them had to be killed. Throws when the processes cannot be
+   * listed.
+   */
+  async closeGames(libraries: string[]): Promise<{ found: number; killed: number }> {
+    const { system } = this;
+    const running = async () => gamesAmong(await system.processes(), libraries);
+    let games = await running();
+    const found = games.length;
+    if (found === 0) return { found: 0, killed: 0 };
+    for (const { pid } of games) await system.closeProcess(pid, false).catch(() => undefined);
+    for (let waited = 0; waited < GAME_CLOSE_WAIT_MS; waited += POLL_MS) {
+      await system.sleep(POLL_MS);
+      games = await running();
+      if (games.length === 0) return { found, killed: 0 };
+    }
+    for (const { pid } of games) await system.closeProcess(pid, true).catch(() => undefined);
+    return { found, killed: games.length };
+  }
+
+  /**
    * Forget every login, closing Steam for it when there is one. Throws, naming
    * what failed, unless nobody is left signed in. `then` is run once nobody is
    * signed in any more, while Steam is still held closed if it had to be.
+   * With `close`, Steam is closed for `then` also when nobody is signed in: a
+   * running Steam writes back what it knows of its libraries.
    */
-  async run(then?: () => Promise<void>): Promise<void> {
-    if (!(await this.signedIn())) return then?.();
+  async run(then?: () => Promise<void>, close = false): Promise<SignOutResult> {
+    // Signed in right now without being remembered counts as well.
+    const anybody = (await this.signedIn()) || (await this.activeUser().catch(() => false));
+    if (!anybody && !close) {
+      await then?.();
+      return "nobody";
+    }
     const { system } = this;
     const { pauseFile } = this.places;
     // Without the pause Steam is still closed below; it only comes back sooner.
     await system.write(pauseFile, "").catch(() => undefined);
     try {
+      let result: SignOutResult = "closed";
       if (!(await this.gone(SHUTDOWN_WAIT_MS))) {
         // What the kill answers does not matter, only whether Steam is gone.
         await system.killSteam().catch(() => undefined);
         if (!(await this.gone(KILL_WAIT_MS))) throw new Error("Steam sign-out: Steam is still running");
+        result = "killed";
       }
       await this.forget();
       await then?.();
+      return result;
     } finally {
       // Steam may start again: by now at its sign-in screen.
       await system.remove(pauseFile).catch(() => undefined);
@@ -242,20 +304,27 @@ export class SteamSignOut {
 /**
  * `access`, with the buyer signed out of Steam whenever a session is closed.
  * A close is not done until the sign-out is: the agent lets no next buyer in
- * before that, as with a stream it could not stop.
+ * before that, as with a stream it could not stop. How each sign-out went is
+ * logged, every time.
  */
 export function withSteamSignOut(
   access: BuyerAccess,
   steam: SteamSignOut,
   games?: {
-    /** A buyer is about to be let onto the machine. */
+    /** A buyer is about to be let onto the machine; throws when they must not be. */
     letIn(session: string): void;
+    /** Whether a buyer was let in whose downloads are not removed yet. */
+    owed(): boolean;
+    /** The Steam library folders there are. */
+    libraries(): string[];
     /** Remove what buyers added to Steam's libraries; never throws. */
     clean(): Promise<void>;
   },
+  log: (line: string) => void = () => undefined,
 ): BuyerAccess {
   // The session that is on the machine, as far as this process let it in.
   let holder: string | undefined;
+  const why = (error: unknown) => ((error as Error).message ?? "").split(/\r?\n/)[0]!.slice(0, 200);
   return {
     mode: access.mode,
     wantsScreen: access.wantsScreen,
@@ -263,11 +332,13 @@ export function withSteamSignOut(
     joined: () => access.joined(),
     pair: (pin, clientName) => access.pair(pin, clientName),
     invite(session) {
-      holder = session.session;
+      // Before anything else: a buyer who must not be let in gets no invitation.
       games?.letIn(session.session);
+      holder = session.session;
       return access.invite(session);
     },
     async close(session) {
+      const id = session.slice(0, 8);
       // A close that comes late for an earlier session: the Steam that runs
       // now is a newer buyer's, and so is what it downloads.
       const late = holder !== undefined && holder !== session;
@@ -277,11 +348,32 @@ export function withSteamSignOut(
       } catch (error) {
         failure = error;
       }
-      if (!late) {
+      if (late) {
+        log(`${id}: Steam sign-out: left to the session that is on the machine now`);
+      } else {
+        // Only after a buyer: the seller's own game is not closed under them.
+        const owed = games?.owed() === true;
+        if (owed) {
+          try {
+            const { found, killed } = await steam.closeGames(games!.libraries());
+            if (found > 0) {
+              log(`${id}: Steam: closed ${found} running game process(es) before the sign-out${killed > 0 ? `; ${killed} did not close in ten seconds and were killed` : ""}`);
+            }
+          } catch (error) {
+            log(`${id}: Steam: running games could not be looked for: ${why(error)}`);
+          }
+        }
         try {
-          // After the sign-out: a Steam with somebody signed in goes on downloading.
-          await steam.run(games && (() => games.clean()));
+          // After the sign-out, with Steam closed: a Steam that runs goes on
+          // downloading and writes back what it knows of its libraries.
+          const result = await steam.run(games && (() => games.clean()), owed);
+          log(
+            result === "nobody"
+              ? `${id}: Steam sign-out: nobody was signed in, Steam is left as it is`
+              : `${id}: Steam sign-out: done, Steam ${result === "killed" ? "had to be killed" : "closed by itself"} and remembers nobody now`,
+          );
         } catch (error) {
+          log(`${id}: Steam sign-out: failed, ${why(error).replace(/^Steam sign-out: /, "")}`);
           failure ??= error;
         }
       }
@@ -297,6 +389,10 @@ const run = (file: string, args: string[]) =>
       resolve({ code, output: `${stdout}${stderr}`.trim() });
     });
   });
+
+/** Every process with its program file, one per line as `<pid>|<path>`. */
+const PROCESS_QUERY =
+  "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ExecutablePath }";
 
 /** The machine itself (Windows). */
 export const windowsSteamSystem: SteamSystem = {
@@ -331,6 +427,16 @@ export const windowsSteamSystem: SteamSystem = {
     if (code !== 0) return undefined;
     const line = output.split(/\r?\n/).find((text) => text.trim().toLowerCase().startsWith(name.toLowerCase()));
     return line?.trim().split(/\s+REG_\w+\s*/)[1]?.trim() ?? "";
+  },
+  async processes() {
+    const { code, output } = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", PROCESS_QUERY]);
+    if (code !== 0) throw new Error(`the process list answered ${code}`);
+    return parseProcesses(output);
+  },
+  async closeProcess(pid, force) {
+    // Without /F a process is asked to close; with it, it and what it started are ended.
+    const { code, output } = await run("taskkill.exe", force ? ["/F", "/T", "/PID", String(pid)] : ["/PID", String(pid)]);
+    if (!killed(code, output)) throw new Error(`taskkill answered ${code}`);
   },
   async setRegistry(key, name, value) {
     const type = typeof value === "number" ? "REG_DWORD" : "REG_SZ";

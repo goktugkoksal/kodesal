@@ -289,7 +289,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     settings.steamOnly === undefined
       ? undefined
       : new SteamSignOut(windowsSteamSystem, { ...settings.steamOnly, steamDir: steamDir(settings) });
-  const access = steam === undefined ? matched : withSteamSignOut(matched, steam, sellerGames);
+  const access = steam === undefined ? matched : withSteamSignOut(matched, steam, sellerGames, log);
   // The game a buyer picked is started in the session of the account that
   // plays, by the helper that also sets the display there.
   const launcher =
@@ -310,6 +310,13 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     );
     // Not while a buyer's downloads may still be there: see SellerGames.refresh.
     sellerGames?.refresh();
+    if (sellerGames?.list() === undefined) {
+      log(
+        "Steam: no seller's list of games is recorded" +
+          (sellerGames?.owed() ? " and a buyer was on this PC" : " (no Steam was found, or a library cannot be read)") +
+          ". No rental is accepted until there is one.",
+      );
+    }
     if (launcher === undefined) log("A game a buyer picks is not started for them: DISPLAY_TASK is not set.");
   }
   log(
@@ -333,6 +340,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
   // The UTxOs behind the escrows of the latest look at the chain.
   type EscrowUtxo = Awaited<ReturnType<typeof contract.getEscrowUtxos>>[number];
   let utxos = new Map<string, EscrowUtxo>();
+  let retriedAt = 0;
   const agent = new Agent({
     chain: {
       async escrows() {
@@ -381,13 +389,24 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     now: Date.now,
     log,
     games: launcher,
-    // With nobody on the machine: remove what an earlier buyer left in
-    // Steam's libraries, then take what is installed as the seller's.
+    // Without a seller's list nobody could tell what a buyer brought.
+    unfit:
+      sellerGames === undefined
+        ? undefined
+        : () => (sellerGames.list() === undefined ? "no list of the seller's Steam games is recorded on this machine" : undefined),
+    // With nobody on the machine: try again to remove what an earlier buyer
+    // left in Steam's libraries, with Steam closed for it and once a minute
+    // at most, then add what is installed to the seller's list. Nothing is
+    // added while a removal is still owed.
     idle:
       sellerGames === undefined
         ? undefined
         : async () => {
-            await sellerGames.clean();
+            if (sellerGames.owed() && sellerGames.list() !== undefined && Date.now() - retriedAt >= 60_000) {
+              retriedAt = Date.now();
+              if (steam === undefined) await sellerGames.clean();
+              else await steam.run(() => sellerGames.clean(), true);
+            }
             sellerGames.refresh();
           },
     cleanStart: true,
