@@ -274,7 +274,7 @@ export class Agent {
       const told = view.screen ?? undefined;
       const screen =
         told !== undefined && verifyScreen(datum.sessionVk, lockTxHash, told, told.signature)
-          ? { width: told.width, height: told.height, hz: told.hz }
+          ? { width: told.width, height: told.height, hz: told.hz, scale: told.scale }
           : undefined;
       const acceptedAt = view.events.find((event) => event.kind === "accepted")?.at ?? view.now;
       if (this.deps.access.wantsScreen && screen === undefined && view.now - acceptedAt < SCREEN_WAIT_MS) return;

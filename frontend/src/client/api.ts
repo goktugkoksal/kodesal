@@ -42,7 +42,7 @@ export const postPin = (lockTxHash: string, pin: string, signature: string) =>
   call<SessionAnswer>(`/api/sessions/${lockTxHash}/pin`, { pin, signature });
 
 /** The size of this screen, for the machine's display to be set to; signed with the session key. */
-export const postScreen = (lockTxHash: string, screen: { width: number; height: number; hz: number }, signature: string) =>
+export const postScreen = (lockTxHash: string, screen: { width: number; height: number; hz: number; scale: number }, signature: string) =>
   call<{ ok: true }>(`/api/sessions/${lockTxHash}/screen`, { ...screen, signature });
 
 export const endSession = (lockTxHash: string, signature: string) =>

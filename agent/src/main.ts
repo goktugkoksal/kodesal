@@ -220,7 +220,7 @@ async function check({ settings, name, wallet, contract, address, claimKey, dete
           return (
             `${display.device} on ${display.card}${display.primary ? ", Windows' main display" : ", NOT Windows' main display"}, ` +
             `now ${display.current.width}x${display.current.height} @ ${display.current.hz} Hz; ` +
-            `follows each buyer's screen among the ${sizes.length} sizes it lists: ${sizes.join(", ")}`
+            `follows each buyer's screen, ${settings.display!.maxLines} lines at most, among the ${sizes.length} sizes it lists: ${sizes.join(", ")}`
           );
         }),
   ];
@@ -250,7 +250,11 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
   const matched =
     settings.display === undefined
       ? reached
-      : withDisplayMatch(reached, windowsDisplaySystem(settings.display), { log, steamOnly: settings.steamOnly !== undefined });
+      : withDisplayMatch(reached, windowsDisplaySystem(settings.display), {
+          log,
+          steamOnly: settings.steamOnly !== undefined,
+          maxLines: settings.display.maxLines,
+        });
   const access =
     settings.steamOnly === undefined
       ? matched
@@ -261,7 +265,7 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
   log(
     settings.display === undefined
       ? "The display keeps its mode for every buyer (DISPLAY_TASK is not set)."
-      : `The display on the graphics card is put in the mode nearest to each buyer's screen (task "${settings.display.task}").`,
+      : `The display on the graphics card is put in the mode nearest to each buyer's screen, ${settings.display.maxLines} lines at most (task "${settings.display.task}").`,
   );
   log(`Cafe Agent on ${name}: claim key ${claimKey}, escrow address ${contract.address}`);
   log(

@@ -39,8 +39,8 @@ export type AgentEvent = { kind: AgentReportKind; detail: string; at: number };
 
 export type SignedPin = { pin: string; signature: string };
 
-/** The buyer's screen (device pixels, refresh rate) with the session key's signature over it. */
-export type SignedScreen = { width: number; height: number; hz: number; signature: string };
+/** The buyer's screen (CSS pixels, refresh rate, pixel ratio in percent) with the session key's signature over it. */
+export type SignedScreen = { width: number; height: number; hz: number; scale: number; signature: string };
 
 /** The buyer's way into the stream from a browser. */
 export type Invite = { url: string; pin: string };
@@ -116,7 +116,7 @@ export function agentView(db: Db, lockTxHash: string, now: number): AgentView {
     receipt: latestReceipt(db, lockTxHash) ?? null,
     pin: latestPin(db, lockTxHash) ?? null,
     screen:
-      (db.prepare("SELECT width, height, hz, signature FROM screens WHERE lock_tx_hash = ?").get(lockTxHash) as
+      (db.prepare("SELECT width, height, hz, scale, signature FROM screens WHERE lock_tx_hash = ?").get(lockTxHash) as
         | SignedScreen
         | undefined) ?? null,
     endSignal: end?.detail ?? null,
@@ -156,24 +156,24 @@ export function submitPin(db: Db, lockTxHash: string, request: SignedPin, now: n
  */
 export function submitScreen(db: Db, lockTxHash: string, request: SignedScreen, now: number): void {
   const session = requireSession(db, lockTxHash);
-  const { width, height, hz, signature } = request ?? {};
-  const screen = { width, height, hz };
+  const { width, height, hz, scale, signature } = request ?? {};
+  const screen = { width, height, hz, scale };
   if (
     !isScreen(screen) ||
     typeof signature !== "string" ||
     !verifyScreen(session.sessionVk, lockTxHash, screen, signature)
   ) {
-    throw new ApiError(422, "A screen is { width, height, hz }, signed with the session key of this session");
+    throw new ApiError(422, "A screen is { width, height, hz, scale }, signed with the session key of this session");
   }
   if (session.status !== "active") {
     throw new ApiError(409, "This session is over; its machine is not set up for anyone any more");
   }
   db.prepare(
-    `INSERT INTO screens VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO screens (lock_tx_hash, width, height, hz, scale, signature, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (lock_tx_hash) DO UPDATE SET
-       width = excluded.width, height = excluded.height, hz = excluded.hz,
+       width = excluded.width, height = excluded.height, hz = excluded.hz, scale = excluded.scale,
        signature = excluded.signature, submitted_at = excluded.submitted_at`,
-  ).run(lockTxHash, width, height, hz, signature, now);
+  ).run(lockTxHash, width, height, hz, scale, signature, now);
 }
 
 /** The invite in an agent's report, if it is a web link and a PIN of digits. */

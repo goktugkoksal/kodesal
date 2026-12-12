@@ -4,12 +4,13 @@ import { hzOf, screenOf } from "./screen";
 
 describe("this screen's size, as the machine is asked for it", () => {
   it("is in device pixels, the longer side first, both even", () => {
-    expect(screenOf({ width: 1280, height: 800, devicePixelRatio: 2 })).toEqual({ width: 2560, height: 1600 });
-    expect(screenOf({ width: 1920, height: 1080, devicePixelRatio: 1 })).toEqual({ width: 1920, height: 1080 });
-    expect(screenOf({ width: 1536, height: 864, devicePixelRatio: 1.25 })).toEqual({ width: 1920, height: 1080 });
-    expect(screenOf({ width: 390, height: 844, devicePixelRatio: 3 })).toEqual({ width: 2532, height: 1170 });
-    expect(screenOf({ width: 1366, height: 768, devicePixelRatio: 1 })).toEqual({ width: 1366, height: 768 });
-    expect(screenOf({ width: 1367, height: 769, devicePixelRatio: 1 })).toEqual({ width: 1366, height: 768 });
+    // A Retina MacBook: 1470x956 points drawn at 2940x1912.
+    expect(screenOf({ width: 1470, height: 956, devicePixelRatio: 2 })).toEqual({ width: 1470, height: 956, scale: 200 });
+    expect(screenOf({ width: 1920, height: 1080, devicePixelRatio: 1 })).toEqual({ width: 1920, height: 1080, scale: 100 });
+    expect(screenOf({ width: 1536, height: 864, devicePixelRatio: 1.25 })).toEqual({ width: 1536, height: 864, scale: 125 });
+    // Held upright: the longer side first.
+    expect(screenOf({ width: 390, height: 844, devicePixelRatio: 3 })).toEqual({ width: 844, height: 390, scale: 300 });
+    expect(screenOf({ width: 1366.4, height: 768, devicePixelRatio: 1 })).toEqual({ width: 1366, height: 768, scale: 100 });
   });
 
   it("is none when the browser tells nothing usable", () => {

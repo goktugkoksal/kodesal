@@ -53,24 +53,28 @@ function pinMessage(lockTxHash: string, pin: string): Uint8Array {
 }
 
 /**
- * The buyer's screen: its size in device pixels, the longer side first, and
- * how often it refreshes. The machine's display is put in the nearest mode it
- * has for the session.
+ * The buyer's screen: its size in CSS pixels (what the browser calls
+ * screen.width and screen.height), the longer side first; how often it
+ * refreshes; and `scale`, the device pixel ratio in percent (200 on a Retina
+ * display). The machine's display is put in the nearest mode it has for the
+ * session. Size times scale is the size in device pixels, which on a Mac is
+ * the size macOS draws at, not the panel's, so it is not what a display is
+ * sized by.
  */
-export type Screen = { width: number; height: number; hz: number };
+export type Screen = { width: number; height: number; hz: number; scale: number };
 
 /** Whether `screen` is one a browser can have measured: whole numbers within plain limits. */
 export function isScreen(screen: unknown): screen is Screen {
   if (typeof screen !== "object" || screen === null) return false;
-  const { width, height, hz } = screen as Partial<Screen>;
+  const { width, height, hz, scale } = screen as Partial<Screen>;
   const within = (value: unknown, least: number, most: number) =>
     typeof value === "number" && Number.isInteger(value) && value >= least && value <= most;
-  return within(width, 320, 8192) && within(height, 200, 8192) && within(hz, 24, 480);
+  return within(width, 320, 8192) && within(height, 200, 8192) && within(hz, 24, 480) && within(scale, 25, 800);
 }
 
 function screenMessage(lockTxHash: string, screen: Screen): Uint8Array {
-  if (!isScreen(screen)) throw new Error("A screen is { width, height, hz } in whole numbers");
-  return text(`cafe/screen/${lock(lockTxHash)}/${screen.width}x${screen.height}@${screen.hz}`);
+  if (!isScreen(screen)) throw new Error("A screen is { width, height, hz, scale } in whole numbers");
+  return text(`cafe/screen/${lock(lockTxHash)}/${screen.width}x${screen.height}@${screen.hz}*${screen.scale}`);
 }
 
 const endMessage = (lockTxHash: string) => text(`cafe/end/${lock(lockTxHash)}`);

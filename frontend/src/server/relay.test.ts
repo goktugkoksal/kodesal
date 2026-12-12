@@ -143,7 +143,7 @@ describe("the pairing PIN", () => {
 });
 
 describe("the buyer's screen", () => {
-  const size = { width: 2560, height: 1600, hz: 120 };
+  const size = { width: 1470, height: 956, hz: 120, scale: 200 };
   const screen = (of = size, secretKey = key.secretKey) => ({ ...of, signature: signScreen(secretKey, LOCK, of) });
 
   it("is held for the agent with the buyer's signature", () => {
@@ -157,8 +157,8 @@ describe("the buyer's screen", () => {
 
   it("is replaced by a later one", () => {
     submitScreen(db, LOCK, screen(), NOW + 5_000);
-    submitScreen(db, LOCK, screen({ width: 1920, height: 1080, hz: 60 }), NOW + 9_000);
-    expect(agentView(db, LOCK, NOW + 10_000).screen).toMatchObject({ width: 1920, height: 1080, hz: 60 });
+    submitScreen(db, LOCK, screen({ width: 1920, height: 1080, hz: 60, scale: 100 }), NOW + 9_000);
+    expect(agentView(db, LOCK, NOW + 10_000).screen).toMatchObject({ width: 1920, height: 1080, hz: 60, scale: 100 });
   });
 
   it("is refused unless the session key signed exactly it", async () => {
@@ -169,8 +169,11 @@ describe("the buyer's screen", () => {
   });
 
   it("is refused when it is no screen", async () => {
-    const bad = { width: 10, height: 1080, hz: 60, signature: "00".repeat(64) };
+    const bad = { width: 10, height: 1080, hz: 60, scale: 100, signature: "00".repeat(64) };
     expect(await refusal(() => submitScreen(db, LOCK, bad, NOW))).toBe(422);
+    // A screen as pages told it before: device pixels, no pixel ratio.
+    const old = { width: 2940, height: 1912, hz: 60 };
+    expect(await refusal(() => submitScreen(db, LOCK, old as never, NOW))).toBe(422);
     expect(await refusal(() => submitScreen(db, LOCK, {} as never, NOW))).toBe(422);
   });
 

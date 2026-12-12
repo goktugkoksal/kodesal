@@ -5,9 +5,9 @@ import { store } from "@/server/store";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/sessions/<lockTxHash>/screen { width, height, hz, signature }
+ * POST /api/sessions/<lockTxHash>/screen { width, height, hz, scale, signature }
  *
- * The size of the buyer's screen in device pixels and its refresh rate,
+ * The size of the buyer's screen in CSS pixels, its refresh rate and its pixel ratio in percent,
  * signed with the session key. Held for the seller's agent, which puts the
  * machine's display in the nearest mode it has before it lets the buyer in.
  */

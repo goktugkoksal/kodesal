@@ -52,7 +52,7 @@ describe("the buyer's PIN", () => {
 });
 
 describe("the buyer's screen", () => {
-  const screen = { width: 2560, height: 1600, hz: 120 };
+  const screen = { width: 1470, height: 956, hz: 120, scale: 200 };
 
   it("verifies against the session key that signed it", () => {
     expect(verifyScreen(key.publicKey, LOCK, screen, signScreen(key.secretKey, LOCK, screen))).toBe(true);
@@ -65,6 +65,7 @@ describe("the buyer's screen", () => {
     expect(verifyScreen(key.publicKey, LOCK, { ...screen, width: 2562 }, signature)).toBe(false);
     expect(verifyScreen(key.publicKey, LOCK, { ...screen, height: 1440 }, signature)).toBe(false);
     expect(verifyScreen(key.publicKey, LOCK, { ...screen, hz: 60 }, signature)).toBe(false);
+    expect(verifyScreen(key.publicKey, LOCK, { ...screen, scale: 100 }, signature)).toBe(false);
   });
 
   it("is refused when it is not a screen a browser can have", () => {
@@ -72,6 +73,9 @@ describe("the buyer's screen", () => {
       { ...screen, width: 100 },
       { ...screen, height: 20_000 },
       { ...screen, hz: 0 },
+      { ...screen, scale: 0 },
+      { ...screen, scale: 1.5 },
+      { width: 2560, height: 1600, hz: 120 },
       { ...screen, width: 1920.5 },
       { width: "1920", height: 1080, hz: 60 } as never,
     ]) {

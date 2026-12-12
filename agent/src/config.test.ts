@@ -101,8 +101,18 @@ describe("the agent's settings", () => {
     const both = { DISPLAY_TASK: "Kodesal Display Mode", DISPLAY_DIR: "C:\\ProgramData\\kodesal-display" };
     expect(agentSettings({ ...browser, BUYER_ACCESS: "browser", ...both })).toMatchObject({
       ok: true,
-      settings: { display: { task: "Kodesal Display Mode", dir: "C:\\ProgramData\\kodesal-display" } },
+      settings: { display: { task: "Kodesal Display Mode", dir: "C:\\ProgramData\\kodesal-display", maxLines: 1200 } },
     });
+    expect(agentSettings({ ...browser, BUYER_ACCESS: "browser", ...both, STREAM_MAX_LINES: "1440" })).toMatchObject({
+      ok: true,
+      settings: { display: { maxLines: 1440 } },
+    });
+    for (const bad of ["0", "480", "1200.5", "many", "9000"]) {
+      expect(agentSettings({ ...browser, BUYER_ACCESS: "browser", ...both, STREAM_MAX_LINES: bad })).toMatchObject({
+        ok: false,
+        problems: [expect.stringMatching(/STREAM_MAX_LINES/)],
+      });
+    }
     expect(agentSettings({ ...browser, BUYER_ACCESS: "browser" })).toMatchObject({ ok: true, settings: { display: undefined } });
     // Moonlight sets the host's mode itself.
     expect(agentSettings({ ...complete, BUYER_ACCESS: "moonlight", ...both })).toMatchObject({

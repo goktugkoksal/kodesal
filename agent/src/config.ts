@@ -1,4 +1,5 @@
 import type { AccessMode } from "./access.js";
+import { DEFAULT_MAX_LINES } from "./display.js";
 import { DEFAULT_TIMING, type Timing } from "./session.js";
 import { STEAM_PAUSE_FILE } from "./steamlogin.js";
 
@@ -23,10 +24,11 @@ export type AgentSettings = {
   /**
    * For "browser": how the display's mode is changed to suit a buyer's
    * screen: the scheduled task that runs display-mode.ps1 in the session of
-   * the account that plays, and the folder requests and answers pass through.
+   * the account that plays, the folder requests and answers pass through,
+   * and the most lines a mode may have (STREAM_MAX_LINES, 1200 unless set).
    * Undefined: the display keeps its mode.
    */
-  display: { task: string; dir: string } | undefined;
+  display: { task: string; dir: string; maxLines: number } | undefined;
   /** For "moonlight": Sunshine's own API. */
   sunshine: { url: string; user: string; password: string };
   /** For "moonlight": the address buyers add in Moonlight to reach this machine. */
@@ -110,9 +112,14 @@ export function agentSettings(env: Env = process.env): SettingsResult {
   if ((displayTask === "") !== (displayDir === "")) {
     problems.push("DISPLAY_TASK and DISPLAY_DIR go together: set both or neither");
   }
+  const linesText = env.STREAM_MAX_LINES?.trim() ?? "";
+  const maxLines = linesText === "" ? DEFAULT_MAX_LINES : Number(linesText);
+  if (!Number.isInteger(maxLines) || maxLines < 600 || maxLines > 4320) {
+    problems.push("STREAM_MAX_LINES is the most lines the display gets for a buyer: a whole number from 600 to 4320 (1200 when unset)");
+  }
   const settings: AgentSettings = {
     backendUrl,
-    display: displayTask !== "" && displayDir !== "" && !moonlight ? { task: displayTask, dir: displayDir } : undefined,
+    display: displayTask !== "" && displayDir !== "" && !moonlight ? { task: displayTask, dir: displayDir, maxLines } : undefined,
     steamOnly: steamOnly ? { userSid, profileDir, pauseFile: env.STEAM_PAUSE?.trim() || STEAM_PAUSE_FILE } : undefined,
     buyerAccess: moonlight ? "moonlight" : "browser",
     moonlightWeb: {

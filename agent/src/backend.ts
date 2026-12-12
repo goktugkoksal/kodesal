@@ -16,7 +16,7 @@ export type AgentView = {
   receipt: SignedReceipt | null;
   pin: { pin: string; signature: string; submittedAt: number } | null;
   /** The buyer's screen as their page measured it, signed with the session key. */
-  screen?: { width: number; height: number; hz: number; signature: string } | null;
+  screen?: { width: number; height: number; hz: number; scale: number; signature: string } | null;
   endSignal: string | null;
   events: AgentEvent[];
   /** The backend's clock, which every time in this view is by. */

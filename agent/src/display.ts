@@ -17,10 +17,16 @@ import type { BuyerAccess } from "./access.js";
 // buyer does, gets the display as it is, in a fixed profile (v0.5.0,
 // backend/src/main.cpp, the player's /start): 720, 1080 or 1440 lines, never
 // more than the display has, in the display's shape, at 60 frames a second.
-// So a display of 1600 lines streams at 1440 and one of 1200 at 1080, scaled
-// on the machine. That is why a mode is chosen by the lines it streams at,
-// why a mode larger than needed for those lines is passed over, and why the
-// refresh rate aimed for is 60, whatever the buyer's screen can do.
+// That is why the refresh rate aimed for is 60, whatever the buyer's screen
+// can do.
+//
+// A screen is told in CSS pixels with its pixel ratio. The display follows
+// the CSS size and shape; the ratio only says how much sharper than that the
+// screen can show. Device pixels alone mislead: a MacBook that draws at
+// 2940x1912 is a 16:10 screen of 1470x956 points, and a 2560x1440 display for
+// it is both the wrong shape and more than the link should carry. So a mode
+// also has a most number of lines (STREAM_MAX_LINES, 1200 unless set), which
+// keeps the bandwidth and the encoder's load sane over long distances.
 //
 // Windows changes a display's mode only for a program in the session that
 // display belongs to, and the agent runs as SYSTEM, outside it. So the change
@@ -53,13 +59,12 @@ export interface DisplaySystem {
   restore(): Promise<void>;
 }
 
-/** The heights an invitation's stream has, and its frame rate. */
-const STREAM_LINES = [1440, 1080, 720];
+/** The frame rate an invitation's stream has. */
 const STREAM_FPS = 60;
-/** The lines a display of this height is streamed at: the tallest the stream has that it fills. */
-const streamedAt = (height: number) => STREAM_LINES.find((lines) => lines <= height) ?? height;
 /** Below this, games and Steam's own pages stop fitting. */
 const MIN_LINES = 600;
+/** The most lines a mode has unless STREAM_MAX_LINES says otherwise. */
+export const DEFAULT_MAX_LINES = 1200;
 /** Two sizes are of one shape when their ratios differ by no more than this. */
 const SAME_SHAPE = 0.005;
 
@@ -88,43 +93,48 @@ export function chooseDisplay(displays: Display[]): { display: Display } | { pro
  * The mode to put `display` in for a buyer's screen, with the reason as the
  * log gives it, or why it keeps the mode it has.
  *
- * Of the sizes the display lists that have at least 600 lines and are no
- * larger than the screen, lying down: one of the screen's shape if there is
- * any, taking the one that streams at the most lines and, of those, the
- * smallest (it is scaled least on its way into the stream); else, of any
- * shape, the one that streams at the most lines and is widest. The refresh
- * rate is the
- * listed one nearest to 60 (to the screen's own, when that is lower), the
- * higher of two equally near.
+ * Of the sizes the display lists, lying down, with 600 to `maxLines` lines:
+ * those whose shape is nearest to the screen's. Among them the buyer's own
+ * size in CSS pixels; else, on a screen that shows more pixels than that, the
+ * largest that covers it and is no sharper than the screen; else the smallest
+ * that covers it; else the largest there is. The refresh rate is the listed
+ * one nearest to 60 (to the screen's own, when that is lower), the higher of
+ * two equally near.
  */
-export function chooseMode(display: Display, screen: Screen): { mode: Mode; why: string } | { keep: string } {
+export function chooseMode(
+  display: Display,
+  screen: Screen,
+  maxLines = DEFAULT_MAX_LINES,
+): { mode: Mode; why: string } | { keep: string } {
+  type Size = { width: number; height: number };
   const aim = { width: Math.max(screen.width, screen.height), height: Math.min(screen.width, screen.height) };
+  const sharper = Math.max(1, screen.scale / 100);
   const shape = aim.width / aim.height;
 
-  const sizes = new Map<string, { width: number; height: number }>();
+  const sizes = new Map<string, Size>();
   for (const { width, height } of display.modes) {
-    if (width >= height && height >= MIN_LINES && width <= aim.width && height <= aim.height) {
-      sizes.set(`${width}x${height}`, { width, height });
-    }
+    if (width >= height && height >= MIN_LINES && height <= maxLines) sizes.set(`${width}x${height}`, { width, height });
   }
-  const fits = [...sizes.values()];
-  const area = (one: { width: number; height: number }) => one.width * one.height;
-  const shaped = fits
-    .filter((one) => Math.abs(one.width / one.height - shape) / shape <= SAME_SHAPE)
-    .sort((a, b) => streamedAt(b.height) - streamedAt(a.height) || area(a) - area(b));
-  const chosen =
-    shaped[0] ??
-    fits.sort((a, b) => streamedAt(b.height) - streamedAt(a.height) || b.width - a.width || area(a) - area(b))[0];
-  if (chosen === undefined) {
-    return { keep: `it lists no mode of at least ${MIN_LINES} lines that fits ${size(aim)}` };
-  }
-  const lines = `streamed at ${streamedAt(chosen.height)} lines`;
+  if (sizes.size === 0) return { keep: `it lists no mode of ${MIN_LINES} to ${maxLines} lines` };
+
+  const off = (one: Size) => Math.abs(one.width / one.height - shape) / shape;
+  const nearest = Math.min(...[...sizes.values()].map(off));
+  const area = (one: Size) => one.width * one.height;
+  const shaped = [...sizes.values()].filter((one) => off(one) <= nearest + SAME_SHAPE).sort((a, b) => area(a) - area(b));
+  const covers = shaped.filter((one) => one.width >= aim.width && one.height >= aim.height);
+  const shown = covers.filter((one) => one.width <= aim.width * sharper && one.height <= aim.height * sharper);
+  const chosen = shown.at(-1) ?? covers[0] ?? shaped.at(-1)!;
+
+  const how =
+    shown.length > 0
+      ? `as sharp as their screen shows within ${maxLines} lines`
+      : covers.length > 0
+        ? "the smallest that covers their screen"
+        : `the largest within ${maxLines} lines`;
   const why =
     chosen.width === aim.width && chosen.height === aim.height
       ? "the buyer's own size"
-      : shaped.length > 0
-        ? `of the buyer's shape, ${lines}`
-        : `none listed has the buyer's shape; the widest that fits, ${lines}`;
+      : `${nearest <= SAME_SHAPE ? "the buyer's shape" : "nearest to the buyer's shape"}, ${how}`;
 
   const wanted = Math.min(screen.hz, STREAM_FPS);
   const rates = display.modes
@@ -152,6 +162,8 @@ export function withDisplayMatch(
     log(line: string): void;
     /** Steam opens on Windows' main display, so the display streamed must be that one. */
     steamOnly?: boolean;
+    /** The most lines a mode may have; 1200 when unset. */
+    maxLines?: number;
   },
 ): BuyerAccess {
   const { log } = options;
@@ -163,7 +175,8 @@ export function withDisplayMatch(
       log(`${id}: the buyer's screen is not known; the display keeps its mode`);
       return;
     }
-    const asked = `the buyer's ${written(screen)} screen`;
+    const ratio = screen.scale === 100 ? "" : `x${screen.scale / 100}, `;
+    const asked = `the buyer's ${size(screen)} screen (${ratio}${screen.hz} Hz)`;
     try {
       const found = chooseDisplay(await system.displays());
       if ("problem" in found) {
@@ -178,7 +191,7 @@ export function withDisplayMatch(
             'make it the main display in Windows\' display settings ("Make this my main display")',
         );
       }
-      const choice = chooseMode(display, screen);
+      const choice = chooseMode(display, screen, options.maxLines);
       if ("keep" in choice) {
         log(`${id}: display ${name} keeps its mode, ${written(display.current)}, for ${asked}: ${choice.keep}`);
         return;

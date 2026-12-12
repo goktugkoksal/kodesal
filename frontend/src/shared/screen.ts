@@ -2,22 +2,24 @@
 // stream then fills the screen instead of being scaled or shown with bars.
 
 /**
- * The screen in device pixels (CSS pixels times the pixel ratio), the longer
- * side first and both sides even, as a display mode is written. Undefined
- * when the browser's numbers are not those of a screen.
+ * The screen in CSS pixels, as the browser tells it (screen.width and
+ * screen.height), the longer side first, with the pixel ratio apart as
+ * `scale`, in percent. Not multiplied out: on a Mac size times ratio is the
+ * size macOS draws at, which is neither the panel's nor what the eye gets.
+ * Undefined when the browser's numbers are not those of a screen.
  */
 export function screenOf(of: {
   width: number;
   height: number;
   devicePixelRatio: number;
-}): { width: number; height: number } | undefined {
-  const side = (css: number) => Math.round(css * of.devicePixelRatio) & ~1;
-  const a = side(of.width);
-  const b = side(of.height);
+}): { width: number; height: number; scale: number } | undefined {
   if (!Number.isFinite(of.width * of.height * of.devicePixelRatio)) return undefined;
+  const a = Math.round(of.width);
+  const b = Math.round(of.height);
   const width = Math.max(a, b);
   const height = Math.min(a, b);
-  return width >= 320 && width <= 8192 && height >= 200 ? { width, height } : undefined;
+  const scale = Math.min(800, Math.max(25, Math.round(of.devicePixelRatio * 100)));
+  return width >= 320 && width <= 8192 && height >= 200 ? { width, height, scale } : undefined;
 }
 
 /** The refresh rates screens are sold with. */

@@ -69,7 +69,9 @@ const SCHEMA = `
     height           INTEGER NOT NULL,
     hz               INTEGER NOT NULL,
     signature        TEXT NOT NULL,
-    submitted_at     INTEGER NOT NULL
+    submitted_at     INTEGER NOT NULL,
+    -- The device pixel ratio in percent; width and height are CSS pixels.
+    scale            INTEGER NOT NULL DEFAULT 100
   );
   -- What happened to a session besides receipts: the agent's signed reports
   -- (kind as the agent names it, "at" by the agent's clock) and the buyer's
@@ -132,4 +134,7 @@ function migrate(db: Db): void {
   for (const [name, type] of LISTING_COLUMNS) {
     if (!present.includes(name)) db.exec(`ALTER TABLE listings ADD COLUMN ${name} ${type}`);
   }
+  // A screen used to be told in device pixels, without its pixel ratio.
+  const screens = (db.pragma("table_info(screens)") as { name: string }[]).map((column) => column.name);
+  if (!screens.includes("scale")) db.exec("ALTER TABLE screens ADD COLUMN scale INTEGER NOT NULL DEFAULT 100");
 }

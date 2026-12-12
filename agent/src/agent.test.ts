@@ -777,7 +777,7 @@ describe("playing in the browser", () => {
     expect(lines).not.toContain("play.example");
   });
   describe("when the display follows the buyer's screen", () => {
-    const size = { width: 2560, height: 1600, hz: 120 };
+    const size = { width: 1470, height: 956, hz: 120, scale: 200 };
     const tell = (of = size, secretKey = key.secretKey) => {
       world.views.get(LOCK)!.screen = { ...of, signature: signScreen(secretKey, LOCK, of) };
     };
