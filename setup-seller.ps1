@@ -3,13 +3,27 @@
     Turns a Windows gaming PC into a seller on PlayMeter.
 
 .DESCRIPTION
-    Run once in an elevated PowerShell, logged in as the Windows account that
-    buyers will play in. Every step first checks whether it is already done and
-    skips it if so, so the script can be run again at any time.
+    Run once in an elevated PowerShell, from your own administrator account.
+    Every step first checks whether it is already done and skips it if so, so
+    the script can be run again at any time.
+
+    Buyers never use your account. The setup makes one account of its own for
+    them, playmeter-play: an ordinary (not administrator) local account with a
+    long random password that the setup generates, hands to Windows for the
+    automatic logon and never prints, logs or keeps anywhere else. Windows logs
+    it in at start, MoonlightWeb streams its desktop, and everything that
+    makes the PC a Steam machine applies to it alone. Your own account is left
+    as it is: no Steam-only shell, no policies, no automatic logon. You look
+    after the PC from it, e.g. over Remote Desktop, which opens a session of
+    its own next to the one buyers are streamed.
+
+    To use the PC yourself: pause the machine under "My machines" on the
+    marketplace, then switch user (Ctrl+Alt+Del, "Switch user") to your own
+    account. Sign out of it again, or restart, when you are done.
 
       1. a check that the NVIDIA graphics driver is installed (it stops here
          when it is not, with where to get it)
-      2. the maintenance account (see -AdminUser)
+      2. the account buyers play in, playmeter-play
       3. Node.js 22 LTS, Git for Windows, Steam, ViGEmBus (the virtual
          gamepad driver) and MoonlightWeb 0.5.0, the streaming server buyers
          reach from a browser (https://github.com/linckosz/moonlight-web,
@@ -20,11 +34,13 @@
       4. this project in C:\kodesal, built
       5. the agent's settings and its own new key (agent\.env.local); a file
          that exists is never changed, since it holds the agent's only key
-      6. the account buyers play in made a Steam machine (see -SteamOnly)
+      6. the account buyers play in made a Steam machine (see -SteamOnly);
+         an account an earlier version made a Steam machine gets its desktop
+         and its tools back
       7. the agent as a background task that starts with Windows, runs as
          SYSTEM without a window and restarts when it fails; and a second
-         task, run in the playing account's own session, through which the
-         agent puts the display in the mode of each buyer's screen
+         task, run in playmeter-play's own session, through which the agent
+         puts the display in the mode of each buyer's screen
       8. Windows settings the stream needs (see the notes on each below)
       9. a check of everything, and the link of the seller page
 
@@ -33,15 +49,19 @@
     MoonlightWeb's own page reachable from this PC only. Each of those can be
     turned off for advanced use, e.g. -SteamOnly:$false.
 
-    The account it is first run in is remembered as the one buyers play in.
-    Run later from another administrator account, it updates the project and
-    the agent and applies the account's settings to that same account.
+    MoonlightWeb captures only the desktop of the Windows session it runs in,
+    so it is started in playmeter-play's session at its logon (its own logon
+    task, moved to that account), and that account is recorded as its owner.
+
+    A PC set up by an earlier version, where buyers played in the account the
+    setup was first run in, is moved over by running this again: the buyers'
+    account becomes playmeter-play, and the earlier one gets its desktop back.
+    A maintenance account an earlier version made (playmeter-ops) is left as
+    it is; it is no longer needed.
 
     Everything it does is written to C:\ProgramData\kodesal\setup.log. No
-    secret is printed or logged: passwords are typed hidden (or come from the
-    installer's own page), and the agent's key is generated on this PC and
-    shown to nobody. The passwords it needs are asked for at the start, before
-    anything is downloaded.
+    secret is printed or logged: playmeter-play's password and the agent's key
+    are generated on this PC and shown to nobody. It asks for no password.
 
 .PARAMETER BackendUrl
     Where the marketplace runs, as this PC reaches it: https://playmeter.io
@@ -59,11 +79,9 @@
     "Internet access" off, and the address is used for as long as it stays off.
 
 .PARAMETER AutoLogon
-    On unless -AutoLogon:$false. For machines nobody sits at (cloud,
-    headless): log the account buyers play in in automatically when Windows
-    starts, so that there is a desktop to stream.
-    Asks for the account's password, hidden. Windows keeps that password in
-    the registry in clear text; use it only on a machine made for this.
+    Always on: Windows logs playmeter-play in when it starts, so that there is
+    a desktop to stream. Windows keeps that account's password for it in its
+    logon settings. -AutoLogon:$false is no longer supported and is ignored.
 
 .PARAMETER TailscaleOnly
     Advanced, off unless given. Let MoonlightWeb's page and ports be reached
@@ -87,24 +105,22 @@
     switched off for that account, and the agent signs every buyer out of
     Steam when their session ends. Buyers are streamed that account's display
     as on any machine; it shows nothing but Steam. Stays on in later runs until
-    -RestoreDesktop. The PC is then looked after from the -AdminUser account.
+    -RestoreDesktop. All of it is playmeter-play's alone.
 
 .PARAMETER RestoreDesktop
-    Undo -SteamOnly: the account gets its desktop back.
+    Undo -SteamOnly: playmeter-play gets its desktop back.
 
 .PARAMETER AdminUser
-    The name of a separate administrator account for looking after the PC,
-    playmeter-ops unless given. It is created when it does not exist; its
-    password is asked for, hidden. -AdminUser '' makes none.
+    No longer used: the PC is looked after from your own account. Accepted so
+    that older command lines still run; an account it made before is left.
 
 .PARAMETER SkipGpuCheck
     Go on without a working NVIDIA driver, e.g. on a PC with another maker's
     graphics card.
 
 .PARAMETER NonInteractive
-    Never ask: used by the installer. Passwords are then taken from the
-    environment variables KODESAL_AUTOLOGON_PASSWORD and KODESAL_ADMIN_PASSWORD,
-    and a step that would need somebody at the keyboard stops with a message.
+    Never ask: used by the installer. A step that would need somebody at the
+    keyboard stops with a message.
 
 .PARAMETER DryRun
     Change nothing: say for every step whether it is done, or what would be done.
@@ -134,7 +150,7 @@ param(
     [switch]$PublicStreams = $true,
     [switch]$SteamOnly = $true,
     [switch]$RestoreDesktop,
-    [string]$AdminUser = 'playmeter-ops',
+    [string]$AdminUser = '',
     [switch]$SkipGpuCheck,
     [switch]$NonInteractive,
     [switch]$DryRun
@@ -165,6 +181,11 @@ $MoonlightWebTask = 'MoonlightWeb'
 $MoonlightWebUrl = 'https://localhost'
 # MoonlightWeb's own capture of this PC, as its host list names it.
 $MoonlightWebHost = 'moonlightweb-native-host'
+# Where MoonlightWeb's installer records the account it streams for (its
+# "owner"): only that account's server applies the installer's first-run
+# file, which switches its "Internet access" on.
+$MoonlightWebOwnerKey = 'HKLM:\SOFTWARE\MoonlightWeb\Setup'
+$MoonlightWebProvisioning = Join-Path $env:ProgramFiles 'MoonlightWeb\provisioning.json'
 
 # Node.js: the newest 22.x, the version the project is built and run with,
 # checked against the SHASUMS256.txt nodejs.org publishes next to it.
@@ -210,6 +231,15 @@ $AgentDir = Join-Path $InstallDir 'agent'
 $OffChainDir = Join-Path $InstallDir 'off-chain'
 $AgentEnv = Join-Path $AgentDir '.env.local'
 
+# The account buyers play in. Made by this script, never anybody's own.
+$PlayUser = 'playmeter-play'
+# Windows takes at most 48 characters here.
+$PlayDescription = 'PlayMeter: the account buyers play in.'
+$UsersSid = 'S-1-5-32-545'
+$RemoteDesktopUsersSid = 'S-1-5-32-555'
+# The account buyers were streamed last, by SID: an earlier version recorded
+# the account it was first run in. One that is not playmeter-play gets its
+# desktop back, and then playmeter-play is recorded here.
 $StreamAccountFile = Join-Path $DataDir 'streamed-account.txt'
 # The display's mode follows each buyer's screen. The agent, as SYSTEM, cannot
 # change it: this task runs the agent's display-mode.ps1 in the session of the
@@ -241,7 +271,7 @@ $script:StepNumber = 0
 $script:Phase = 0
 $PhaseCount = 14
 $script:AutoLogonSecret = $null
-$script:AdminSecret = $null
+$script:Former = $null
 $script:RebootNeeded = $false
 $script:Stream = $null
 $script:Kiosk = $false
@@ -249,15 +279,144 @@ $script:Warnings = New-Object System.Collections.Generic.List[string]
 
 # --- Pure helpers ---------------------------------------------------------------
 
-function Get-UacPolicyValues {
-    # Admin Approval Mode for the built-in Administrator: its programs run
-    # without administrator rights until one asks to elevate, and elevating
-    # asks for the password (ConsentPromptBehaviorAdmin 1).
-    return [ordered]@{
-        EnableLUA                  = 1
-        FilterAdministratorToken   = 1
-        ConsentPromptBehaviorAdmin = 1
+function Get-RandomIndex {
+    # A number below $Below from the system's cryptographic generator, every
+    # one as likely as the others (values past the last whole round are drawn again).
+    param(
+        [Parameter(Mandatory = $true)][int]$Below,
+        [Parameter(Mandatory = $true)][Security.Cryptography.RandomNumberGenerator]$Generator
+    )
+    $bytes = New-Object byte[] 4
+    $limit = [uint32]::MaxValue - ([uint32]::MaxValue % [uint32]$Below)
+    do {
+        $Generator.GetBytes($bytes)
+        $value = [BitConverter]::ToUInt32($bytes, 0)
+    } while ($value -ge $limit)
+    return [int]($value % [uint32]$Below)
+}
+
+function New-PlayPasswordText {
+    # The password of the account buyers play in: $Length characters from the
+    # cryptographic generator, with capitals, small letters, digits and
+    # symbols, as Windows' complexity rule wants. Nobody types it: Windows
+    # logs the account in with it, and nobody else is told it.
+    param([int]$Length = 32)
+    $sets = @('ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!#%+-=?@^_~')
+    $all = -join $sets
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $chars = New-Object System.Collections.Generic.List[char]
+        foreach ($set in $sets) { $chars.Add($set[(Get-RandomIndex -Below $set.Length -Generator $generator)]) }
+        while ($chars.Count -lt $Length) { $chars.Add($all[(Get-RandomIndex -Below $all.Length -Generator $generator)]) }
+        # Shuffled, so that the first four are not always one of each kind in order.
+        for ($i = $chars.Count - 1; $i -gt 0; $i--) {
+            $j = Get-RandomIndex -Below ($i + 1) -Generator $generator
+            $swap = $chars[$i]; $chars[$i] = $chars[$j]; $chars[$j] = $swap
+        }
+        return (-join $chars)
     }
+    finally { $generator.Dispose() }
+}
+
+function New-PlayPassword {
+    # The same, as a SecureString from the start.
+    $secure = New-Object Security.SecureString
+    foreach ($char in (New-PlayPasswordText).ToCharArray()) { $secure.AppendChar($char) }
+    $secure.MakeReadOnly()
+    return $secure
+}
+
+function Get-FormerStreamAccount {
+    # The account an earlier version streamed, as it recorded it, when that
+    # is not the account buyers play in now: it gets its desktop back. Nothing
+    # for a record that is missing, not a person's account, or that account.
+    param(
+        [AllowEmptyString()][string]$RecordedSid,
+        [AllowEmptyString()][string]$PlaySid
+    )
+    $recorded = "$RecordedSid".Trim()
+    if ($recorded -notmatch '^S-1-5-21(-\d+){4}$') { return $null }
+    if ($recorded -eq "$PlaySid".Trim()) { return $null }
+    return $recorded
+}
+
+function Test-ForeignMoonlightWeb {
+    # Whether a running MoonlightWeb.exe is the server of another person's
+    # account: it holds the ports playmeter-play's needs, and streams a
+    # desktop nobody rents. A process of the system's own (the worker
+    # service MoonlightWeb installs) is not one.
+    param(
+        [AllowEmptyString()][string]$OwnerSid,
+        [Parameter(Mandatory = $true)][string]$PlaySid
+    )
+    return ("$OwnerSid" -match '^S-1-5-21-' -and "$OwnerSid" -ne $PlaySid)
+}
+
+function ConvertTo-XmlText {
+    param([AllowEmptyString()][string]$Text)
+    return [Security.SecurityElement]::Escape($Text)
+}
+
+function Get-MoonlightWebTaskXml {
+    # MoonlightWeb's own logon task, as its installer registers it, for
+    # another account: started at that account's logon, in its session,
+    # with its own rights, again when it fails. Only there does it see the
+    # desktop buyers are streamed.
+    param(
+        [Parameter(Mandatory = $true)][string]$Account,
+        [Parameter(Mandatory = $true)][string]$ExePath
+    )
+    $user = ConvertTo-XmlText $Account
+    $exe = ConvertTo-XmlText $ExePath
+    $lines = @(
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+        '  <RegistrationInfo><Author>MoonlightWeb</Author><Description>MoonlightWeb, in the session of the account buyers play in (PlayMeter).</Description></RegistrationInfo>',
+        "  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>$user</UserId></LogonTrigger></Triggers>",
+        "  <Principals><Principal id=`"Author`"><UserId>$user</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>",
+        '  <Settings><RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>',
+        "  <Actions Context=`"Author`"><Exec><Command>`"$exe`"</Command><Arguments>--autostart</Arguments></Exec></Actions>",
+        '</Task>'
+    )
+    return ($lines -join "`r`n") + "`r`n"
+}
+
+function Test-TaskAccount {
+    # Whether a scheduled task's user is the account named, however Windows
+    # wrote it: the name, MACHINE\name or the SID.
+    param(
+        [AllowEmptyString()][string]$TaskUser,
+        [Parameter(Mandatory = $true)][hashtable]$Account
+    )
+    $user = "$TaskUser".Trim()
+    if ($user -eq '') { return $false }
+    foreach ($name in @($Account.User, $Account.Account, $Account.Sid)) {
+        if (-not [string]::IsNullOrWhiteSpace($name) -and $user -ieq $name) { return $true }
+    }
+    return ($user -ieq ".\$($Account.User)")
+}
+
+function Get-MoonlightWebProvisioningJson {
+    # MoonlightWeb's first-run file, as its own installer writes it for a
+    # silent install with /INTERNET=yes: its owner's server switches
+    # "Internet access" on once, and records the agreement it was given. Here
+    # that owner is playmeter-play, whose server has never run.
+    $consent = 'PlayMeter seller setup, public streams (no -PublicPlayUrl), as a silent install with /INTERNET=yes: ' +
+    'MoonlightWeb will make this machine reachable from outside your local network. While the link is on, your ' +
+    'router is asked (UPnP) to open a streaming port during each session, and whoever connects reaches this machine ' +
+    'directly - each side of a peer-to-peer connection sees the other''s public IP address.'
+    return ([ordered]@{ internet_access_authorized = $true; consent_message = $consent } | ConvertTo-Json -Compress)
+}
+
+function Test-ProvisioningWanted {
+    # Whether MoonlightWeb's first-run file still has to be written: Internet
+    # access is wanted, the account's server has not switched it on, and no
+    # file that would is waiting for it.
+    param(
+        [AllowEmptyString()][string]$Pending,
+        [AllowEmptyString()][string]$Settings
+    )
+    if ("$Settings" -match '"internet_access_enabled"\s*:\s*true') { return $false }
+    return ("$Pending" -notmatch '"internet_access_authorized"\s*:\s*true')
 }
 
 function Get-AutoLogonValues {
@@ -367,12 +526,6 @@ function Get-KioskPolicyValues {
         $values += @{ Path = "$explorer\DisallowRun"; Name = "$number"; Value = $program; Type = 'String' }
     }
     return $values
-}
-
-function Test-BuiltInAdministratorSid {
-    param([Parameter(Mandatory = $true)][string]$Sid)
-    # The built-in Administrator of any machine or domain has the relative id 500.
-    return ($Sid -match '^S-1-5-21-\d+-\d+-\d+-500$')
 }
 
 function Get-FirewallRuleSpecs {
@@ -652,26 +805,6 @@ function ConvertTo-PlainText {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
 }
 
-function Read-Secret {
-    # A password, never shown: from the named environment variable when the
-    # installer put it there (it is removed from the environment at once),
-    # else typed hidden. Returns a SecureString.
-    param(
-        [Parameter(Mandatory = $true)][string]$Prompt,
-        [Parameter(Mandatory = $true)][string]$EnvName
-    )
-    $given = [Environment]::GetEnvironmentVariable($EnvName, 'Process')
-    if (-not [string]::IsNullOrEmpty($given)) {
-        [Environment]::SetEnvironmentVariable($EnvName, $null, 'Process')
-        $secure = New-Object Security.SecureString
-        foreach ($char in $given.ToCharArray()) { $secure.AppendChar($char) }
-        $given = $null
-        return $secure
-    }
-    if ($NonInteractive) { throw "$Prompt was not given." }
-    return (Read-Host -Prompt "  $Prompt (hidden)" -AsSecureString)
-}
-
 function Wait-ForUser {
     # Something only a person can do. Without one at the keyboard, stop.
     param([Parameter(Mandatory = $true)][string]$Message)
@@ -695,35 +828,93 @@ function Test-RegValue {
     return ($null -ne $property -and "$($property.Value)" -eq "$Value")
 }
 
-function Get-StreamAccount {
-    # The Windows account buyers play in: the one this script was first run
-    # in, written down so that later runs from another account still mean it.
-    $current = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $sid = $current.User.Value
-    if (Test-Path $StreamAccountFile) {
-        $recorded = ([IO.File]::ReadAllText($StreamAccountFile)).Trim()
-        if ($recorded -match '^S-1-5-21(-\d+){4}$') { $sid = $recorded }
-    }
-    $account = (New-Object Security.Principal.SecurityIdentifier($sid)).Translate([Security.Principal.NTAccount]).Value
-    $parts = $account.Split('\')
-    $profilePath = ''
-    $profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
-    if (Test-Path $profileKey) { $profilePath = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty $profileKey).ProfileImagePath) }
+function Get-PlayAccount {
+    # The account buyers play in, as far as it exists yet: before the setup
+    # has made it (a dry run) it has a name and no SID; before its first
+    # logon, or the setup's making of its profile, no profile.
+    $user = Get-LocalUser -Name $PlayUser -ErrorAction SilentlyContinue
+    $sid = if ($null -ne $user) { $user.SID.Value } else { '' }
     return @{
-        Sid       = $sid
-        Account   = $account
-        Domain    = $parts[0]
-        User      = $parts[$parts.Length - 1]
-        Profile   = $profilePath
-        Hive      = "Registry::HKEY_USERS\$sid"
-        IsCurrent = ($sid -eq $current.User.Value)
+        Sid     = $sid
+        Account = "$env:COMPUTERNAME\$PlayUser"
+        Domain  = $env:COMPUTERNAME
+        User    = $PlayUser
+        Profile = (Get-ProfilePath -Sid $sid)
+        Hive    = ''
+        Exists  = ($null -ne $user)
     }
+}
+
+function Get-ProfilePath {
+    param([AllowEmptyString()][string]$Sid)
+    if ([string]::IsNullOrWhiteSpace($Sid)) { return '' }
+    $profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$Sid"
+    if (-not (Test-Path $profileKey)) { return '' }
+    return [Environment]::ExpandEnvironmentVariables((Get-ItemProperty $profileKey).ProfileImagePath)
+}
+
+function Test-LoggedOn {
+    # An account's registry hive is loaded under its SID while it is logged
+    # on. (The setup loads one under a name of its own, never that.)
+    param([AllowEmptyString()][string]$Sid)
+    if ([string]::IsNullOrWhiteSpace($Sid)) { return $false }
+    return (Test-Path "Registry::HKEY_USERS\$Sid")
+}
+
+function New-AccountProfile {
+    # The account's profile folder and registry hive, made the way its first
+    # logon would make them, so that its settings can be written before it
+    # has ever logged on.
+    param([Parameter(Mandatory = $true)][string]$Sid, [Parameter(Mandatory = $true)][string]$User)
+    if (-not ('PlayMeter.UserEnv' -as [type])) {
+        Add-Type -Namespace PlayMeter -Name UserEnv -MemberDefinition @'
+[DllImport("userenv.dll", CharSet = CharSet.Unicode)]
+public static extern int CreateProfile(string pszUserSid, string pszUserName, System.Text.StringBuilder pszProfilePath, uint cchProfilePath);
+'@
+    }
+    $path = New-Object Text.StringBuilder 260
+    $result = [PlayMeter.UserEnv]::CreateProfile($Sid, $User, $path, 260)
+    # 0x800700B7: it exists already.
+    if ($result -ne 0 -and $result -ne -2147024713) {
+        throw ('The profile of {0} could not be made (0x{1:X8}).' -f $User, $result)
+    }
+}
+
+function Mount-AccountHive {
+    # The registry hive of an account: the one loaded while it is logged on,
+    # else its NTUSER.DAT, loaded by the setup under a name of its own until
+    # Dismount-AccountHive. $null when there is none to read.
+    param([AllowEmptyString()][string]$Sid)
+    if ([string]::IsNullOrWhiteSpace($Sid)) { return $null }
+    if (Test-LoggedOn -Sid $Sid) { return @{ Path = "Registry::HKEY_USERS\$Sid"; Name = $null } }
+    $folder = Get-ProfilePath -Sid $Sid
+    if ($folder -eq '' -or $DryRun) { return $null }
+    $file = Join-Path $folder 'NTUSER.DAT'
+    if (-not (Test-Path $file)) { return $null }
+    $name = "PlayMeter-$Sid"
+    if (-not (Test-Path "Registry::HKEY_USERS\$name")) {
+        if ((Invoke-Tool -Exe 'reg.exe' -Arguments @('load', "HKU\$name", $file)) -ne 0) { return $null }
+    }
+    return @{ Path = "Registry::HKEY_USERS\$name"; Name = $name }
+}
+
+function Dismount-AccountHive {
+    param([hashtable]$Hive)
+    if ($null -eq $Hive -or $null -eq $Hive.Name) { return }
+    # PowerShell lets go of the keys it read only when they are collected.
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        if ((Invoke-Tool -Exe 'reg.exe' -Arguments @('unload', "HKU\$($Hive.Name)")) -eq 0) { return }
+        Start-Sleep -Seconds 1
+    }
+    Add-Warning "The registry of an account stays loaded as HKU\$($Hive.Name) until Windows restarts."
 }
 
 function Find-SteamExe {
     $candidates = @()
-    $steamKey = Join-Path $script:Stream.Hive 'Software\Valve\Steam'
-    if (Test-Path $steamKey) {
+    $steamKey = if ($script:Stream.Hive) { Join-Path $script:Stream.Hive 'Software\Valve\Steam' } else { '' }
+    if ($steamKey -and (Test-Path $steamKey)) {
         $property = (Get-ItemProperty $steamKey).PSObject.Properties['SteamExe']
         if ($null -ne $property) { $candidates += "$($property.Value)".Replace('/', '\') }
     }
@@ -863,35 +1054,6 @@ function Step-Gpu {
     throw $problem
 }
 
-function Request-Secrets {
-    # Every password this run needs, asked for before anything is downloaded,
-    # so that a wrong one stops the setup at once and not after half an hour.
-    # Nothing is asked for what is set up already.
-    if ($DryRun) { return }
-    $stream = $script:Stream
-    if ($AutoLogon -and -not (Test-AutoLogonSet -User $stream.User)) {
-        $secure = Read-Secret -Prompt "Password of $($stream.User), for the automatic logon" -EnvName 'KODESAL_AUTOLOGON_PASSWORD'
-        $secret = ConvertTo-PlainText $secure
-        if ([string]::IsNullOrEmpty($secret)) { throw "No password was given for the automatic logon of $($stream.User)." }
-        $valid = $null
-        try {
-            Add-Type -AssemblyName System.DirectoryServices.AccountManagement
-            $context = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
-            $valid = $context.ValidateCredentials($stream.User, $secret)
-        }
-        catch { $valid = $null }
-        $secret = $null
-        if ($valid -eq $false) { throw "That is not the password of $($stream.User). Nothing was changed; run the setup again with the right one." }
-        if ($null -eq $valid) { Add-Warning 'The password could not be checked on this machine; make sure it is right, or the PC will stop at the logon screen.' }
-        $script:AutoLogonSecret = $secure
-    }
-    if (-not [string]::IsNullOrWhiteSpace($AdminUser) -and $null -eq (Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue)) {
-        $secure = Read-Secret -Prompt "A password for the new maintenance account $AdminUser" -EnvName 'KODESAL_ADMIN_PASSWORD'
-        if ($secure.Length -lt 8) { throw "The password of the maintenance account $AdminUser must have at least 8 characters. Nothing was changed." }
-        $script:AdminSecret = $secure
-    }
-}
-
 function Test-AutoLogonSet {
     param([Parameter(Mandatory = $true)][string]$User)
     if (-not (Test-Path $WinlogonKey)) { return $false }
@@ -954,9 +1116,6 @@ function Step-MoonlightWeb {
     Write-Phase "MoonlightWeb $MoonlightWebVersion"
     Invoke-Step -Name "MoonlightWeb $MoonlightWebVersion" -Done { Test-Path $MoonlightWebExe } `
         -Plan 'download the pinned installer, verify its SHA-256 and install it silently' -Do {
-        if (-not $script:Stream.IsCurrent) {
-            throw "MoonlightWeb streams the account it is installed from. Log in as $($script:Stream.Account) and run this there once."
-        }
         $architecture = $env:PROCESSOR_ARCHITECTURE
         if (-not $MoonlightWebInstallers.ContainsKey($architecture)) {
             throw "MoonlightWeb has no installer for this processor ($architecture)."
@@ -976,16 +1135,73 @@ function Step-MoonlightWeb {
         if (-not (Test-Path $MoonlightWebExe)) { throw "MoonlightWeb is not installed at $MoonlightWebExe." }
     }
 
-    Invoke-Step -Name 'MoonlightWeb is running' -Done { (Test-MoonlightWebAnswers) -or (-not $script:Stream.IsCurrent) } `
-        -Plan 'start it through its own logon task and wait for it to answer on https://localhost' -Do {
-        # Through its task, so that it runs as the logged-in user without
-        # administrator rights, the way it starts at every logon.
+    # Installed from your account, it would stream your desktop. It is moved
+    # to the account buyers play in: that account is recorded as its owner,
+    # its logon task starts it in that account's session, and a server of any
+    # other account is stopped, since only one can hold its ports.
+    $play = $script:Stream
+    Invoke-Step -Name "MoonlightWeb streams for $PlayUser (its recorded owner)" -Done {
+        Test-RegValue -Path $MoonlightWebOwnerKey -Name 'OwnerSid' -Value $play.Sid
+    } -Plan "record $PlayUser as the account MoonlightWeb streams for ($MoonlightWebOwnerKey, OwnerSid)" -Do {
+        Set-RegValue -Path $MoonlightWebOwnerKey -Name 'OwnerSid' -Value $play.Sid -Type 'String'
+    }
+
+    $taskXml = Get-MoonlightWebTaskXml -Account $play.Account -ExePath $MoonlightWebExe
+    Invoke-Step -Name "MoonlightWeb starts at the logon of $PlayUser, in its session" -Done {
+        $task = Get-ScheduledTask -TaskName $MoonlightWebTask -ErrorAction SilentlyContinue
+        if ($null -eq $task) { return $false }
+        $logon = @($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' })
+        return ((Test-TaskAccount -TaskUser "$($task.Principal.UserId)" -Account $play) -and
+            $logon.Count -eq 1 -and (Test-TaskAccount -TaskUser "$($logon[0].UserId)" -Account $play) -and
+            "$($task.Actions[0].Execute)".Trim('"') -eq $MoonlightWebExe)
+    } -Plan "register MoonlightWeb's task '$MoonlightWebTask' for ${PlayUser}: at its logon, in its session, with its own rights (it was for the account that installed it)" -Do {
+        Stop-ScheduledTask -TaskName $MoonlightWebTask -ErrorAction SilentlyContinue
+        [void](Register-ScheduledTask -TaskName $MoonlightWebTask -Xml $taskXml -Force)
+        if (-not (Test-LoggedOn -Sid $play.Sid)) { $script:RebootNeeded = $true }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($PublicPlayUrl)) {
+        # Its server's own settings, in its profile (none before it first ran).
+        $settingsFile = if ($play.Profile -ne '') { Join-Path $play.Profile 'AppData\Roaming\MoonlightWeb\MoonlightWeb\settings.json' } else { '' }
+        Invoke-Step -Name "MoonlightWeb's ""Internet access"" on for $PlayUser" -Done {
+            $pending = if (Test-Path $MoonlightWebProvisioning) { [IO.File]::ReadAllText($MoonlightWebProvisioning) } else { '' }
+            $settings = if ($settingsFile -ne '' -and (Test-Path $settingsFile)) { [IO.File]::ReadAllText($settingsFile) } else { '' }
+            -not (Test-ProvisioningWanted -Pending $pending -Settings $settings)
+        } -Plan 'write MoonlightWeb''s first-run file, which has the server of playmeter-play switch it on when it first starts' -Do {
+            [IO.File]::WriteAllText($MoonlightWebProvisioning, (Get-MoonlightWebProvisioningJson), (New-Object Text.UTF8Encoding($false)))
+            # MoonlightWeb applies the file only when an administrator alone could have written it.
+            [void](Invoke-Tool -Exe 'icacls.exe' -Arguments @($MoonlightWebProvisioning, '/setowner', '*S-1-5-32-544'))
+        }
+    }
+
+    Invoke-Step -Name 'No MoonlightWeb server of another account running' -Done {
+        foreach ($process in @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'MoonlightWeb.exe'" -ErrorAction SilentlyContinue)) {
+            $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+            if (Test-ForeignMoonlightWeb -OwnerSid "$($owner.Sid)" -PlaySid $play.Sid) { return $false }
+        }
+        return $true
+    } -Plan 'stop it: it holds the ports, and streams a desktop nobody rents' -Do {
+        foreach ($process in @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'MoonlightWeb.exe'" -ErrorAction SilentlyContinue)) {
+            $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+            if (Test-ForeignMoonlightWeb -OwnerSid "$($owner.Sid)" -PlaySid $play.Sid) {
+                Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+                Write-Log "      Stopped MoonlightWeb.exe (process $($process.ProcessId)) of $($owner.Sid)."
+            }
+        }
+    }
+
+    Invoke-Step -Name 'MoonlightWeb is running' -Done { (Test-MoonlightWebAnswers) -or -not (Test-LoggedOn -Sid $play.Sid) } `
+        -Plan "start it through its logon task in $PlayUser's session and wait for it to answer on https://localhost" -Do {
         [void](Invoke-Tool -Exe 'schtasks.exe' -Arguments @('/Run', '/TN', $MoonlightWebTask))
         $deadline = (Get-Date).AddSeconds(90)
         while (-not (Test-MoonlightWebAnswers) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
         if (-not (Test-MoonlightWebAnswers)) {
-            Add-Warning "MoonlightWeb does not answer on $MoonlightWebUrl yet. Start it from the Start menu; if its page shows another port, set MOONLIGHTWEB_URL in $AgentEnv."
+            Add-Warning "MoonlightWeb does not answer on $MoonlightWebUrl yet. Restart Windows: it starts when $PlayUser is logged in."
         }
+    }
+    if (-not $DryRun -and -not (Test-LoggedOn -Sid $play.Sid)) {
+        Write-Log "      MoonlightWeb starts when Windows logs $PlayUser in, after the restart."
+        $script:RebootNeeded = $true
     }
 }
 
@@ -1180,50 +1396,28 @@ function Step-DisplayTask {
 function Step-WindowsSettings {
     Write-Phase 'Windows settings and firewall'
     $stream = $script:Stream
-    Write-Log "      Buyers play in this Windows account: $($stream.Account) (MoonlightWeb streams the account it was set up in)."
+    Write-Log "      Buyers play in $($stream.Account). Your own account is not changed."
 
-    # MoonlightWeb holds a buyer's keyboard and mouse back while a window with
-    # administrator rights has the focus. The built-in Administrator runs
-    # everything that way, the desktop included, unless Admin Approval Mode
-    # is on for it.
-    if (Test-BuiltInAdministratorSid -Sid $stream.Sid) {
-        $wanted = Get-UacPolicyValues
-        Invoke-Step -Name 'Built-in Administrator runs without administrator rights until asked' -Done {
-            foreach ($key in $wanted.Keys) {
-                if (-not (Test-RegValue -Path $PolicyKey -Name $key -Value $wanted[$key])) { return $false }
-            }
-            return $true
-        } -Plan 'set EnableLUA=1, FilterAdministratorToken=1, ConsentPromptBehaviorAdmin=1 (a reboot applies it)' -Do {
-            foreach ($key in $wanted.Keys) {
-                Set-ItemProperty -Path $PolicyKey -Name $key -Value $wanted[$key] -Type DWord
-            }
-            $script:RebootNeeded = $true
+    # Always: without it there is no desktop to stream after a restart.
+    # A password made in this run is always handed on: the one Windows has may be an older one's.
+    Invoke-Step -Name "Automatic logon of $($stream.User) at start-up" -Done { (Test-AutoLogonSet -User $stream.User) -and $null -eq $script:AutoLogonSecret } `
+        -Plan 'set Windows to log that account in at start-up, with its random password (shown to nobody)' -Do {
+        $current = Get-ItemProperty -Path $WinlogonKey
+        $before = $current.PSObject.Properties['DefaultUserName']
+        if ($null -ne $before -and "$($before.Value)" -ne '' -and "$($before.Value)" -ne $stream.User) {
+            Write-Log "      Automatic logon was set for '$($before.Value)'; it is replaced by '$($stream.User)'."
         }
-    }
-    else {
-        Write-Log '      That is not the built-in Administrator account; its User Account Control settings are left alone.'
-    }
-
-    if ($AutoLogon) {
-        Invoke-Step -Name "Automatic logon of $($stream.User) at start-up" -Done { Test-AutoLogonSet -User $stream.User } `
-            -Plan 'set Windows to log that account in at start-up, with the password given at the start' -Do {
-            $current = Get-ItemProperty -Path $WinlogonKey
-            $before = $current.PSObject.Properties['DefaultUserName']
-            if ($null -ne $before -and "$($before.Value)" -ne '' -and "$($before.Value)" -ne $stream.User) {
-                Write-Log "      Automatic logon was set for '$($before.Value)'; it is replaced by '$($stream.User)'."
-            }
-            if ($null -eq $script:AutoLogonSecret) { throw 'No password was given for the automatic logon. Automatic logon was not changed.' }
-            $secret = ConvertTo-PlainText $script:AutoLogonSecret
-            $values = Get-AutoLogonValues -Account $stream.User -Domain $stream.Domain -Secret $secret
-            foreach ($key in $values.Keys) {
-                Set-ItemProperty -Path $WinlogonKey -Name $key -Value $values[$key] -Type String
-            }
-            # A count would switch automatic logon off again after that many starts.
-            Remove-ItemProperty -Path $WinlogonKey -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
-            $secret = $null
-            $script:AutoLogonSecret = $null
-            $script:RebootNeeded = $true
+        if ($null -eq $script:AutoLogonSecret) { throw 'The password for the automatic logon was not made. Automatic logon was not changed.' }
+        $secret = ConvertTo-PlainText $script:AutoLogonSecret
+        $values = Get-AutoLogonValues -Account $stream.User -Domain $stream.Domain -Secret $secret
+        foreach ($key in $values.Keys) {
+            Set-ItemProperty -Path $WinlogonKey -Name $key -Value $values[$key] -Type String
         }
+        # A count would switch automatic logon off again after that many starts.
+        Remove-ItemProperty -Path $WinlogonKey -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
+        $secret = $null
+        $script:AutoLogonSecret = $null
+        $script:RebootNeeded = $true
     }
 
     # A "Microsoft Basic Display Adapter" next to a real NVIDIA card can become
@@ -1323,76 +1517,167 @@ function Step-OldNames {
     }
 }
 
-function Step-AdminUser {
-    Write-Phase 'Maintenance account'
-    if ([string]::IsNullOrWhiteSpace($AdminUser)) { return }
-    if ($AdminUser -eq $script:Stream.User) {
-        throw "-AdminUser must be another account than the one buyers play in ($($script:Stream.User))."
+function Step-PlayAccount {
+    Write-Phase 'The account buyers play in'
+    if (-not [string]::IsNullOrWhiteSpace($AdminUser)) {
+        Write-Log "      -AdminUser is no longer used: the PC is looked after from your own account. Nothing is done with '$AdminUser'."
     }
-    Invoke-Step -Name "Separate administrator account '$AdminUser'" -Done {
-        $user = Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue
+    if (-not $AutoLogon) {
+        Add-Warning '-AutoLogon:$false is no longer supported: Windows logs playmeter-play in at start, or there is no desktop to stream.'
+    }
+
+    Invoke-Step -Name "Account '$PlayUser'" -Done { $null -ne (Get-LocalUser -Name $PlayUser -ErrorAction SilentlyContinue) } `
+        -Plan 'create it: a local account without administrator rights, with a random password nobody is told' -Do {
+        $secret = New-PlayPassword
+        [void](New-LocalUser -Name $PlayUser -Password $secret -PasswordNeverExpires -UserMayNotChangePassword `
+                -AccountNeverExpires -Description $PlayDescription)
+        # Kept for the automatic logon below, which is the only place it goes.
+        $script:AutoLogonSecret = $secret
+    }
+    $script:Stream = Get-PlayAccount
+    $play = $script:Stream
+
+    Invoke-Step -Name "$PlayUser is enabled, an ordinary user, no administrator and no Remote Desktop user" -Done {
+        $user = Get-LocalUser -Name $PlayUser -ErrorAction SilentlyContinue
         if ($null -eq $user -or -not $user.Enabled) { return $false }
-        $members = @(Get-LocalGroupMember -SID $AdministratorsSid | ForEach-Object { $_.SID.Value })
-        return ($members -contains $user.SID.Value)
-    } -Plan 'create it if it is missing (its password is taken hidden) and make it an administrator' -Do {
-        $user = Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue
-        if ($null -eq $user) {
-            if ($null -eq $script:AdminSecret) { throw "No password was given for the new maintenance account $AdminUser." }
-            try {
-                [void](New-LocalUser -Name $AdminUser -Password $script:AdminSecret -PasswordNeverExpires `
-                        -Description 'PlayMeter maintenance. Buyers never use it.')
-            }
-            catch {
-                # Only a password-policy refusal is the seller's to fix; anything else is ours.
-                if ($_.Exception -is [Microsoft.PowerShell.Commands.InvalidPasswordException]) {
-                    throw "Windows did not accept that password for $AdminUser ($($_.Exception.Message)) Choose a longer one with upper- and lower-case letters, digits and a symbol, and run the setup again."
-                }
-                throw "Could not create the maintenance account $AdminUser ($($_.Exception.Message))."
-            }
-            $script:AdminSecret = $null
-            Write-Log "      Created the account $AdminUser."
+        $in = { param($group) @(Get-LocalGroupMember -SID $group -ErrorAction SilentlyContinue | ForEach-Object { $_.SID.Value }) -contains $user.SID.Value }
+        return ((& $in $UsersSid) -and -not (& $in $AdministratorsSid) -and -not (& $in $RemoteDesktopUsersSid))
+    } -Plan 'enable it, put it in Users (to log on at the console) and take it out of Administrators and Remote Desktop Users' -Do {
+        $user = Get-LocalUser -Name $PlayUser
+        if (-not $user.Enabled) { Enable-LocalUser -Name $PlayUser }
+        $in = { param($group) @(Get-LocalGroupMember -SID $group -ErrorAction SilentlyContinue | ForEach-Object { $_.SID.Value }) -contains $user.SID.Value }
+        # Get-LocalGroupMember can fail on a group that holds a deleted account's
+        # SID; then the change is made anyway, and "already so" is no error.
+        if (-not (& $in $UsersSid)) {
+            try { Add-LocalGroupMember -SID $UsersSid -Member $PlayUser -ErrorAction Stop }
+            catch [Microsoft.PowerShell.Commands.MemberExistsException] { }
         }
-        elseif (-not $user.Enabled) { Enable-LocalUser -Name $AdminUser }
-        $members = @(Get-LocalGroupMember -SID $AdministratorsSid | ForEach-Object { $_.SID.Value })
-        $user = Get-LocalUser -Name $AdminUser
-        if (-not ($members -contains $user.SID.Value)) { Add-LocalGroupMember -SID $AdministratorsSid -Member $AdminUser }
+        foreach ($group in @($AdministratorsSid, $RemoteDesktopUsersSid)) {
+            if (& $in $group) {
+                try { Remove-LocalGroupMember -SID $group -Member $PlayUser -ErrorAction Stop }
+                catch [Microsoft.PowerShell.Commands.MemberNotFoundException] { }
+            }
+        }
     }
+
+    Invoke-Step -Name "Profile of $PlayUser" -Done { $play.Sid -ne '' -and (Get-ProfilePath -Sid $play.Sid) -ne '' } `
+        -Plan 'make its profile now, as its first logon would, so that its settings can be written before it logs on' -Do {
+        New-AccountProfile -Sid $play.Sid -User $PlayUser
+        $play.Profile = Get-ProfilePath -Sid $play.Sid
+    }
+
+    # The automatic logon needs the password. One made above is at hand; for
+    # an account made before and not logged in automatically yet, a new one
+    # is made, since nobody knows the old one.
+    if (-not $DryRun -and $null -eq $script:AutoLogonSecret -and -not (Test-AutoLogonSet -User $PlayUser)) {
+        $secret = New-PlayPassword
+        Set-LocalUser -Name $PlayUser -Password $secret
+        $script:AutoLogonSecret = $secret
+        Write-Log "      $PlayUser has a new random password, for its automatic logon."
+    }
+
+    # The account an earlier version streamed, which gets its desktop back.
+    $recorded = ''
+    if (Test-Path $StreamAccountFile) { $recorded = ([IO.File]::ReadAllText($StreamAccountFile)).Trim() }
+    $script:Former = Get-FormerStreamAccount -RecordedSid $recorded -PlaySid $play.Sid
+    if ($null -ne $script:Former) {
+        $name = $script:Former
+        try { $name = (New-Object Security.Principal.SecurityIdentifier($script:Former)).Translate([Security.Principal.NTAccount]).Value } catch { }
+        Write-Log "      Buyers played in $name until now. From now on they play in $PlayUser, and $name gets its desktop back."
+    }
+}
+
+function Remove-KioskSettings {
+    # The Steam shell and the Steam-only policies out of an account's hive.
+    # Whether anything was there to take out.
+    param([Parameter(Mandatory = $true)][string]$HivePath)
+    $winlogon = Join-Path $HivePath 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $removed = $false
+    if (Test-SteamShell -Winlogon $winlogon) { Remove-ItemProperty -Path $winlogon -Name 'Shell'; $removed = $true }
+    foreach ($policy in (Get-KioskPolicyValues)) {
+        $key = Join-Path $HivePath $policy.Path
+        if (Test-RegValue -Path $key -Name $policy.Name -Value $policy.Value) { Remove-ItemProperty -Path $key -Name $policy.Name; $removed = $true }
+    }
+    return $removed
+}
+
+function Test-KioskSettingsLeft {
+    param([Parameter(Mandatory = $true)][string]$HivePath)
+    if (Test-SteamShell -Winlogon (Join-Path $HivePath 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon')) { return $true }
+    foreach ($policy in (Get-KioskPolicyValues)) {
+        if (Test-RegValue -Path (Join-Path $HivePath $policy.Path) -Name $policy.Name -Value $policy.Value) { return $true }
+    }
+    return $false
 }
 
 function Step-Kiosk {
     Write-Phase 'Steam only'
     $stream = $script:Stream
-    $winlogon = Join-Path $stream.Hive 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    $command = Get-SteamShellCommand -ScriptPath $SteamShell
+
+    # The account buyers were streamed in before: its desktop and its tools
+    # back, then playmeter-play recorded in its place.
+    $formerDone = $true
+    if ($null -ne $script:Former) {
+        $former = $script:Former
+        $hive = Mount-AccountHive -Sid $former
+        try {
+            Invoke-Step -Name "The earlier buyers' account ($former) has its desktop back" -Done {
+                ($null -ne $hive) -and -not (Test-KioskSettingsLeft -HivePath $hive.Path)
+            } -Plan 'remove the Steam shell and the Steam-only restrictions an earlier version set on it' -Do {
+                if ($null -eq $hive) {
+                    Add-Warning "The registry of $former could not be read, so its Steam-only settings are still there. Log it in once and run this again."
+                    return
+                }
+                if (Remove-KioskSettings -HivePath $hive.Path) { $script:RebootNeeded = $true }
+            }
+            $formerDone = ($null -ne $hive) -and -not (Test-KioskSettingsLeft -HivePath $hive.Path)
+        }
+        finally { Dismount-AccountHive -Hive $hive }
+    }
+    # Recorded once the earlier account is done with, so that a run that
+    # stops before still knows which one to give its desktop back.
+    if (-not $DryRun -and $stream.Sid -ne '' -and $formerDone) {
+        $recorded = if (Test-Path $StreamAccountFile) { ([IO.File]::ReadAllText($StreamAccountFile)).Trim() } else { '' }
+        if ($recorded -ne $stream.Sid) { [IO.File]::WriteAllText($StreamAccountFile, $stream.Sid, (New-Object Text.ASCIIEncoding)) }
+    }
+
+    $hive = Mount-AccountHive -Sid $stream.Sid
+    try {
+        if ($null -ne $hive) { $script:Stream.Hive = $hive.Path }
+        Step-KioskOf -Hive $hive
+    }
+    finally {
+        Dismount-AccountHive -Hive $hive
+        $script:Stream.Hive = if (Test-LoggedOn -Sid $stream.Sid) { "Registry::HKEY_USERS\$($stream.Sid)" } else { '' }
+    }
+}
+
+function Step-KioskOf {
+    # playmeter-play made a Steam machine, or given its desktop back.
+    param([hashtable]$Hive)
+    $stream = $script:Stream
     $policies = Get-KioskPolicyValues
+    $command = Get-SteamShellCommand -ScriptPath $SteamShell
 
     if ($RestoreDesktop) {
         Invoke-Step -Name "Desktop of $($stream.User) restored" -Done {
-            if (-not (Test-Path $stream.Hive)) { return $true }
-            if (Test-SteamShell -Winlogon $winlogon) { return $false }
-            foreach ($policy in $policies) {
-                if (Test-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value) { return $false }
-            }
-            return $true
+            ($null -eq $Hive) -or -not (Test-KioskSettingsLeft -HivePath $Hive.Path)
         } -Plan 'remove the Steam shell and the Steam-only restrictions of that account (applies at its next logon)' -Do {
-            if (Test-SteamShell -Winlogon $winlogon) { Remove-ItemProperty -Path $winlogon -Name 'Shell' }
-            foreach ($policy in $policies) {
-                $key = Join-Path $stream.Hive $policy.Path
-                if (Test-RegValue -Path $key -Name $policy.Name -Value $policy.Value) { Remove-ItemProperty -Path $key -Name $policy.Name }
-            }
-            $script:RebootNeeded = $true
+            if (Remove-KioskSettings -HivePath $Hive.Path) { $script:RebootNeeded = $true }
         }
         return
     }
     if (-not $script:Kiosk) { return }
 
-    if (-not (Test-Path $stream.Hive)) {
-        Add-Warning "The account $($stream.Account) is not logged in, so its Steam-only settings could not be read or set. Log it in and run this again."
+    if ($null -eq $Hive) {
+        if ($DryRun) {
+            Write-Log "      would: give $($stream.User) Steam Big Picture in place of the desktop, and the Steam-only restrictions"
+            return
+        }
+        Add-Warning "The registry of $($stream.User) could not be read, so its Steam-only settings were not set. Run this again."
         return
     }
-    if ([string]::IsNullOrWhiteSpace($AdminUser)) {
-        Add-Warning 'Steam only leaves that account without a desktop. Give -AdminUser to have another account for looking after this PC.'
-    }
+    $winlogon = Join-Path $Hive.Path 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
 
     $steamExe = Find-SteamExe
     if ($null -eq $steamExe) {
@@ -1401,7 +1686,6 @@ function Step-Kiosk {
         return
     }
     $shellScript = Get-SteamShellScript -SteamExe $steamExe -PauseFile $SteamPause
-
     Invoke-Step -Name 'Folder for the Steam pause file' -Done {
         if (-not (Test-Path $SteamPauseDir)) { return $false }
         return (Get-Acl -Path $SteamPauseDir).AreAccessRulesProtected
@@ -1435,16 +1719,17 @@ function Step-Kiosk {
 
     Invoke-Step -Name "No Task Manager, Run dialog, command prompt, PowerShell or registry editor for $($stream.User)" -Done {
         foreach ($policy in $policies) {
-            if (-not (Test-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value)) { return $false }
+            if (-not (Test-RegValue -Path (Join-Path $Hive.Path $policy.Path) -Name $policy.Name -Value $policy.Value)) { return $false }
         }
         return $true
     } -Plan 'set that account''s policies' -Do {
         foreach ($policy in $policies) {
-            Set-RegValue -Path (Join-Path $stream.Hive $policy.Path) -Name $policy.Name -Value $policy.Value -Type $policy.Type
+            Set-RegValue -Path (Join-Path $Hive.Path $policy.Path) -Name $policy.Name -Value $policy.Value -Type $policy.Type
         }
         $script:RebootNeeded = $true
     }
 }
+
 
 function Step-Finish {
     Write-Phase 'Check, and the link of the seller page'
@@ -1459,13 +1744,19 @@ function Step-Finish {
     if ([string]::IsNullOrWhiteSpace($PublicPlayUrl) -and (Test-MoonlightWebAnswers) -and -not (Test-MoonlightWebPublic)) {
         Add-Warning "MoonlightWeb's ""Internet access"" is off, so buyers from outside this PC's network have no address to reach it at. Switch it on in MoonlightWeb's admin page on this PC ($MoonlightWebUrl), or run this again with -PublicPlayUrl."
     }
-    Write-Log '[end] The agent''s own check:'
-    # As the background task has them, so that the check tries the display task too.
-    $agentEnvironment = Get-AgentEnvironment -Stream $script:Stream -Kiosk $script:Kiosk `
-        -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir -SteamPauseFile $SteamPause
-    foreach ($name in $agentEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $agentEnvironment[$name], 'Process') }
-    $code = Invoke-Tool -Exe 'npm.cmd' -Arguments @('run', '--silent', 'start', 'check') -WorkDir $AgentDir -ShowOutput
-    if ($code -ne 0) { Add-Warning 'The agent''s check reports a problem (see the lines marked FAILED above).' }
+    if (Test-LoggedOn -Sid $script:Stream.Sid) {
+        Write-Log '[end] The agent''s own check:'
+        # As the background task has them, so that the check tries the display task too.
+        $agentEnvironment = Get-AgentEnvironment -Stream $script:Stream -Kiosk $script:Kiosk `
+            -DisplayTaskName $DisplayTask -DisplayExchange $DisplayDir -SteamPauseFile $SteamPause
+        foreach ($name in $agentEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $agentEnvironment[$name], 'Process') }
+        $code = Invoke-Tool -Exe 'npm.cmd' -Arguments @('run', '--silent', 'start', 'check') -WorkDir $AgentDir -ShowOutput
+        if ($code -ne 0) { Add-Warning 'The agent''s check reports a problem (see the lines marked FAILED above).' }
+    }
+    else {
+        # MoonlightWeb and the display task run in that account's session, which starts with the restart.
+        Write-Log "[end] The agent's own check is left for after the restart, once $PlayUser is logged in: run ""npm start check"" in $AgentDir then."
+    }
 
     # Stopped while the link is made, so that the task and this command do not
     # both write the agent's state at once.
@@ -1515,20 +1806,17 @@ function Invoke-Setup {
     Write-Log "Setting up this PC as a seller. Project folder: $InstallDir"
     if (-not $elevated) { Write-Log 'Not elevated: some checks may not see everything.' }
 
-    $script:Stream = Get-StreamAccount
-    if (-not $DryRun -and -not (Test-Path $StreamAccountFile)) {
-        [IO.File]::WriteAllText($StreamAccountFile, $script:Stream.Sid, (New-Object Text.ASCIIEncoding))
-    }
-    if (-not $script:Stream.IsCurrent) {
-        Write-Log "This is not the account buyers play in ($($script:Stream.Account)); that account's settings are applied to it from here."
-    }
+    $script:Stream = Get-PlayAccount
     # Steam only stays on once set, until -RestoreDesktop, which wins.
-    $shellKey = Join-Path $script:Stream.Hive 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    $script:Kiosk = (-not $RestoreDesktop) -and ($SteamOnly -or (Test-SteamShell -Winlogon $shellKey))
+    $shellHive = Mount-AccountHive -Sid $script:Stream.Sid
+    try {
+        $wasKiosk = ($null -ne $shellHive) -and (Test-SteamShell -Winlogon (Join-Path $shellHive.Path 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon'))
+    }
+    finally { Dismount-AccountHive -Hive $shellHive }
+    $script:Kiosk = (-not $RestoreDesktop) -and ($SteamOnly -or $wasKiosk)
 
-    Request-Secrets
     Step-Gpu
-    Step-AdminUser
+    Step-PlayAccount
     Step-Prerequisites
     Step-MoonlightWeb
     Step-Repository
@@ -1549,10 +1837,11 @@ function Invoke-Setup {
         Write-Log 'Finished.'
     }
     if ($script:Kiosk) {
-        Write-Log 'Steam only: buyers are streamed the display on the graphics card, which shows nothing but Steam. MOONLIGHTWEB_APP is not needed for that in agent\.env.local.'
+        Write-Log "Steam only: buyers are streamed $PlayUser's display, which shows nothing but Steam."
     }
+    Write-Log "To use this PC yourself: pause the machine under ""My machines"" on the marketplace, then switch user (Ctrl+Alt+Del, ""Switch user"") to your own account. Over Remote Desktop, sign in to your own account: buyers' stream goes on beside it."
     if ($script:RebootNeeded) {
-        Write-Log 'Restart Windows for the account settings to apply. The agent and MoonlightWeb start again by themselves.'
+        Write-Log "Restart Windows: it then logs $PlayUser in, and MoonlightWeb and the agent start by themselves."
     }
 }
 

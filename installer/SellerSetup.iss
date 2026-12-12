@@ -1,9 +1,9 @@
 ; SellerSetup.exe: a wizard around setup-seller.ps1, for a seller who would
-; rather not open PowerShell. It asks for the passwords the script needs on
-; one page, runs the script with the fixed defaults (Steam only, automatic
-; logon, public streams, MoonlightWeb's page on this PC only), shows its
-; progress step by step, and ends by opening the link of the seller page.
-; Everything that changes the PC is done by the script.
+; rather not open PowerShell. It asks for nothing: it runs the script with the
+; fixed defaults (the account playmeter-play for buyers, Steam only for it,
+; automatic logon, public streams, MoonlightWeb's page on this PC only), shows
+; its progress step by step, and ends with the link of the seller page as
+; text and as a QR code. Everything that changes the PC is done by the script.
 ;
 ; Built with Inno Setup 6.4 or later (https://jrsoftware.org/isinfo.php):
 ;   iscc /DAppVersion=1.0.0 /DMarketUrl=https://market.example installer\SellerSetup.iss
@@ -14,7 +14,7 @@
 #ifndef MarketUrl
   #define MarketUrl "https://playmeter.io"
 #endif
-#define OpsAccount "playmeter-ops"
+#define PlayAccount "playmeter-play"
 
 [Setup]
 AppId={{6E0B6C0B-6C5E-4C52-9D0C-7A2B1D5C7F11}
@@ -47,10 +47,10 @@ Source: "..\setup-seller.ps1"; DestDir: "{app}"; Flags: ignoreversion
 SetupAppTitle=PlayMeter seller setup
 SetupWindowTitle=PlayMeter seller setup
 WelcomeLabel1=Rent out this gaming PC on PlayMeter
-WelcomeLabel2=Players rent this PC by the minute and play its Steam games in their browser; you are paid in ADA for every minute.%n%nThe NVIDIA driver must be installed already. Everything else (Node.js, Git, Steam, the ViGEmBus gamepad driver, the MoonlightWeb streaming server and the PlayMeter agent) is downloaded from its publisher, checked and installed.%n%nThe account you are logged in to becomes the players' account: it logs in when Windows starts and shows only Steam. You look after the PC from a separate maintenance account.%n%nIt takes 10 to 20 minutes and can be run again at any time.
+WelcomeLabel2=Players rent this PC by the minute and play its Steam games in their browser; you are paid in ADA for every minute.%n%nThe NVIDIA driver must be installed already. Everything else (Node.js, Git, Steam, the ViGEmBus gamepad driver, the MoonlightWeb streaming server and the PlayMeter agent) is downloaded from its publisher, checked and installed.%n%nPlayers never use your account. The setup makes one for them, {#PlayAccount}, without administrator rights: Windows logs it in at start and it shows only Steam. Your own account stays as it is, and you look after the PC from it.%n%nIt takes 10 to 20 minutes and can be run again at any time.
 FinishedHeadingLabel=This PC is set up
-FinishedLabelNoIcons=One step is left: the seller page has opened in your browser. Connect your Cardano wallet there, set your price and sign. If it did not open, copy the link below into the browser that has your wallet. It works once.
-FinishedLabel=One step is left: the seller page has opened in your browser. Connect your Cardano wallet there, set your price and sign. If it did not open, copy the link below into the browser that has your wallet. It works once.
+FinishedLabelNoIcons=One step is left: open the seller page (link below, works once) where your Cardano wallet is, set your price and sign.%n%nAfter the restart Windows logs {#PlayAccount} in and shows Steam. To use the PC yourself: pause it under "My machines", then switch user (Ctrl+Alt+Del) to your own account.
+FinishedLabel=One step is left: open the seller page (link below, works once) where your Cardano wallet is, set your price and sign.%n%nAfter the restart Windows logs {#PlayAccount} in and shows Steam. To use the PC yourself: pause it under "My machines", then switch user (Ctrl+Alt+Del) to your own account.
 
 [Run]
 Filename: "{sys}\shutdown.exe"; Parameters: "/r /t 5"; Description: "Restart now (needed before the first rental)"; Flags: postinstall nowait skipifsilent runhidden; Check: RestartIsNeeded
@@ -58,7 +58,6 @@ Filename: "{sys}\notepad.exe"; Parameters: """{commonappdata}\kodesal\setup.log"
 
 [Code]
 var
-  PasswordPage: TInputQueryWizardPage;
   LogMemo: TNewMemo;
   LinkEdit: TNewEdit;
   CopyButton: TNewButton;
@@ -69,45 +68,10 @@ var
   ScriptResult: Integer;
   ScriptRan: Boolean;
   LinkOpened: Boolean;
-  NeedOpsPassword: Boolean;
-  NeedLogonPassword: Boolean;
   PhaseCount: Integer;
 
-function SetEnvironmentVariable(lpName, lpValue: String): Boolean;
-  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
-function LogonUser(lpszUsername, lpszDomain, lpszPassword: String; dwLogonType, dwLogonProvider: Integer; var phToken: THandle): Boolean;
-  external 'LogonUserW@advapi32.dll stdcall setuponly';
-function CloseHandle(hObject: THandle): Boolean;
-  external 'CloseHandle@kernel32.dll stdcall setuponly';
-
 const
-  FIELD_OPS_PASSWORD = 0;
-  FIELD_OPS_AGAIN = 1;
-  FIELD_LOGON_PASSWORD = 2;
-  LOGON32_LOGON_NETWORK = 3;
-  ERROR_LOGON_FAILURE = 1326;
   WM_COPY = $0301;
-
-{ The maintenance account exists already: no password is needed for it. }
-function OpsAccountExists: Boolean;
-var
-  Code: Integer;
-begin
-  Result := Exec(ExpandConstant('{sys}\net.exe'), 'user {#OpsAccount}', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
-end;
-
-{ Windows logs an account in by itself already, with its password stored:
-  set by an earlier run for the players' account, which need not be the
-  account this setup runs in now (a later run from the maintenance account). }
-function AutoLogonIsSet: Boolean;
-var
-  Value: String;
-begin
-  Result := False;
-  if not (RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon', 'AutoAdminLogon', Value) and (Value = '1')) then
-    exit;
-  Result := RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon', 'DefaultPassword', Value) and (Value <> '');
-end;
 
 procedure CopyLink(Sender: TObject);
 begin
@@ -118,33 +82,7 @@ begin
 end;
 
 procedure InitializeWizard;
-var
-  User: String;
 begin
-  User := GetUserNameString;
-  NeedOpsPassword := not OpsAccountExists;
-  NeedLogonPassword := not AutoLogonIsSet;
-
-  PasswordPage := CreateInputQueryPage(wpWelcome,
-    'Passwords', 'Two passwords, handed straight to Windows',
-    'Maintenance account: the players'' account shows only Steam, so you look after this PC from a separate administrator account, {#OpsAccount} (sign in to it, e.g. over Remote Desktop). Choose its password: 8+ characters with upper- and lower-case letters and a digit.' + #13#10
-    + 'Automatic logon: Windows logs ' + User + ' in by itself at start, so there is always a screen to stream. It needs the password of ' + User + ', the account you are in now, and keeps it in its own settings; this setup keeps no copy.');
-  PasswordPage.Add('New password for {#OpsAccount}:', True);
-  PasswordPage.Add('The same password again:', True);
-  PasswordPage.Add('Password of ' + User + ':', True);
-  if not NeedOpsPassword then
-  begin
-    PasswordPage.PromptLabels[FIELD_OPS_PASSWORD].Caption := '{#OpsAccount} exists already: no password needed.';
-    PasswordPage.Edits[FIELD_OPS_PASSWORD].Enabled := False;
-    PasswordPage.PromptLabels[FIELD_OPS_AGAIN].Visible := False;
-    PasswordPage.Edits[FIELD_OPS_AGAIN].Visible := False;
-  end;
-  if not NeedLogonPassword then
-  begin
-    PasswordPage.PromptLabels[FIELD_LOGON_PASSWORD].Caption := 'Automatic logon is set already: no password needed.';
-    PasswordPage.Edits[FIELD_LOGON_PASSWORD].Enabled := False;
-  end;
-
   LogMemo := TNewMemo.Create(WizardForm);
   LogMemo.Parent := WizardForm.InstallingPage;
   LogMemo.Left := 0;
@@ -197,74 +135,6 @@ begin
   LinkEdit.Visible := False;
 end;
 
-function ShouldSkipPage(PageID: Integer): Boolean;
-begin
-  Result := (PageID = PasswordPage.ID) and not NeedOpsPassword and not NeedLogonPassword;
-end;
-
-function HasDigit(const Value: String): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to Length(Value) do
-    if (Value[I] >= '0') and (Value[I] <= '9') then
-      Result := True;
-end;
-
-{ False only when Windows says outright that the password is wrong: a logon
-  refused for any other reason is left to the script to find out. }
-function LogonPasswordIsWrong(const Password: String): Boolean;
-var
-  Token: THandle;
-begin
-  Result := False;
-  Token := 0;
-  if LogonUser(GetUserNameString, '.', Password, LOGON32_LOGON_NETWORK, 0, Token) then
-    CloseHandle(Token)
-  else
-    Result := (DLLGetLastError = ERROR_LOGON_FAILURE);
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-var
-  Password: String;
-begin
-  Result := True;
-  if CurPageID <> PasswordPage.ID then
-    exit;
-  if NeedOpsPassword then
-  begin
-    Password := PasswordPage.Values[FIELD_OPS_PASSWORD];
-    if (Length(Password) < 8) or (Uppercase(Password) = Password) or (Lowercase(Password) = Password) or not HasDigit(Password) then
-    begin
-      MsgBox('The password for {#OpsAccount} needs 8 characters or more, with upper- and lower-case letters and a digit.', mbError, MB_OK);
-      Result := False;
-      exit;
-    end;
-    if Password <> PasswordPage.Values[FIELD_OPS_AGAIN] then
-    begin
-      MsgBox('The two passwords for {#OpsAccount} are not the same.', mbError, MB_OK);
-      Result := False;
-      exit;
-    end;
-  end;
-  if NeedLogonPassword then
-  begin
-    Password := PasswordPage.Values[FIELD_LOGON_PASSWORD];
-    if Password = '' then
-    begin
-      MsgBox('For the automatic logon, Windows needs the password of ' + GetUserNameString + ', the account you are logged in to.', mbError, MB_OK);
-      Result := False;
-    end
-    else if LogonPasswordIsWrong(Password) then
-    begin
-      MsgBox('That is not the password of ' + GetUserNameString + '.', mbError, MB_OK);
-      Result := False;
-    end;
-  end;
-end;
-
 { Lines of the script that start a step read "<time>  ==> [3/14] Git for Windows". }
 procedure ShowPhase(const S: String);
 var
@@ -307,13 +177,12 @@ end;
 
 function ScriptParameters: String;
 begin
-  { Everything else is the script's default: Steam only, automatic logon,
-    public streams, MoonlightWeb's page on this PC only, maintenance account
-    {#OpsAccount}. }
+  { Everything else is the script's default: the account {#PlayAccount} for
+    players, Steam only, automatic logon, public streams, MoonlightWeb's page
+    on this PC only. }
   Result := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\setup-seller.ps1') + '"'
     + ' -NonInteractive'
-    + ' -BackendUrl "{#MarketUrl}"'
-    + ' -AdminUser "{#OpsAccount}"';
+    + ' -BackendUrl "{#MarketUrl}"';
 end;
 
 procedure RunScript;
@@ -321,26 +190,16 @@ begin
   FoundLink := '';
   LastLine := '';
   ScriptResult := -1;
-  { Passwords go to the script in its environment, never on its command line. }
-  if NeedOpsPassword then
-    SetEnvironmentVariable('KODESAL_ADMIN_PASSWORD', PasswordPage.Values[FIELD_OPS_PASSWORD]);
-  if NeedLogonPassword then
-    SetEnvironmentVariable('KODESAL_AUTOLOGON_PASSWORD', PasswordPage.Values[FIELD_LOGON_PASSWORD]);
+  WizardForm.StatusLabel.Caption := 'Setting up this PC. This takes 10 to 20 minutes.';
+  WizardForm.ProgressGauge.Min := 0;
+  WizardForm.ProgressGauge.Position := 0;
   try
-    WizardForm.StatusLabel.Caption := 'Setting up this PC. This takes 10 to 20 minutes.';
-    WizardForm.ProgressGauge.Min := 0;
-    WizardForm.ProgressGauge.Position := 0;
-    try
-      { No window of its own: everything it says is shown here. }
-      ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), ScriptParameters, '',
-        SW_HIDE, ewWaitUntilTerminated, ScriptResult, @ScriptSays);
-    except
-      LastLine := GetExceptionMessage;
-      LogMemo.Lines.Add(LastLine);
-    end;
-  finally
-    SetEnvironmentVariable('KODESAL_ADMIN_PASSWORD', '');
-    SetEnvironmentVariable('KODESAL_AUTOLOGON_PASSWORD', '');
+    { No window of its own: everything it says is shown here. }
+    ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), ScriptParameters, '',
+      SW_HIDE, ewWaitUntilTerminated, ScriptResult, @ScriptSays);
+  except
+    LastLine := GetExceptionMessage;
+    LogMemo.Lines.Add(LastLine);
   end;
   if PhaseCount > 0 then
     WizardForm.ProgressGauge.Position := WizardForm.ProgressGauge.Max;
@@ -418,5 +277,6 @@ begin
     OpenLink;
   end
   else
-    WizardForm.FinishedLabel.Caption := 'This PC already has a seller, or the marketplace could not be reached to make the link of the seller page. The agent runs in the background either way; its log is in C:\ProgramData\kodesal.';
+    WizardForm.FinishedLabel.Caption := 'This PC already has a seller, or the marketplace could not be reached to make the link of the seller page. The agent runs in the background either way; its log is in C:\ProgramData\kodesal.' + #13#10#13#10
+      + 'To use the PC yourself: pause it under "My machines", then switch user (Ctrl+Alt+Del) to your own account.';
 end;

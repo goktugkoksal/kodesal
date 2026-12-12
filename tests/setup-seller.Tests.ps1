@@ -7,21 +7,115 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '..\setup-seller.ps1')
 }
 
-Describe 'the built-in Administrator' {
-    It 'is known by the relative id 500, on any machine' {
-        Test-BuiltInAdministratorSid -Sid 'S-1-5-21-1004336348-1177238915-682003330-500' | Should -BeTrue
+Describe 'the account buyers play in' {
+    It 'is playmeter-play, described within the 48 characters Windows takes' {
+        $PlayUser | Should -BeExactly 'playmeter-play'
+        $PlayDescription.Length | Should -BeLessOrEqual 48
     }
-    It 'is not another account, an administrator or not' {
-        Test-BuiltInAdministratorSid -Sid 'S-1-5-21-1004336348-1177238915-682003330-1001' | Should -BeFalse
-        Test-BuiltInAdministratorSid -Sid 'S-1-5-32-544' | Should -BeFalse
-        Test-BuiltInAdministratorSid -Sid 'S-1-5-21-1-2-3-5000' | Should -BeFalse
+    It 'gets a long random password with every kind of character Windows asks for' {
+        $password = New-PlayPasswordText
+        $password.Length | Should -Be 32
+        $password | Should -MatchExactly '[A-Z]'
+        $password | Should -MatchExactly '[a-z]'
+        $password | Should -Match '[0-9]'
+        $password | Should -Match '[^A-Za-z0-9]'
+        # Nothing a command line or the registry could take another way.
+        $password | Should -Not -Match '["''`$\s;&|<>]'
     }
-    It 'gets Admin Approval Mode with a password prompt' {
-        $values = Get-UacPolicyValues
-        $values.EnableLUA | Should -Be 1
-        $values.FilterAdministratorToken | Should -Be 1
-        $values.ConsentPromptBehaviorAdmin | Should -Be 1
-        $values.Count | Should -Be 3
+    It 'gets a different password every time' {
+        $seen = @{}
+        foreach ($i in 1..50) { $seen[(New-PlayPasswordText)] = $true }
+        $seen.Count | Should -Be 50
+    }
+    It 'gets it as a SecureString, never as text, where it is used' {
+        $secure = New-PlayPassword
+        $secure | Should -BeOfType [Security.SecureString]
+        $secure.Length | Should -Be 32
+        $secure.IsReadOnly() | Should -BeTrue
+    }
+    It 'draws every character as likely as the others' {
+        $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+        $counts = @(0, 0, 0)
+        foreach ($i in 1..3000) { $counts[(Get-RandomIndex -Below 3 -Generator $generator)]++ }
+        foreach ($count in $counts) { $count | Should -BeGreaterThan 850 }
+    }
+    It 'is never logged or printed: no line of the script writes its password out' {
+        $lines = Get-Content -Path (Join-Path $PSScriptRoot '..\setup-seller.ps1')
+        $written = @($lines | Where-Object { $_ -match 'Write-(Log|Host|Warning|Output)|Add-Warning|Add-Content' -and $_ -match 'Secret|secret|PlayPassword|DefaultPassword' })
+        $written | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'the account buyers played in before' {
+    BeforeAll {
+        $script:Play = 'S-1-5-21-1004336348-1177238915-682003330-1003'
+    }
+    It 'is the account an earlier version recorded, when that was another one' {
+        Get-FormerStreamAccount -RecordedSid "S-1-5-21-1004336348-1177238915-682003330-500`r`n" -PlaySid $Play |
+            Should -BeExactly 'S-1-5-21-1004336348-1177238915-682003330-500'
+    }
+    It 'is none once playmeter-play is recorded, or when nothing is' {
+        Get-FormerStreamAccount -RecordedSid $Play -PlaySid $Play | Should -BeNullOrEmpty
+        Get-FormerStreamAccount -RecordedSid '' -PlaySid $Play | Should -BeNullOrEmpty
+    }
+    It 'is never one of the system''s own accounts or a group, whatever the file says' {
+        Get-FormerStreamAccount -RecordedSid 'S-1-5-18' -PlaySid $Play | Should -BeNullOrEmpty
+        Get-FormerStreamAccount -RecordedSid 'S-1-5-32-544' -PlaySid $Play | Should -BeNullOrEmpty
+        Get-FormerStreamAccount -RecordedSid 'Administrator' -PlaySid $Play | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'MoonlightWeb in the session of the account buyers play in' {
+    BeforeAll {
+        $script:Play = @{ Sid = 'S-1-5-21-1-2-3-1003'; Account = 'CAFE-PC\playmeter-play'; User = 'playmeter-play' }
+        $script:Xml = [xml](Get-MoonlightWebTaskXml -Account 'CAFE-PC\playmeter-play' -ExePath 'C:\Program Files\MoonlightWeb\MoonlightWeb.exe')
+        $script:Ns = New-Object Xml.XmlNamespaceManager($Xml.NameTable)
+        $Ns.AddNamespace('t', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
+    }
+    It 'starts at that account''s logon, as that account, in its session, with its own rights' {
+        $Xml.SelectSingleNode('//t:Triggers/t:LogonTrigger/t:UserId', $Ns).InnerText | Should -BeExactly 'CAFE-PC\playmeter-play'
+        $Xml.SelectSingleNode('//t:Principal/t:UserId', $Ns).InnerText | Should -BeExactly 'CAFE-PC\playmeter-play'
+        $Xml.SelectSingleNode('//t:Principal/t:LogonType', $Ns).InnerText | Should -BeExactly 'InteractiveToken'
+        $Xml.SelectSingleNode('//t:Principal/t:RunLevel', $Ns).InnerText | Should -BeExactly 'LeastPrivilege'
+    }
+    It 'runs MoonlightWeb as its own logon task does, and again when it fails' {
+        $Xml.SelectSingleNode('//t:Exec/t:Command', $Ns).InnerText | Should -BeExactly '"C:\Program Files\MoonlightWeb\MoonlightWeb.exe"'
+        $Xml.SelectSingleNode('//t:Exec/t:Arguments', $Ns).InnerText | Should -BeExactly '--autostart'
+        $Xml.SelectSingleNode('//t:Settings/t:MultipleInstancesPolicy', $Ns).InnerText | Should -BeExactly 'IgnoreNew'
+        $Xml.SelectSingleNode('//t:Settings/t:RestartOnFailure/t:Count', $Ns).InnerText | Should -Be 3
+        $Xml.SelectSingleNode('//t:Settings/t:ExecutionTimeLimit', $Ns).InnerText | Should -BeExactly 'PT0S'
+    }
+    It 'stays well-formed whatever the names hold' {
+        $odd = [xml](Get-MoonlightWebTaskXml -Account 'R&D-PC\play<er>' -ExePath 'C:\A & B\MoonlightWeb.exe')
+        $odd.Task.Principals.Principal.UserId | Should -BeExactly 'R&D-PC\play<er>'
+    }
+    It 'knows its task''s user however Windows wrote it' {
+        foreach ($written in @('playmeter-play', 'CAFE-PC\playmeter-play', 'cafe-pc\PLAYMETER-PLAY', 'S-1-5-21-1-2-3-1003', '.\playmeter-play')) {
+            Test-TaskAccount -TaskUser $written -Account $Play | Should -BeTrue -Because $written
+        }
+        foreach ($written in @('', 'Administrator', 'CAFE-PC\Administrator', 'S-1-5-21-1-2-3-500', 'SYSTEM')) {
+            Test-TaskAccount -TaskUser $written -Account $Play | Should -BeFalse -Because $written
+        }
+    }
+    It 'stops the server of another person''s account, and nothing of the system''s or of playmeter-play' {
+        Test-ForeignMoonlightWeb -OwnerSid 'S-1-5-21-1-2-3-500' -PlaySid $Play.Sid | Should -BeTrue
+        Test-ForeignMoonlightWeb -OwnerSid $Play.Sid -PlaySid $Play.Sid | Should -BeFalse
+        Test-ForeignMoonlightWeb -OwnerSid 'S-1-5-18' -PlaySid $Play.Sid | Should -BeFalse
+        Test-ForeignMoonlightWeb -OwnerSid '' -PlaySid $Play.Sid | Should -BeFalse
+    }
+    It 'switches "Internet access" on through the first-run file MoonlightWeb''s own installer writes' {
+        $file = Get-MoonlightWebProvisioningJson | ConvertFrom-Json
+        $file.internet_access_authorized | Should -BeTrue
+        $file.consent_message | Should -Match 'reachable from outside your local network'
+        $MoonlightWebProvisioning | Should -BeLike '*\MoonlightWeb\provisioning.json'
+        $MoonlightWebOwnerKey | Should -BeExactly 'HKLM:\SOFTWARE\MoonlightWeb\Setup'
+    }
+    It 'writes that file only while Internet access is still to be switched on' {
+        Test-ProvisioningWanted -Pending '' -Settings '' | Should -BeTrue
+        Test-ProvisioningWanted -Pending '{"internet_access_authorized": false}' -Settings '' | Should -BeTrue
+        Test-ProvisioningWanted -Pending (Get-MoonlightWebProvisioningJson) -Settings '' | Should -BeFalse
+        Test-ProvisioningWanted -Pending '' -Settings '{"internet_access_enabled": true, "http_port": 80}' | Should -BeFalse
+        Test-ProvisioningWanted -Pending '' -Settings '{"internet_access_enabled": false}' | Should -BeTrue
     }
 }
 
@@ -287,7 +381,9 @@ Describe 'what a PC gets without options' {
         [bool]$AutoLogon | Should -BeTrue
         [bool]$PublicStreams | Should -BeTrue
         [bool]$TailscaleOnly | Should -BeFalse
-        $AdminUser | Should -BeExactly 'playmeter-ops'
+        # No maintenance account any more: the PC is looked after from the seller's own.
+        $AdminUser | Should -BeExactly ''
+        $PlayUser | Should -BeExactly 'playmeter-play'
     }
     It 'goes by the new name' {
         $AgentTask | Should -BeExactly 'PlayMeter Agent'

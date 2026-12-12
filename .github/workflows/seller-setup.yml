@@ -99,6 +99,7 @@ jobs:
           if (Test-Path C:\kodesal) { Write-Host '::error::The dry run created C:\kodesal'; exit 1 }
           if (Test-Path C:\ProgramData\kodesal) { Write-Host '::error::The dry run created C:\ProgramData\kodesal'; exit 1 }
           if (Get-LocalUser -Name cafe-admin -ErrorAction SilentlyContinue) { Write-Host '::error::The dry run created an account'; exit 1 }
+          if (Get-LocalUser -Name playmeter-play -ErrorAction SilentlyContinue) { Write-Host '::error::The dry run created the buyers'' account'; exit 1 }
 
       - name: A dry run with no options (what the installer sets up) changes nothing
         shell: powershell
@@ -106,6 +107,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-seller.ps1 -DryRun -NonInteractive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path C:\kodesal) { Write-Host '::error::The dry run created C:\kodesal'; exit 1 }
+          if (Get-LocalUser -Name playmeter-play -ErrorAction SilentlyContinue) { Write-Host '::error::The dry run created the buyers'' account'; exit 1 }
           if (Get-LocalUser -Name playmeter-ops -ErrorAction SilentlyContinue) { Write-Host '::error::The dry run created an account'; exit 1 }
 
       - name: The pinned downloads are still the published files
