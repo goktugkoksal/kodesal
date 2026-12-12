@@ -148,10 +148,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
           </div>
         </div>
         <Hero3D example={example} />
+        <a className="hero-next" href="#how-it-works">
+          How it works <span aria-hidden="true">↓</span>
+        </a>
       </section>
       <div className="hero-line chroma" />
 
-      <section className="band alt" aria-labelledby="how">
+      <section id="how-it-works" className="band alt" aria-labelledby="how">
         <div className="band-title">
           <p className="eyebrow">How it works</p>
           <h2 id="how">Three steps. No account.</h2>
