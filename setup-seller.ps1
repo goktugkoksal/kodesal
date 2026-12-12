@@ -1327,10 +1327,14 @@ function Step-AdminUser {
             if ($null -eq $script:AdminSecret) { throw "No password was given for the new maintenance account $AdminUser." }
             try {
                 [void](New-LocalUser -Name $AdminUser -Password $script:AdminSecret -PasswordNeverExpires `
-                        -Description 'PlayMeter: looks after this PC. Buyers never use it.')
+                        -Description 'PlayMeter maintenance. Buyers never use it.')
             }
             catch {
-                throw "Windows did not accept that password for $AdminUser ($($_.Exception.Message)) Choose a longer one with upper- and lower-case letters, digits and a symbol, and run the setup again."
+                # Only a password-policy refusal is the seller's to fix; anything else is ours.
+                if ($_.Exception -is [Microsoft.PowerShell.Commands.InvalidPasswordException]) {
+                    throw "Windows did not accept that password for $AdminUser ($($_.Exception.Message)) Choose a longer one with upper- and lower-case letters, digits and a symbol, and run the setup again."
+                }
+                throw "Could not create the maintenance account $AdminUser ($($_.Exception.Message))."
             }
             $script:AdminSecret = $null
             Write-Log "      Created the account $AdminUser."
