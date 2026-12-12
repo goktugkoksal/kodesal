@@ -2,6 +2,7 @@
 :root {
   --bg: #07080b;
   --bg-raised: #0b0d12;
+  --band: #0d1017;
   --surface: #0f1219;
   --surface-2: #161a23;
   --frame-inner: #0c0f15;
@@ -1610,7 +1611,7 @@ main:has(> .landing) {
   position: absolute;
   z-index: -1;
   inset: 0 calc(50% - 50vw);
-  background: var(--bg-raised);
+  background: var(--band);
   border-block: 1px solid var(--line);
 }
 

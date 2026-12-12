@@ -152,9 +152,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
       <div className="hero-line chroma" />
 
       <section className="band alt" aria-labelledby="how">
-        <h2 id="how" className="visually-hidden">
-          How it works
-        </h2>
+        <div className="band-title">
+          <p className="eyebrow">How it works</p>
+          <h2 id="how">Three steps. No account.</h2>
+        </div>
         <ol className="how">
           {HOW.map(([icon, title, text]) => (
             <li key={title}>
