@@ -1182,7 +1182,7 @@ function Get-AudioEndpoint {
 
 function Write-RenderEndpoint {
     # The check that the stream has sound to capture: every output device, logged.
-    $lines = Get-RenderEndpointLine -Endpoints (Get-AudioEndpoint)
+    $lines = @(Get-RenderEndpointLine -Endpoints (Get-AudioEndpoint))
     if ($lines.Count -eq 0) { Write-Log '      Sound outputs: none.' }
     foreach ($line in $lines) { Write-Log "      Sound output: $line" }
 }
@@ -1295,8 +1295,8 @@ function Install-SteamSpeaker {
     Add-DriverInstallType
     $reboot = [PlayMeter.DriverInstall]::InstallInf($inf)
     $deadline = (Get-Date).AddSeconds(15)
-    while ((Get-Date) -lt $deadline -and (Get-SteamSpeakersDevice).Count -eq 0) { Start-Sleep -Seconds 1 }
-    if ((Get-SteamSpeakersDevice).Count -eq 0) {
+    while ((Get-Date) -lt $deadline -and @(Get-SteamSpeakersDevice).Count -eq 0) { Start-Sleep -Seconds 1 }
+    if (@(Get-SteamSpeakersDevice).Count -eq 0) {
         Write-Log '      The driver made no device of its own; making it.'
         $reboot = [PlayMeter.DriverInstall]::CreateRootDevice($SteamSpeakers.HardwareId, 'MEDIA', [Guid]$MediaClassGuid, $inf) -or $reboot
     }

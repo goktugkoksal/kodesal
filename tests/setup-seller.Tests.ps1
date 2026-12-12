@@ -563,6 +563,16 @@ Describe 'sound for the stream' {
         $lines = Get-RenderEndpointLine -Endpoints @($Speakers, $Microphone, $Unplugged)
         $lines | Should -Be @('Speakers (Steam Streaming Speakers): OK', 'Speakers (Remote Audio): Unknown')
     }
+    It 'logs a PC with no sound output at all, as a dry run on Windows Server finds it' {
+        Set-StrictMode -Version 2.0
+        Mock Get-AudioEndpoint { }
+        Mock Get-SteamSpeakersDevice { }
+        Mock Write-Log { }
+        { Write-RenderEndpoint } | Should -Not -Throw
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -like '*Sound outputs: none.*' }
+        Test-ActiveRenderEndpoint -Endpoints (Get-AudioEndpoint) | Should -BeFalse
+        @(Get-SteamSpeakersDevice).Count | Should -Be 0
+    }
     It 'has the audio services start with Windows and run' {
         $ready = @(
             [pscustomobject]@{ Name = 'AudioEndpointBuilder'; StartType = 'Automatic'; Status = 'Running' },
