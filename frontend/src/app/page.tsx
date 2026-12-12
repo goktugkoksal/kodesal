@@ -149,8 +149,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
         </div>
         <Hero3D example={example} />
       </section>
+      <div className="hero-line chroma" />
 
-      <section aria-labelledby="how">
+      <section className="band alt" aria-labelledby="how">
         <h2 id="how" className="visually-hidden">
           How it works
         </h2>
@@ -173,12 +174,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
 
       <section className="band" aria-labelledby="live">
         <div className="band-head">
-          <div className="live-title">
-            <h2 id="live">Live now</h2>
-            <span className={online.length > 0 ? "live-count on" : "live-count"}>
-              <span className="dot" aria-hidden="true" />
-              {online.length} online
-            </span>
+          <div>
+            <p className="eyebrow">Marketplace</p>
+            <div className="live-title">
+              <h2 id="live">Live now</h2>
+              <span className={online.length > 0 ? "live-count on" : "live-count"}>
+                <span className="dot" aria-hidden="true" />
+                {online.length} online
+              </span>
+            </div>
           </div>
           <Link className="more-link" href="/marketplace">
             See all machines →
@@ -198,7 +202,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
         </ul>
       </section>
 
-      <section id="billing" className="band duo" aria-labelledby="billing-title">
+      <section id="billing" className="band alt duo" aria-labelledby="billing-title">
         <div>
           <p className="eyebrow violet">Your money stays on-chain</p>
           <h2 id="billing-title">Every minute is a signed receipt.</h2>
@@ -291,8 +295,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
         </div>
       </section>
 
-      <section className="band" aria-labelledby="compare-title">
-        <h2 id="compare-title">Pay for play, not for a month.</h2>
+      <section className="band alt" aria-labelledby="compare-title">
+        <div className="band-title">
+          <p className="eyebrow">Why per minute</p>
+          <h2 id="compare-title">Pay for play, not for a month.</h2>
+        </div>
         <table className="cmp">
           <thead>
             <tr>
@@ -336,7 +343,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
       </section>
 
       <section className="band faq" aria-labelledby="faq-title">
-        <h2 id="faq-title">Questions</h2>
+        <div>
+          <p className="eyebrow">FAQ</p>
+          <h2 id="faq-title">Questions</h2>
+        </div>
         <div className="faq-list">
           {FAQ.map(([question, answer], index) => (
             <details key={question} open={index === 0}>

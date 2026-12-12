@@ -1521,7 +1521,7 @@ legend {
 
 .how {
   list-style: none;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1577,16 +1577,59 @@ legend {
 }
 
 /* A section of the landing page, a long way under the one before it. */
+/* The landing page is bands, one under the other with nothing between them:
+   each has the same room above and below its content, which stays in the
+   page's column while the band's ground runs the width of the window. */
+main:has(> .landing) {
+  padding-block: 0;
+}
+
+.landing .hero {
+  margin-top: 0;
+  padding: 56px 0;
+}
+
+/* The one line of colour on the page besides the footer's. */
+.hero-line {
+  height: 2px;
+  margin: 0 calc(50% - 50vw);
+}
+
 .band {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 28px;
-  margin-top: 112px;
-  scroll-margin-top: 32px;
+  padding: 96px 0;
 }
 
-section:has(> .how) + .band {
-  margin-top: 64px;
+/* Every other band is a shade lighter, between two lines. */
+.band.alt::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(50% - 50vw);
+  background: var(--bg-raised);
+  border-block: 1px solid var(--line);
+}
+
+/* What stands on a lighter band is a shade lighter again. */
+.band.alt .how li,
+.band.alt .cmp {
+  background: var(--surface);
+}
+
+.band.alt .cmp thead > tr > * {
+  background: none;
+}
+
+.band.alt .cmp .us {
+  background: var(--surface-2);
+}
+
+.band.alt .entry:not(.minute, .claim) {
+  background: var(--bg);
 }
 
 .band h2 {
@@ -2973,10 +3016,6 @@ fieldset:disabled .choices label {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .how {
-    margin-top: 40px;
-  }
-
   .how li,
   .steps li,
   .ledger {
@@ -2988,10 +3027,13 @@ fieldset:disabled .choices label {
     gap: 16px;
   }
 
-  .band,
-  section:has(> .how) + .band {
-    margin-top: 64px;
+  .band {
+    padding: 56px 0;
     gap: 20px;
+  }
+
+  .landing .hero {
+    padding: 32px 0 56px;
   }
 
   .live-seller {
