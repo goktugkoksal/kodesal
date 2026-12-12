@@ -11,7 +11,9 @@ const LINKS = [
 
 /** The network the site runs on, and a mark on the seller's pages. */
 export function SiteTags({ network }: { network: string }) {
-  const selling = usePathname().startsWith("/sell");
+  const path = usePathname();
+  // The seller's own pages; a seller's public record (/sellers/…) is not one.
+  const selling = path === "/sell" || path.startsWith("/sell/") || path.startsWith("/machines");
   return (
     <>
       <span className="tag" title="The Cardano network this site uses">
@@ -27,7 +29,7 @@ export function Nav() {
   return (
     <nav className="nav" aria-label="Main">
       {LINKS.map(({ href, label, under }) => {
-        const here = path === href || under.some((prefix) => path.startsWith(prefix));
+        const here = path === href || under.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
         return (
           <Link key={href} href={href} aria-current={here ? "page" : undefined}>
             {label}

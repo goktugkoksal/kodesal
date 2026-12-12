@@ -20,6 +20,12 @@ export type ChainReader = {
    * not say either, so that not knowing is never taken for an answer.
    */
   findSpend(lockTxHash: string, outputIndex: number): Promise<string | undefined>;
+  /**
+   * Every escrow the contract holds right now whose datum can be read, each
+   * with the lock transaction it is an output of. Throws when the chain
+   * cannot be read.
+   */
+  escrows(): Promise<(EscrowOnChain & { lockTxHash: string })[]>;
 };
 
 type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>;
@@ -77,6 +83,22 @@ export function chainReader(options: {
   const contract = escrowReader(options);
   return {
     findSpend: spendReader(options.upstream),
+    async escrows() {
+      const found: (EscrowOnChain & { lockTxHash: string })[] = [];
+      for (const utxo of await contract.getEscrowUtxos()) {
+        try {
+          found.push({
+            lockTxHash: utxo.input.txHash,
+            outputIndex: utxo.input.outputIndex,
+            lovelace: lovelaceOf(utxo),
+            datum: contract.readDatum(utxo),
+          });
+        } catch {
+          // Anyone can send anything to the script's address: not an escrow.
+        }
+      }
+      return found;
+    },
     async findEscrow(lockTxHash) {
       const utxo = await contract.getEscrowUtxo(lockTxHash);
       if (utxo === undefined) return undefined;

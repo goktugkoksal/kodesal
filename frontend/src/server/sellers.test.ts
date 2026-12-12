@@ -56,6 +56,7 @@ const terms = (over: Partial<TermsRequest> = {}, key = SELLER, claimKey = AGENT)
     openFrom: 0,
     openTo: 0,
     name: "",
+    paused: false,
     at: NOW + 1_000,
     ...over,
   };
@@ -87,7 +88,7 @@ const bound = async () => {
 
 describe("an agent's description of its machine", () => {
   it("makes the listing of its key, with what it detected and no seller", async () => {
-    expect(await described()).toEqual({ id: ID, seller: null, token: null });
+    expect(await described()).toEqual({ id: ID, seller: null, token: null, paused: false });
     expect(getListing(db, ID, NOW)).toMatchObject({
       id: ID,
       title: "NVIDIA Tesla T4",
@@ -228,12 +229,14 @@ describe("a heartbeat", () => {
       id: ID,
       seller: null,
       token: null,
+      paused: false,
     });
     await setTerms(db, ID, terms({ token: TOKEN }), NOW + 1_000, checks);
     expect(await heartbeat(db, note("heartbeat", { lovelace: null }, NOW + 2), NOW + 2, checks)).toEqual({
       id: ID,
       seller: address(SELLER),
       token: TOKEN,
+      paused: false,
     });
   });
 });
@@ -361,5 +364,55 @@ describe("a seller's terms", () => {
     const after = JSON.stringify([getListing(db, ID, NOW), listListings(db, {}, NOW)]);
     expect(after).not.toContain(TOKEN);
     expect(after).not.toContain(sha256(TOKEN));
+  });
+});
+
+describe("pausing a machine", () => {
+  const listed = async () => {
+    await describeListing(db, note("describe", machine), NOW, checks);
+    await setTerms(db, ID, terms({ token: TOKEN }), NOW, checks);
+    await heartbeat(db, note("heartbeat", { lovelace: 20_000_000 }, NOW + 2_000), NOW + 2_000, checks);
+  };
+
+  it("is the seller's to do, signed like any change of terms, and shows on the listing", async () => {
+    await listed();
+    expect(getListing(db, ID, NOW + 3_000)).toMatchObject({ paused: false, online: true });
+    await setTerms(db, ID, terms({ paused: true, at: NOW + 4_000 }), NOW + 4_000, checks);
+    expect(getListing(db, ID, NOW + 5_000)).toMatchObject({ paused: true, online: true });
+    await setTerms(db, ID, terms({ paused: false, at: NOW + 6_000 }), NOW + 6_000, checks);
+    expect(getListing(db, ID, NOW + 7_000)?.paused).toBe(false);
+  });
+
+  it("is refused from another wallet, also one that signs as itself", async () => {
+    await listed();
+    const theirs = terms({ paused: true, at: NOW + 4_000, payout: address(STRANGER) }, STRANGER);
+    expect(await refusal(() => setTerms(db, ID, theirs, NOW + 4_000, checks))).toBe(403);
+    // The seller's address with a stranger's signature.
+    const forged = terms({ paused: true, at: NOW + 4_000 }, STRANGER);
+    expect(await refusal(() => setTerms(db, ID, forged, NOW + 4_000, checks))).toBe(403);
+    expect(getListing(db, ID, NOW + 5_000)?.paused).toBe(false);
+  });
+
+  it("is not undone by sending the earlier, unpaused terms again", async () => {
+    await listed();
+    const available = terms({ at: NOW + 3_000 });
+    await setTerms(db, ID, available, NOW + 3_000, checks);
+    await setTerms(db, ID, terms({ paused: true, at: NOW + 4_000 }), NOW + 4_000, checks);
+    expect(await refusal(() => setTerms(db, ID, available, NOW + 5_000, checks))).toBe(409);
+    expect(getListing(db, ID, NOW + 5_000)?.paused).toBe(true);
+  });
+
+  it("is refused when the signature is over the unpaused terms", async () => {
+    await listed();
+    const signed = terms({ at: NOW + 4_000 });
+    expect(await refusal(() => setTerms(db, ID, { ...signed, paused: true }, NOW + 4_000, checks))).toBe(403);
+  });
+
+  it("is told to the agent with its next heartbeat, and the agent stays online", async () => {
+    await listed();
+    await setTerms(db, ID, terms({ paused: true, at: NOW + 4_000 }), NOW + 4_000, checks);
+    const told = await heartbeat(db, note("heartbeat", { lovelace: 20_000_000 }, NOW + 30_000), NOW + 30_000, checks);
+    expect(told.paused).toBe(true);
+    expect(getListing(db, ID, NOW + 31_000)).toMatchObject({ online: true, paused: true });
   });
 });

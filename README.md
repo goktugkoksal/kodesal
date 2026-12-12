@@ -112,6 +112,29 @@ How a listing is kept honest:
 - The agent keeps the seller it was bound to in `agent/.agent-state.json` and serves only escrows that pay that address, whatever the backend says later.
 - The opening hours are shown, and the page does not offer a rental outside them; the agent itself does not enforce them.
 
+### Manage your machines
+
+"My machines" in the wallet menu (`/machines/mine`) lists the machines whose payout address belongs to the connected wallet, each with the card buyers see, its status (Online, In use, Paused, Offline with when it was last seen) and what it earned: every claim with its amount, date and transaction.
+
+- Name, price per hour, longest rental and Paused/Available are changed there. Every change is the same signed message as at onboarding (CIP-30 `signData`), with the time it was signed: the backend takes it only from the wallet the listing is bound to, and only when it is newer than the terms it holds, so an old change cannot be sent again. The agent reads the terms on its next look and needs no restart.
+- A new price applies to new rentals. A session that is running keeps its price: it is in the escrow's datum.
+- A paused machine is not offered and its agent refuses new locks, while it keeps running and sending heartbeats. A lock made for a paused machine goes back to the buyer after its deadline.
+- Hardware and games are what the agent detects and cannot be typed in. The payout address is changed by onboarding the machine again.
+- Opening hours stay on the machine's seller page (`/sell/<id>`).
+
+### Sellers, ratings and what they are worth
+
+Every seller has a public page, `/sellers/<payment key hash>`, linked from their machines' cards: seller since (when their first machine was bound), machines, sessions settled, minutes played, distinct players (buyer key hashes), sessions that ended with the whole lock refunded, the share of the last seven days their machines sent heartbeats (counted in five-minute slots from the first heartbeat on record, shown once there is an hour of it), and the average time from a lock to a running stream. The figures that come from the chain list their transactions.
+
+After a session settles, its page offers a rating: one to five stars and tags (Smooth, Low lag, Laggy, Didn't start, Great games), no free text. A rating is signed with the session's key, or with the buyer's wallet, and is taken once per session, only when the agent's claim for at least one minute is on-chain.
+
+What this holds against, and what it does not:
+
+- **Self-rental.** A seller renting their own machine would add sessions, minutes and ratings to their own name. The pages show "Your machine" instead of "Rent & play" to the seller's wallet, the agent refuses a lock whose buyer is its bound seller (one log line; the lock is refunded after its deadline), and a session whose buyer is the machine's seller is left out of every figure and cannot be rated. A wallet is its payment key, so another address of the same wallet does not get around it.
+- **A second wallet does.** Nothing ties two wallets to one person. A seller can rent from a second wallet, pay the protocol fee on it, and rate themselves. The numbers therefore say "paid for on-chain", not "by strangers": each rating costs a paid session, and the distinct-players count shows how many wallets stand behind the total.
+- **Ratings come only from paid, settled sessions.** A refunded session, one that never started, and one that was never locked cannot be rated, so ratings cannot be had for free, and a buyer who was refunded shows up in the seller's refunds instead.
+- **Not yet built.** Reputation weighted by the ADA behind it, and sellers staking ADA that a bad session can cost them, are on the roadmap. Until then the seller page is a record to read, not a score to trust blindly.
+
 ## Run the Cafe Agent
 
 The agent runs on the machine that is rented out, next to [Sunshine](https://github.com/LizardByte/Sunshine). It needs Node.js 20 or later. For buyers to play in the browser, the machine also runs [MoonlightWeb](https://github.com/linckosz/moonlight-web), installed from its release and paired with Sunshine in its own page; for buyers to use the Moonlight app instead, Sunshine needs a user created in its web UI.
@@ -305,10 +328,13 @@ just test-frontend
 |---|---|
 | `GET /api/listings?gpu=&location=&maxPrice=&game=` | The listings that have a seller, and the available filter values (`maxPrice` in ADA per hour) |
 | `GET /api/listings/<id>` | One listing, with `online` (heartbeat under 90 seconds old), `open`, `inUse` and `lowBalance` (the agent holds under 5 ADA) |
-| `POST /api/listings/<id>/terms` `{payout, pricePerMinute, maxMinutes, openFrom, openTo, name?, at, signature, token?}` | Price, hours and the machine's name (at most 40 characters; empty: the graphics card's name), signed by the wallet of `payout`. With the agent's one-time `token` on a listing that has no seller, binds that address as its seller; afterwards only the bound seller's signature is accepted |
+| `POST /api/listings/<id>/terms` `{payout, pricePerMinute, maxMinutes, openFrom, openTo, name?, paused?, at, signature, token?}` | Price, hours, the machine's name (at most 40 characters; empty: the graphics card's name) and whether it is paused, signed by the wallet of `payout`; 409 unless `at` is newer than the terms held. With the agent's one-time `token` on a listing that has no seller, binds that address as its seller; afterwards only the bound seller's signature is accepted |
 | `POST /api/agent/listing` `{at, detail, signature}` | The agent describes its machine (hardware, games, location, its address), signed with its claim key; creates or updates the listing of that key |
 | `POST /api/agent/heartbeat` `{at, detail, signature}` | The agent's sign of life and balance every 30 seconds, signed with its claim key |
 | `POST /api/sessions` `{lockTxHash, listingId}` | Register the session of a lock transaction; 404 until the lock is in a block |
+| `GET /api/sessions?buyer=<address>` | Every session of that wallet: the registered ones, and the unspent escrows on-chain whose datum names its payment key as buyer (`chainSeen` is false when the chain could not be read) |
+| `GET /api/machines?seller=<address>` | The machines that wallet is the seller of, each with its claims and earnings |
+| `POST /api/sessions/<lockTxHash>/rating` `{stars, tags, signature}` | The buyer's rating of a settled, paid session, signed with the session key or the buyer's wallet (CIP-8); once per session, 403 for the machine's own seller |
 | `GET /api/sessions/<lockTxHash>` | The session and the agent's reports about it; `?settlement=check` also looks up the transaction that spent the escrow; only one found on-chain marks the session settled (`settledBy`), a lookup that fails or comes back empty changes nothing |
 | `POST /api/sessions/<lockTxHash>/receipts` `{minutes, signature}` | A signed receipt from the buyer's browser |
 | `GET /api/sessions/<lockTxHash>/receipts/latest` | The receipt a claim should use |

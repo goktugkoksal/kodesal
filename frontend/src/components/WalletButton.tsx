@@ -1,13 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { useWallet } from "@/client/wallet";
-import { shorten } from "@/shared/units";
+import { networkName } from "@/shared/identity";
+import { explorerAddress, shorten } from "@/shared/units";
+
+/** A balance in ADA to two decimals, with thousands separated. */
+const balance = (lovelace: number) =>
+  (lovelace / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function WalletButton({ network }: { network: string }) {
-  const { installed, address, connecting, error, connect, disconnect } = useWallet();
+  const { installed, address, profile, refresh, connecting, error, connect, disconnect } = useWallet();
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const { handle, lovelace, machines } = profile;
   const menu = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -24,6 +32,12 @@ export function WalletButton({ network }: { network: string }) {
       document.removeEventListener("keydown", close);
     };
   }, [open]);
+
+  // What the menu shows is read again each time it opens.
+  useEffect(() => {
+    if (open) refresh();
+    else setCopied(false);
+  }, [open, refresh]);
 
   // Other parts of the page (the rent panel) can ask for the wallet list.
   useEffect(() => {
@@ -44,8 +58,8 @@ export function WalletButton({ network }: { network: string }) {
           <>
             <span className="dot on" aria-hidden="true" />
             <span className="visually-hidden">Wallet connected: </span>
-            <span className="wide-only">{shorten(address, 9, 4)}</span>
-            <span className="narrow-only">…{address.slice(-4)}</span>
+            <span className="wide-only">{handle ? `$${handle}` : shorten(address, 9, 4)}</span>
+            <span className="narrow-only">{handle ? `$${shorten(handle, 6, 0)}` : `…${address.slice(-4)}`}</span>
           </>
         ) : connecting ? (
           "Connecting"
@@ -59,17 +73,55 @@ export function WalletButton({ network }: { network: string }) {
         <div className="wallet-menu" role="dialog" aria-label="Wallet">
           {address ? (
             <>
-              <p className="wallet-address mono">{address}</p>
-              <button
-                type="button"
-                className="btn wide"
-                onClick={() => {
-                  disconnect();
-                  setOpen(false);
-                }}
-              >
-                Disconnect
-              </button>
+              <p className="wallet-name" title={address}>
+                {handle ? `$${handle}` : shorten(address, 12, 6)}
+              </p>
+              {lovelace !== undefined && (
+                <p className="wallet-balance mono">
+                  {balance(lovelace)} ADA · {networkName(network)}
+                </p>
+              )}
+              <p className="wallet-badges">
+                <span className="tag">Buyer</span>
+                {machines !== undefined && machines > 0 && (
+                  <span className="tag seller">
+                    Seller · {machines} {machines === 1 ? "machine" : "machines"}
+                  </span>
+                )}
+              </p>
+              <nav className="wallet-links" aria-label="Wallet">
+                <Link href="/sessions" onClick={() => setOpen(false)}>
+                  My sessions
+                </Link>
+                {machines !== undefined && machines > 0 && (
+                  <Link href="/machines/mine" onClick={() => setOpen(false)}>
+                    My machines
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(address).then(
+                      () => setCopied(true),
+                      () => undefined,
+                    );
+                  }}
+                >
+                  {copied ? "Address copied" : "Copy address"}
+                </button>
+                <a href={explorerAddress(network, address)} target="_blank" rel="noreferrer">
+                  View on Cardanoscan ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    disconnect();
+                    setOpen(false);
+                  }}
+                >
+                  Disconnect
+                </button>
+              </nav>
             </>
           ) : installed === undefined ? (
             <p>Looking for wallets</p>

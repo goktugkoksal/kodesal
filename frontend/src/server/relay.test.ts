@@ -38,6 +38,7 @@ const datum: EscrowDatum = {
 const chain: ChainReader = {
   findEscrow: async (lockTxHash) =>
     lockTxHash === LOCK ? { outputIndex: 0, lovelace: 12_000_000n, datum } : undefined,
+  escrows: async () => [],
   findSpend: async () => undefined,
 };
 

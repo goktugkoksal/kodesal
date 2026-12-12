@@ -65,7 +65,13 @@ export function fileState(path: string): StateStore {
 }
 
 /** What the marketplace answers to a description or a heartbeat. */
-export type ListingAnswer = { id: string; seller: string | null; token: string | null };
+export type ListingAnswer = {
+  id: string;
+  seller: string | null;
+  token: string | null;
+  /** The seller has paused the machine on the marketplace. */
+  paused?: boolean;
+};
 export type SignedNote = { at: number; detail: string; signature: AgentSignature };
 
 export type PublisherDeps = {
@@ -93,6 +99,7 @@ export class ListingPublisher {
   private state: AgentState;
   private lastAt = 0;
   private warned = false;
+  private isPaused = false;
 
   constructor(private readonly deps: PublisherDeps) {
     this.state = deps.state.load();
@@ -101,6 +108,11 @@ export class ListingPublisher {
   /** The payout address this agent serves; undefined until a seller is bound. */
   seller(): string | undefined {
     return this.state.seller;
+  }
+
+  /** Whether the seller has paused the machine, as of the marketplace's last answer. */
+  paused(): boolean {
+    return this.isPaused;
   }
 
   listingId(): string | undefined {
@@ -150,6 +162,15 @@ export class ListingPublisher {
 
   private take(answer: ListingAnswer): void {
     const { seller, onboardToken } = this.state;
+    const paused = answer.paused === true;
+    if (paused !== this.isPaused) {
+      this.isPaused = paused;
+      this.deps.log(
+        paused
+          ? "Paused by the seller: the agent keeps running and takes no new rental until the machine is made available again."
+          : "Available again: the seller ended the pause.",
+      );
+    }
     if (this.state.listingId !== answer.id) this.keep({ ...this.state, listingId: answer.id });
     if (seller !== undefined) {
       if (answer.seller !== seller && !this.warned) {

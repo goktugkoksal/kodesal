@@ -60,8 +60,11 @@ export function timeOfDay(minute: number): string {
 }
 
 /** What a listing's status line says: why it cannot be rented, or that it can. */
-export function presence(listing: { online: boolean; open: boolean; inUse: boolean }): string {
-  return !listing.online ? "Offline" : listing.inUse ? "In use" : !listing.open ? "Closed now" : "Online";
+export function presence(listing: { online: boolean; open: boolean; inUse: boolean; paused?: boolean }): string {
+  if (!listing.online) return "Offline";
+  if (listing.inUse) return "In use";
+  if (listing.paused) return "Paused";
+  return listing.open ? "Online" : "Closed now";
 }
 
 export function clock(ms: number): string {

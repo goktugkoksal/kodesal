@@ -95,7 +95,7 @@ class Backend implements ReceiptApi {
   }
 
   answer(): SessionAnswer {
-    return { session: { ...this.session }, events: [], pinSubmittedAt: null, now: this.sim.time };
+    return { session: { ...this.session }, events: [], pinSubmittedAt: null, rating: null, rateable: false, now: this.sim.time };
   }
 
   async fetchSession(): Promise<SessionAnswer> {

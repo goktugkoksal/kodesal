@@ -1,4 +1,4 @@
-import type { EscrowDatum } from "kodesal-off-chain";
+import { sameWallet, type EscrowDatum } from "kodesal-off-chain";
 
 // The checks an agent makes before it serves a session. No validator runs
 // when an escrow is locked, so nothing on-chain says its datum is sane: a
@@ -24,6 +24,8 @@ export type ListingTerms = {
   /** Lovelace. */
   pricePerMinute: number;
   maxMinutes: number;
+  /** The seller has paused the machine: it takes no new rental. */
+  paused?: boolean;
 };
 
 /** Time the agent wants between the last minute of a session and the deadline. */
@@ -56,6 +58,13 @@ export function checkEscrow(
     return `listing "${listing.id}" does not belong to this agent's seller`;
   }
   if (datum.seller !== own.seller) return "it does not pay this seller's address";
+  // A seller renting their own machine pays only the protocol fee for a
+  // session on their record, so it is not served. Told by the payment key:
+  // another address of the same wallet is the same buyer.
+  if (sameWallet(datum.buyer, own.seller)) {
+    return "its buyer is this machine's own seller (self-rental); the lock can be refunded after its deadline";
+  }
+  if (listing.paused === true) return "the seller has paused this machine";
   if (datum.pricePerMinute !== BigInt(listing.pricePerMinute)) {
     return "its price per minute is not the listing's price";
   }

@@ -10,11 +10,13 @@ import {
   type AgentReport,
   type AgentReportKind,
   type AgentSignature,
+  type Rating,
 } from "kodesal-off-chain";
 
 import type { Db } from "./db";
 import { ApiError } from "./errors";
 import { getListing } from "./listings";
+import { isSelfRental, ratingOf, recordOf } from "./reputation";
 import {
   closeSession,
   END_SIGNAL,
@@ -56,6 +58,13 @@ export type SessionAnswer = {
   events: AgentEvent[];
   /** When the buyer last sent a PIN, if they did. */
   pinSubmittedAt: number | null;
+  /** What the buyer said about the session, once they rated it. */
+  rating: Rating | null;
+  /**
+   * The session can be rated now: it has settled with the seller paid, its
+   * buyer is not the machine's seller, and it has no rating yet.
+   */
+  rateable: boolean;
   now: number;
 };
 
@@ -101,10 +110,20 @@ function latestPin(db: Db, lockTxHash: string) {
 export function sessionAnswer(db: Db, lockTxHash: string, now: number): SessionAnswer | undefined {
   const session = getSession(db, lockTxHash);
   if (session === undefined) return undefined;
+  const rating = ratingOf(db, lockTxHash);
+  const record = recordOf(db, lockTxHash);
   return {
     session,
     events: agentEvents(db, lockTxHash),
     pinSubmittedAt: latestPin(db, lockTxHash)?.submittedAt ?? null,
+    rating: rating ?? null,
+    rateable:
+      rating === undefined &&
+      record !== undefined &&
+      record.claimed &&
+      record.settledBy !== null &&
+      record.minutes > 0 &&
+      !isSelfRental(record),
     now,
   };
 }

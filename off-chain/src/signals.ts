@@ -11,6 +11,7 @@ import { blake2b } from "@noble/hashes/blake2b";
 //               the game they picked, the request for the invite to play in
 //               the browser and the end of the session with the session key,
 //               the same key that signs receipts;
+//               and, once it has settled, their rating of it;
 //   the agent   signs what it reports about a session with its claim key,
 //               the key the escrow datum names (CIP-8 message signing).
 //
@@ -319,8 +320,10 @@ export type SellerTerms = {
   openTo: number;
   /** What the seller calls the machine; empty: the name of its graphics card. */
   name: string;
-  /** When they were signed: POSIX milliseconds. */
+  /** When they were signed: POSIX milliseconds. A listing takes only terms newer than its last. */
   at: number;
+  /** The seller has taken the machine off the market for now; its agent keeps running. */
+  paused: boolean;
 };
 
 /** The text a seller's wallet signs. */
@@ -335,6 +338,7 @@ export function sellerTermsMessage(terms: SellerTerms): string {
     terms.openTo,
     terms.at,
     terms.name,
+    terms.paused,
   ])}`;
 }
 
@@ -351,6 +355,74 @@ export async function verifySellerTerms(terms: SellerTerms, signature: AgentSign
   try {
     const owner = deserializeAddress(terms.payout).pubKeyHash;
     return owner !== "" && (await signerOf(sellerTermsMessage(terms), signature)) === owner;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What a buyer can say about a settled session: one to five stars and any of
+ * these tags. There is no free text.
+ */
+export const RATING_TAGS = ["smooth", "low-lag", "laggy", "didnt-start", "great-games"] as const;
+export type RatingTag = (typeof RATING_TAGS)[number];
+export type Rating = { stars: number; tags: RatingTag[] };
+
+/** Whether `rating` is one: whole stars from 1 to 5, and known tags, each once. */
+export function isRating(rating: unknown): rating is Rating {
+  if (typeof rating !== "object" || rating === null) return false;
+  const { stars, tags } = rating as Partial<Rating>;
+  return (
+    typeof stars === "number" &&
+    Number.isInteger(stars) &&
+    stars >= 1 &&
+    stars <= 5 &&
+    Array.isArray(tags) &&
+    tags.every((tag) => (RATING_TAGS as readonly string[]).includes(tag)) &&
+    new Set(tags).size === tags.length
+  );
+}
+
+/** The text signed for a rating: the tags in the order of RATING_TAGS, whatever order they were picked in. */
+export function ratingMessage(lockTxHash: string, rating: Rating): string {
+  if (!isRating(rating)) throw new Error("A rating is { stars: 1 to 5, tags }");
+  const tags = RATING_TAGS.filter((tag) => rating.tags.includes(tag));
+  return `cafe/rating/${lock(lockTxHash)}/${rating.stars}/${tags.join(",")}`;
+}
+
+/** Sign the rating of a session with its session key. Returns the 64-byte signature in hex. */
+export function signRating(secretKey: string, lockTxHash: string, rating: Rating): string {
+  return bytesToHex(ed25519.sign(text(ratingMessage(lockTxHash, rating)), hexToBytes(secretKey)));
+}
+
+/** Whether the session key signed this rating of this session. */
+export function verifyRating(publicKey: string, lockTxHash: string, rating: Rating, signature: string): boolean {
+  return verify(publicKey, () => text(ratingMessage(lockTxHash, rating)), signature);
+}
+
+/**
+ * Sign the rating with the buyer's wallet instead: for a buyer whose browser
+ * no longer holds the session key. `address` is the wallet's own.
+ */
+export function signRatingWithWallet(
+  wallet: { signData(payload: string, address?: string): Promise<AgentSignature> },
+  address: string,
+  lockTxHash: string,
+  rating: Rating,
+): Promise<AgentSignature> {
+  return wallet.signData(ratingMessage(lockTxHash, rating), address);
+}
+
+/** Whether the payment key of `buyer`, the address the escrow names, signed this rating. */
+export async function verifyRatingByWallet(
+  buyer: string,
+  lockTxHash: string,
+  rating: Rating,
+  signature: AgentSignature,
+): Promise<boolean> {
+  try {
+    const owner = deserializeAddress(buyer).pubKeyHash;
+    return owner !== "" && (await signerOf(ratingMessage(lockTxHash, rating), signature)) === owner;
   } catch {
     return false;
   }

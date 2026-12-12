@@ -4,6 +4,7 @@ import { FilterBar } from "@/components/FilterBar";
 import { Machine, SellerCard } from "@/components/Machine";
 import { StateCard } from "@/components/ui";
 import { filterOptions, listListings } from "@/server/listings";
+import { sellerSummaries } from "@/server/reputation";
 import { store } from "@/server/store";
 import { filtersFrom, onlineOnly } from "@/shared/filters";
 import { cheapestPerMinute } from "@/shared/money";
@@ -36,6 +37,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
   const cheapest = cheapestPerMinute(online);
   const matching = listListings(db, filtersFrom(params), now);
   const listings = onlineOnly(params) ? matching.filter((listing) => presence(listing) === "Online") : matching;
+  const sellers = sellerSummaries(db, listings);
   const filtered = params.size > 0;
 
   return (
@@ -112,7 +114,12 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
         ) : (
           <ul className="machines">
             {listings.map((listing) => (
-              <Machine key={listing.id} listing={listing} now={now} />
+              <Machine
+                key={listing.id}
+                listing={listing}
+                now={now}
+                seller={listing.sellerKey === null ? undefined : sellers.get(listing.sellerKey)}
+              />
             ))}
             <li className="cta">
               <SellerCard />

@@ -71,6 +71,8 @@ class World {
   /** Set to have buyers play in the browser instead of pairing Moonlight. */
   browser: FakeAccess | undefined;
   log: string[] = [];
+  /** The listing's terms as the marketplace gives them right now. */
+  terms: ListingTerms = listing;
 
   /** The buyer's browser registered the session. */
   open(lockTxHash = LOCK) {
@@ -104,7 +106,7 @@ class World {
 
   deps(): AgentDeps {
     const backend: Backend = {
-      listing: async (id) => (id === listing.id ? listing : undefined),
+      listing: async (id) => (id === this.terms.id ? this.terms : undefined),
       register: async (lockTxHash) => {
         if (this.registration === "registered") this.open(lockTxHash);
         return this.registration;
@@ -239,6 +241,51 @@ describe("a new escrow", () => {
     await agent.tick();
     expect(world.reports).toEqual([]);
     expect(world.log.join("\n")).toMatch(/another listing/);
+  });
+
+  it("is refused when its buyer is the agent's own seller: one line in the log, nobody let in, nothing claimed", async () => {
+    world.open();
+    world.escrows = [escrow(LOCK, {}, { buyer: SELLER })];
+    await agent.tick();
+    world.receipt(3);
+    await agent.tick();
+    await agent.tick();
+    expect(world.kinds()).toEqual(["refused"]);
+    expect(world.reports[0]!.detail).toMatch(/self-rental/);
+    expect(world.log.filter((line) => /self-rental/.test(line))).toHaveLength(1);
+    expect(world.log.join("\n")).toMatch(/refunded after its deadline/);
+    expect(world.sunshineLog).toEqual([]);
+    expect(world.claims).toEqual([]);
+  });
+
+  it("is refused while the seller has paused the machine, from the next look on and without a restart", async () => {
+    world.terms = { ...listing, paused: true };
+    world.open();
+    await agent.tick();
+    expect(world.kinds()).toEqual(["refused"]);
+    expect(world.reports[0]!.detail).toMatch(/paused/);
+    // Made available again: the next lock is taken on the same running agent.
+    world.terms = { ...listing, paused: false };
+    world.escrows = [escrow(LOCK), escrow(LOCK_2)];
+    world.open(LOCK_2);
+    await agent.tick();
+    expect(world.kinds(LOCK_2)).toEqual(["accepted"]);
+  });
+
+  it("takes a new price from its next look at the marketplace, and keeps serving a session it accepted at the old one", async () => {
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+    world.terms = { ...listing, pricePerMinute: 900_000, paused: true };
+    world.receipt(1);
+    await agent.tick();
+    expect(world.kinds()).toEqual(["accepted"]);
+    // A lock still made at the old price is no longer taken.
+    world.escrows = [escrow(LOCK), escrow(LOCK_2)];
+    world.open(LOCK_2);
+    world.terms = { ...listing, pricePerMinute: 900_000 };
+    await agent.tick();
+    expect(world.reports.at(-1)).toMatchObject({ lockTxHash: LOCK_2, kind: "refused" });
+    expect(world.kinds()).not.toContain("ended");
   });
 });
 

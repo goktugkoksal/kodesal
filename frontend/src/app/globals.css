@@ -3385,3 +3385,416 @@ fieldset:disabled .choices label {
     display: none;
   }
 }
+
+/* --- Wallet menu as a profile -------------------------------------------- */
+
+.wallet-name {
+  font: 700 22px/1.1 var(--display);
+  letter-spacing: 0.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.wallet-balance {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.wallet-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.wallet-links {
+  display: grid;
+  margin: 14px -16px -16px;
+  border-top: 1px solid var(--line);
+}
+
+.wallet-links > * {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font: 500 15px/1.2 var(--body);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.wallet-links > *:last-child {
+  border-bottom: 0;
+  color: var(--text-muted);
+}
+
+.wallet-links > *:hover {
+  background: var(--surface-2);
+  color: var(--primary);
+}
+
+/* --- Whose machine, and whose it is rented from --------------------------- */
+
+.own-machine {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.seller-line {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.seller-line a {
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.seller-line a:hover {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+/* --- My sessions: the wallet's sessions from other browsers --------------- */
+
+.linkish {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--primary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.session-list .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 24px;
+  min-height: 72px;
+  padding: 14px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+.session-list .elsewhere > a,
+.session-list .elsewhere > .row {
+  border-bottom: 0;
+}
+
+.session-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 12px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top-style: dashed;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.session-more > p:not(.problem) {
+  flex: 1 1 320px;
+}
+
+.session-more .problem {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.session-list.compact a {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 52px;
+  padding: 10px 16px;
+}
+
+.session-list.compact .name {
+  font-size: 18px;
+}
+
+.connect-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-top: 16px;
+  padding: 16px 20px;
+  border: 1px dashed var(--line-strong);
+  color: var(--text-muted);
+}
+
+/* --- My machines ----------------------------------------------------------- */
+
+.manage {
+  display: grid;
+  gap: 20px;
+  margin-top: 40px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.manage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 20px;
+}
+
+.manage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.manage h3 {
+  font: 700 22px/1.15 var(--display);
+}
+
+.machines.preview {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 10px;
+}
+
+.readonly {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-faint);
+}
+
+.readonly::before {
+  content: "Read-only · ";
+  font: 600 11px/1 var(--display);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--line-strong);
+}
+
+.switch label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  font: 700 15px/1 var(--display);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.switch label.chosen {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.switch label:last-child.chosen {
+  background: var(--orange);
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.switch label:has(:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.howto {
+  margin: 10px 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.earned {
+  font-size: 22px;
+  color: var(--positive);
+}
+
+.table-wrap {
+  margin-top: 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.txs {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.txs th,
+.txs td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.txs thead th {
+  font: 600 11px/1.3 var(--display);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.txs tbody tr:last-child > *,
+.txs tfoot tr > * {
+  border-bottom: 0;
+}
+
+.txs tfoot tr > * {
+  border-top: 1px solid var(--line-strong);
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* --- A seller's public record ---------------------------------------------- */
+
+.seller-name {
+  font-family: var(--digits);
+  font-weight: 500;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.rating-line {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.stats.four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.stats dd a {
+  color: var(--primary);
+}
+
+/* --- Rating a settled session ---------------------------------------------- */
+
+.rate {
+  margin-top: 24px;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.rate .stars {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.rate .stars label {
+  font-size: 34px;
+  line-height: 1;
+  color: var(--line-strong);
+  cursor: pointer;
+}
+
+.rate .stars label.on {
+  color: var(--orange);
+}
+
+.rate .stars input,
+.tag-picks input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rate .stars label:has(:focus-visible),
+.tag-picks label:has(:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tag-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.tag-picks label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  font-size: 14px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.tag-picks label.chosen {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.rate .actions {
+  margin-top: 16px;
+}
+
+.rate .note {
+  margin-top: 10px;
+}
+
+.stars-given {
+  margin: 8px 0 10px;
+  font-size: 28px;
+  line-height: 1;
+  color: var(--orange);
+}
+
+.stars-given span {
+  color: var(--line-strong);
+}
+
+@media (max-width: 980px) {
+  .manage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stats.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .session-list .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

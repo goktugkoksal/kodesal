@@ -170,6 +170,30 @@ describe("the seller the agent serves", () => {
   });
 });
 
+describe("a pause by the seller", () => {
+  it("is learnt from the marketplace's answer to a heartbeat, and said once in the log", async () => {
+    const publisher = world.publisher();
+    await publisher.beat();
+    expect(publisher.paused()).toBe(false);
+    world.answer = { ...world.answer, paused: true };
+    await publisher.beat();
+    await publisher.beat();
+    expect(publisher.paused()).toBe(true);
+    expect(world.log.filter((line) => /Paused by the seller/.test(line))).toHaveLength(1);
+    world.answer = { ...world.answer, paused: false };
+    await publisher.beat();
+    expect(publisher.paused()).toBe(false);
+    expect(world.log.at(-1)).toMatch(/Available again/);
+  });
+
+  it("is not assumed of a marketplace that does not say", async () => {
+    const publisher = world.publisher();
+    await publisher.beat();
+    expect(publisher.paused()).toBe(false);
+    expect(world.log).toEqual([]);
+  });
+});
+
 describe("a heartbeat", () => {
   it("carries the agent's balance, signed as a heartbeat", async () => {
     await world.publisher().beat();

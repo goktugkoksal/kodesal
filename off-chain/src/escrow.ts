@@ -461,3 +461,23 @@ export function lovelaceOf(utxo: UTxO): bigint {
 export function claimKeyOf(agentAddress: string): string {
   return deserializeAddress(agentAddress).pubKeyHash;
 }
+
+/**
+ * The payment key hash of an address: what says whose it is. Two addresses
+ * of one wallet can differ in their staking part and still share it.
+ * Undefined for a script address and for anything that is not an address.
+ */
+export function paymentKeyOf(address: string): string | undefined {
+  try {
+    return deserializeAddress(address).pubKeyHash || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether two addresses are paid to the same payment key. */
+export function sameWallet(one: string, other: string): boolean {
+  if (one === other) return true;
+  const key = paymentKeyOf(one);
+  return key !== undefined && key === paymentKeyOf(other);
+}

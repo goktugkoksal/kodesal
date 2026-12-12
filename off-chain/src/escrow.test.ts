@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 
 import { settingsDatumToData } from "@contracts-library/meshjs";
-import { deserializeAddress, serializeData } from "@meshsdk/core";
+import { deserializeAddress, pubKeyAddress, serializeAddressObj, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "./contract.js";
 import {
   claimKeyOf,
+  paymentKeyOf,
+  sameWallet,
   defaultDeadline,
   EscrowContract,
   escrowDatumFromCbor,
@@ -226,5 +228,34 @@ describe("preprod deployment record", () => {
     expect(deserializeAddress(parties.seller).pubKeyHash).toHaveLength(56);
     expect(parties.seller).not.toBe(treasury);
     expect(parties.seller).not.toBe(parties.agent);
+  });
+});
+
+describe("whose an address is", () => {
+  const key = deserializeAddress(BUYER).pubKeyHash;
+  // The same payment key with no staking part: another address of the wallet.
+  const bare = serializeAddressObj(pubKeyAddress(key), 0);
+
+  it("is told by its payment key hash", () => {
+    expect(paymentKeyOf(BUYER)).toBe(key);
+    expect(bare).not.toBe(BUYER);
+    expect(paymentKeyOf(bare)).toBe(key);
+  });
+
+  it("is nobody's for a script address or for something that is no address", () => {
+    expect(paymentKeyOf("addr_test1wzjd3pt2pqydv9akruy35w92nrhfys4p98us2330ydp55wcum8ae3")).toBeUndefined();
+    expect(paymentKeyOf("addr_test1buyer")).toBeUndefined();
+    expect(paymentKeyOf("")).toBeUndefined();
+  });
+
+  it("is the same wallet's when the payment keys match, whatever the staking part", () => {
+    expect(sameWallet(BUYER, bare)).toBe(true);
+    expect(sameWallet(BUYER, BUYER)).toBe(true);
+    expect(sameWallet(BUYER, SELLER)).toBe(false);
+  });
+
+  it("never matches two unreadable addresses unless they are the same text", () => {
+    expect(sameWallet("addr_test1buyer", "addr_test1seller")).toBe(false);
+    expect(sameWallet("addr_test1seller", "addr_test1seller")).toBe(true);
   });
 });

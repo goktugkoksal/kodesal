@@ -22,6 +22,11 @@ import {
   verifyPin,
   verifyGame,
   verifyScreen,
+  isRating,
+  signRating,
+  signRatingWithWallet,
+  verifyRating,
+  verifyRatingByWallet,
 } from "./signals.js";
 
 const LOCK = "5b".repeat(32);
@@ -267,6 +272,7 @@ describe("a seller's terms", () => {
         openTo: 0,
         name: "Corner desk",
         at: 1_800_000_000_000,
+        paused: false,
       },
     };
   };
@@ -297,6 +303,7 @@ describe("a seller's terms", () => {
       { at: signed.at + 1 },
       { name: "Another desk" },
       { name: "" },
+      { paused: true },
     ];
     for (const change of changes) {
       expect(await verifySellerTerms({ ...signed, ...change }, signature)).toBe(false);
@@ -307,5 +314,43 @@ describe("a seller's terms", () => {
     const { seller, terms: signed } = await terms();
     const signature = await signSellerTerms(seller.made, seller.address, signed);
     expect(await verifySellerTerms({ ...signed, payout: "not-an-address" }, signature)).toBe(false);
+  });
+});
+
+describe("a buyer's rating", () => {
+  const rating = { stars: 4, tags: ["smooth", "great-games"] as const } as { stars: number; tags: ("smooth" | "great-games" | "laggy")[] };
+
+  it("verifies against the session key that signed it, whatever order the tags are in", () => {
+    const signature = signRating(key.secretKey, LOCK, rating);
+    expect(verifyRating(key.publicKey, LOCK, rating, signature)).toBe(true);
+    expect(verifyRating(key.publicKey, LOCK, { stars: 4, tags: ["great-games", "smooth"] }, signature)).toBe(true);
+  });
+
+  it("is not another key's, another session's, or another rating", () => {
+    const signature = signRating(key.secretKey, LOCK, rating);
+    expect(verifyRating(stranger.publicKey, LOCK, rating, signature)).toBe(false);
+    expect(verifyRating(key.publicKey, OTHER_LOCK, rating, signature)).toBe(false);
+    expect(verifyRating(key.publicKey, LOCK, { ...rating, stars: 5 }, signature)).toBe(false);
+    expect(verifyRating(key.publicKey, LOCK, { stars: 4, tags: ["smooth"] }, signature)).toBe(false);
+  });
+
+  it("is whole stars from 1 to 5 with known tags, each once, and no text", () => {
+    expect(isRating({ stars: 1, tags: [] })).toBe(true);
+    expect(isRating({ stars: 0, tags: [] })).toBe(false);
+    expect(isRating({ stars: 6, tags: [] })).toBe(false);
+    expect(isRating({ stars: 4.5, tags: [] })).toBe(false);
+    expect(isRating({ stars: 4, tags: ["the best seller ever"] })).toBe(false);
+    expect(isRating({ stars: 4, tags: ["smooth", "smooth"] })).toBe(false);
+    expect(isRating({ stars: 4 })).toBe(false);
+  });
+
+  it("can be signed with the buyer's wallet, and only with the buyer's", async () => {
+    const buyer = await testWallet(1);
+    const other = await testWallet(2);
+    const signature = await signRatingWithWallet(buyer.made, buyer.address, LOCK, rating);
+    expect(await verifyRatingByWallet(buyer.address, LOCK, rating, signature)).toBe(true);
+    expect(await verifyRatingByWallet(other.address, LOCK, rating, signature)).toBe(false);
+    expect(await verifyRatingByWallet(buyer.address, LOCK, { ...rating, stars: 1 }, signature)).toBe(false);
+    expect(await verifyRatingByWallet("not-an-address", LOCK, rating, signature)).toBe(false);
   });
 });

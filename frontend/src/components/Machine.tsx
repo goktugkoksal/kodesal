@@ -1,14 +1,32 @@
 import Link from "next/link";
 
 import { Price } from "@/components/Price";
+import { RentAction } from "@/components/RentAction";
 import { PresenceBadge, stateClass } from "@/components/ui";
 import type { Listing } from "@/server/listings";
+import type { SellerSummary } from "@/server/reputation";
 import { cpuLabel, cpuShort, gpuShort } from "@/shared/hardware";
 import { ago } from "@/shared/money";
+import { sellerLine } from "@/shared/reputation";
 import { ada, duration, presence, timeOfDay } from "@/shared/units";
 
-/** A machine on the marketplace: what it is, what it costs, whether it can be rented now. */
-export function Machine({ listing, now }: { listing: Listing; now: number }) {
+/**
+ * A machine on the marketplace: what it is, what it costs, who rents it out,
+ * whether it can be rented now. `preview` draws it as a buyer sees it
+ * whoever is looking, with nothing on it to follow: for the seller's own
+ * page, where the card shows what a change would look like.
+ */
+export function Machine({
+  listing,
+  now,
+  seller,
+  preview,
+}: {
+  listing: Listing;
+  now: number;
+  seller?: SellerSummary;
+  preview?: boolean;
+}) {
   const state = presence(listing);
   const rentable = state === "Online";
   const kind = stateClass(listing);
@@ -18,9 +36,7 @@ export function Machine({ listing, now }: { listing: Listing; now: number }) {
       <div className="machine-in">
         <div className="machine-head">
           <div>
-            <h3>
-              <Link href={`/listings/${listing.id}`}>{listing.title}</Link>
-            </h3>
+            <h3>{preview ? listing.title : <Link href={`/listings/${listing.id}`}>{listing.title}</Link>}</h3>
             <p className="place">
               {listing.city}, {listing.country}
             </p>
@@ -39,6 +55,7 @@ export function Machine({ listing, now }: { listing: Listing; now: number }) {
             Open every day from {timeOfDay(listing.openFrom)} to {timeOfDay(listing.openTo)} UTC.
           </p>
         )}
+        {state === "Paused" && <p className="why">The seller has paused rentals for now. Check back later.</p>}
 
         <dl className="stats specs">
           <div>
@@ -73,18 +90,25 @@ export function Machine({ listing, now }: { listing: Listing; now: number }) {
           <p className="mark">Low balance: this machine may be slow to settle a session.</p>
         )}
 
+        {seller &&
+          (preview ? (
+            <p className="seller-line">{sellerLine(seller)}</p>
+          ) : (
+            <p className="seller-line">
+              <Link href={`/sellers/${seller.id}`}>{sellerLine(seller)}</Link>
+            </p>
+          ))}
+
         <div className="machine-foot">
           <Price perMinute={listing.pricePerMinute} />
-          {rentable ? (
-            <span className="glow">
-              <Link className="btn primary" href={`/listings/${listing.id}`}>
-                Rent &amp; play
-              </Link>
+          {preview ? (
+            <span className={rentable ? "glow" : undefined}>
+              <button type="button" className={rentable ? "btn primary" : "btn"} disabled={!rentable} tabIndex={-1}>
+                {rentable ? "Rent & play" : state === "Offline" ? "Unavailable" : state}
+              </button>
             </span>
           ) : (
-            <button type="button" className="btn" disabled>
-              {state === "Offline" ? "Unavailable" : state}
-            </button>
+            <RentAction listing={{ id: listing.id, sellerKey: listing.sellerKey }} state={state} glow />
           )}
         </div>
       </div>
@@ -142,9 +166,7 @@ export function LiveMachine({ listing }: { listing: Listing }) {
           <p className="price-short">
             {ada(listing.pricePerMinute)} <small>ADA/min</small>
           </p>
-          <Link className="btn primary" href={`/listings/${listing.id}`}>
-            Rent &amp; play
-          </Link>
+          <RentAction listing={{ id: listing.id, sellerKey: listing.sellerKey }} state="Online" />
         </div>
       </div>
     </li>

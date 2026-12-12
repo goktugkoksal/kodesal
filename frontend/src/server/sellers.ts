@@ -36,6 +36,9 @@ export const MIN_PRICE_PER_MINUTE = 10_000;
 export const MAX_PRICE_PER_MINUTE = 100_000_000;
 export const MAX_RENTAL_MINUTES = 24 * 60;
 
+/** The span a heartbeat marks its machine as up for (see the uptime table). */
+export const UPTIME_SLOT_MS = 5 * 60_000;
+
 export type Signed = { at: number; detail: string; signature: AgentSignature };
 
 /** What the agent detected about its machine. */
@@ -62,6 +65,8 @@ export type AgentAnswer = {
   seller: string | null;
   /** The onboarding secret the seller was bound with, for the agent to recognise. */
   token: string | null;
+  /** The seller has paused the machine: the agent runs on and takes no new rental. */
+  paused: boolean;
 };
 
 /** The checks that need cryptography, so tests can stand in for them. */
@@ -83,6 +88,7 @@ const answer = (row: ListingRow): AgentAnswer => ({
   id: row.id,
   seller: row.bound_at === null ? null : row.seller,
   token: row.bound_at === null ? null : row.bind_token,
+  paused: row.paused === 1,
 });
 
 /** The claim key that signed an agent's note; refuses anything else. */
@@ -244,6 +250,7 @@ export async function heartbeat(db: Db, request: Signed, now: number, checks = R
     `UPDATE listings SET heartbeat_at = ?, last_seen_at = ?, agent_lovelace = COALESCE(?, agent_lovelace)
      WHERE id = ?`,
   ).run(request.at, now, lovelace, known.id);
+  db.prepare("INSERT OR IGNORE INTO uptime VALUES (?, ?)").run(known.id, Math.floor(now / UPTIME_SLOT_MS));
   return answer(byAgent(db, claimKey)!);
 }
 
@@ -267,6 +274,8 @@ export type TermsRequest = {
   openTo: number;
   /** What the seller calls the machine; left out or empty: its graphics card's name. */
   name?: string;
+  /** Take the machine off the market for now; left out: it is available. */
+  paused?: boolean;
   at: number;
   signature: AgentSignature;
   /** The secret of the agent's onboarding link; needed to become the seller. */
@@ -292,6 +301,7 @@ export async function setTerms(
   const openFrom = whole(request?.openFrom, 0, 1439);
   const openTo = whole(request?.openTo, 0, 1439);
   const name = machineNameOf(request?.name);
+  const paused = request?.paused ?? false;
   if (
     typeof payout !== "string" ||
     payout.length > 200 ||
@@ -300,6 +310,7 @@ export async function setTerms(
     openFrom === undefined ||
     openTo === undefined ||
     name === undefined ||
+    typeof paused !== "boolean" ||
     !Number.isSafeInteger(at) ||
     typeof signature?.key !== "string" ||
     typeof signature?.signature !== "string" ||
@@ -307,7 +318,7 @@ export async function setTerms(
   ) {
     throw new ApiError(
       400,
-      `Terms are { payout, pricePerMinute (${MIN_PRICE_PER_MINUTE} to ${MAX_PRICE_PER_MINUTE} lovelace), maxMinutes (1 to ${MAX_RENTAL_MINUTES}), openFrom and openTo (minutes of the day, UTC), name? (at most ${MAX_MACHINE_NAME} characters), at, signature: { key, signature }, token? }`,
+      `Terms are { payout, pricePerMinute (${MIN_PRICE_PER_MINUTE} to ${MAX_PRICE_PER_MINUTE} lovelace), maxMinutes (1 to ${MAX_RENTAL_MINUTES}), openFrom and openTo (minutes of the day, UTC), name? (at most ${MAX_MACHINE_NAME} characters), paused?, at, signature: { key, signature }, token? }`,
     );
   }
   if (Math.abs(now - at) > CLOCK_WINDOW_MS) {
@@ -323,6 +334,7 @@ export async function setTerms(
     openTo,
     name,
     at,
+    paused,
   };
   if (!(await checks.verifyTerms(terms, signature))) {
     throw new ApiError(403, "These terms are not signed by the wallet of the payout address");
@@ -334,15 +346,17 @@ export async function setTerms(
   } else if (row.seller !== payout) {
     throw new ApiError(403, "Only the seller of this listing changes its terms");
   } else if (row.terms_at !== null && at <= row.terms_at) {
+    // The time in the signed terms is their nonce: the same terms sent a
+    // second time, or older ones sent late, change nothing.
     throw new ApiError(409, "Newer terms of this listing are already here");
   }
   db.prepare(
     `UPDATE listings SET
        price_per_minute = @pricePerMinute, max_minutes = @maxMinutes, open_from = @openFrom,
-       open_to = @openTo, name = @name, terms_at = @at, seller = @payout,
+       open_to = @openTo, name = @name, paused = @paused, terms_at = @at, seller = @payout,
        bound_at = COALESCE(bound_at, @now),
        bind_token = CASE WHEN bound_at IS NULL THEN @token ELSE bind_token END,
        onboard_hash = NULL
      WHERE id = @listingId`,
-  ).run({ pricePerMinute, maxMinutes, openFrom, openTo, name, at, payout, now, token: token ?? null, listingId });
+  ).run({ pricePerMinute, maxMinutes, openFrom, openTo, name, paused: paused ? 1 : 0, at, payout, now, token: token ?? null, listingId });
 }

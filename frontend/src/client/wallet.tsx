@@ -12,6 +12,10 @@ import {
 
 import type { InstalledWallet } from "kodesal-off-chain";
 
+import { handleIn, lovelaceIn } from "@/shared/identity";
+
+import { fetchMachines } from "./api";
+
 // The buyer's CIP-30 wallet, shared by every page. The off-chain library (and
 // the Mesh SDK under it) is loaded on first use, not with the page.
 
@@ -26,10 +30,28 @@ type WalletContext = {
   wallet: ConnectedWallet | undefined;
   /** The connected wallet's change address, bech32. */
   address: string | undefined;
+  /**
+   * The payment key hash of that address: who the wallet is, whichever of
+   * its addresses something names. What a machine's seller is compared with.
+   */
+  keyHash: string | undefined;
+  /** What the wallet menu shows of it; each part undefined until it is known. */
+  profile: WalletProfile;
+  /** Read the balance, the handle and the machines again. */
+  refresh(): void;
   connecting: boolean;
   error: string | undefined;
   connect(id: string): Promise<void>;
   disconnect(): void;
+};
+
+export type WalletProfile = {
+  /** Lovelace. */
+  lovelace?: number;
+  /** The wallet's ADA Handle, without the "$". */
+  handle?: string;
+  /** How many machines on the marketplace pay this wallet. */
+  machines?: number;
 };
 
 const Context = createContext<WalletContext | undefined>(undefined);
@@ -39,6 +61,8 @@ export function WalletProvider({ network, children }: { network: string; childre
   const [installed, setInstalled] = useState<InstalledWallet[]>();
   const [wallet, setWallet] = useState<ConnectedWallet>();
   const [address, setAddress] = useState<string>();
+  const [keyHash, setKeyHash] = useState<string>();
+  const [profile, setProfile] = useState<WalletProfile>({});
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -47,13 +71,16 @@ export function WalletProvider({ network, children }: { network: string; childre
       setConnecting(true);
       setError(undefined);
       try {
-        const { connectBrowserWallet } = await loadLibrary();
+        const { connectBrowserWallet, paymentKeyOf } = await loadLibrary();
         const connected = await connectBrowserWallet(id);
         const wanted = network === "mainnet" ? 1 : 0;
         if ((await connected.getNetworkId()) !== wanted) {
           throw new Error(`This wallet is on another network. Switch it to ${network} and connect again.`);
         }
-        setAddress(await connected.getChangeAddress());
+        const own = await connected.getChangeAddress();
+        setAddress(own);
+        setKeyHash(paymentKeyOf(own));
+        setProfile({});
         setWallet(connected);
         localStorage.setItem(REMEMBERED, id);
       } catch (cause) {
@@ -70,7 +97,26 @@ export function WalletProvider({ network, children }: { network: string; childre
     localStorage.removeItem(REMEMBERED);
     setWallet(undefined);
     setAddress(undefined);
+    setKeyHash(undefined);
+    setProfile({});
   }, []);
+
+  // The balance and the handle come from the wallet itself, the machines from
+  // the marketplace. Either can fail without the other: what is not known is
+  // left out of the menu.
+  const refresh = useCallback(() => {
+    if (wallet === undefined || address === undefined) return;
+    wallet.getBalance().then(
+      (assets) => setProfile((known) => ({ ...known, lovelace: lovelaceIn(assets), handle: handleIn(assets) })),
+      () => undefined,
+    );
+    fetchMachines(address).then(
+      ({ machines }) => setProfile((known) => ({ ...known, machines: machines.length })),
+      () => undefined,
+    );
+  }, [wallet, address]);
+
+  useEffect(refresh, [refresh]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,8 +136,8 @@ export function WalletProvider({ network, children }: { network: string; childre
   }, [connect]);
 
   const value = useMemo(
-    () => ({ installed, wallet, address, connecting, error, connect, disconnect }),
-    [installed, wallet, address, connecting, error, connect, disconnect],
+    () => ({ installed, wallet, address, keyHash, profile, refresh, connecting, error, connect, disconnect }),
+    [installed, wallet, address, keyHash, profile, refresh, connecting, error, connect, disconnect],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

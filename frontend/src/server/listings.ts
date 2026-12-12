@@ -1,6 +1,7 @@
 import { machineName } from "../shared/hardware";
 
 import type { Db } from "./db";
+import { walletId } from "./keys";
 
 /** A game installed on the machine, as Steam knows it. */
 export type SteamGame = { appId: number; name: string };
@@ -33,6 +34,12 @@ export type Listing = {
   description: string;
   /** Where the seller is paid; null until a seller has signed for the listing. */
   seller: string | null;
+  /**
+   * Who the seller is, whichever of their addresses is paid: the payment key
+   * hash of `seller`. The id of their public page, and what a connected
+   * wallet is compared with to know its own machines.
+   */
+  sellerKey: string | null;
   /** Payment key hash of the seller's agent: the only key that can claim. */
   claimKey: string;
   /** The agent's own address, which pays the fees of its claims. */
@@ -52,6 +59,8 @@ export type Listing = {
   open: boolean;
   /** Somebody's session is running on the machine right now. */
   inUse: boolean;
+  /** The seller has taken it off the market for now: its agent runs, nobody can rent it. */
+  paused: boolean;
 };
 
 export type ListingFilters = {
@@ -99,6 +108,7 @@ export type ListingRow = {
   open_to: number;
   name: string;
   steam_only: number;
+  paused: number;
   in_use: number;
 };
 
@@ -127,6 +137,7 @@ const fromRow = (row: ListingRow, now: number): Listing => ({
   maxMinutes: row.max_minutes,
   description: row.description,
   seller: row.bound_at === null ? null : row.seller,
+  sellerKey: row.bound_at === null ? null : walletId(row.seller),
   claimKey: row.claim_key,
   agentAddress: row.agent_address,
   agentLovelace: row.agent_lovelace,
@@ -137,6 +148,7 @@ const fromRow = (row: ListingRow, now: number): Listing => ({
   openTo: row.open_to,
   open: isOpen(row.open_from, row.open_to, now),
   inUse: row.in_use === 1,
+  paused: row.paused === 1,
 });
 
 // A session holds its machine from registration until it ends, and at most
@@ -211,4 +223,9 @@ export function filterOptions(db: Db): {
     games: column(`SELECT DISTINCT value FROM listings, json_each(listings.games) WHERE ${offered}`),
     maxPrice,
   };
+}
+
+/** The listings a wallet is the seller of, by the wallet's id (see keys.ts); cheapest first. */
+export function listingsOfSeller(db: Db, sellerKey: string, now = Date.now()): Listing[] {
+  return listListings(db, {}, now).filter((listing) => listing.sellerKey === sellerKey);
 }

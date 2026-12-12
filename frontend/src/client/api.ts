@@ -1,9 +1,12 @@
+import type { Rating } from "kodesal-off-chain";
+
 import type { Listing } from "@/server/listings";
 import type { Invite, SessionAnswer } from "@/server/relay";
+import type { OwnMachine, RatingRequest, SellerSummary, WalletSession } from "@/server/reputation";
 import type { TermsRequest } from "@/server/sellers";
 import type { Session } from "@/server/sessions";
 
-export type { Invite, SessionAnswer };
+export type { Invite, OwnMachine, SessionAnswer, WalletSession };
 
 /** A refusal from the backend, with its HTTP status. */
 export class BackendError extends Error {
@@ -61,3 +64,15 @@ export const fetchListing = (id: string) => call<Listing>(`/api/listings/${encod
 /** Set a listing's price and hours; `terms.signature` is the seller wallet's over them. */
 export const postTerms = (id: string, terms: TermsRequest) =>
   call<Listing>(`/api/listings/${encodeURIComponent(id)}/terms`, terms);
+
+/** Everything the wallet of `buyer` rented, from any browser: its sessions on record and its escrows on-chain. */
+export const fetchWalletSessions = (buyer: string) =>
+  call<{ sessions: WalletSession[]; chainSeen: boolean; now: number }>(`/api/sessions?buyer=${encodeURIComponent(buyer)}`);
+
+/** The machines the wallet of `seller` is the seller of, with what each has earned. */
+export const fetchMachines = (seller: string) =>
+  call<{ machines: OwnMachine[]; seller: SellerSummary | null; now: number }>(`/api/machines?seller=${encodeURIComponent(seller)}`);
+
+/** Rate a settled session; `rating.signature` is the session key's or the buyer's wallet's. */
+export const postRating = (lockTxHash: string, rating: RatingRequest) =>
+  call<Rating>(`/api/sessions/${lockTxHash}/rating`, rating);

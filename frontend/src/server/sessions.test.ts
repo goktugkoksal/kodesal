@@ -49,6 +49,7 @@ const chainWith = (
   spends: Record<string, string> | "down" = {},
 ): ChainReader => ({
   findEscrow: async (lockTxHash) => escrows[lockTxHash],
+  escrows: async () => [],
   findSpend: async (lockTxHash) => {
     if (spends === "down") throw new Error("The chain provider did not answer");
     return spends[lockTxHash];
@@ -350,9 +351,33 @@ describe("ending a session", () => {
     const asked: string[] = [];
     const chain: ChainReader = {
       findEscrow: async () => undefined,
+      escrows: async () => [],
       findSpend: async (lockTxHash) => (asked.push(lockTxHash), undefined),
     };
     expect((await refreshSettlement(db, chain, LOCK))?.status).toBe("settled");
     expect(asked).toEqual([]);
   });
 });
+
+describe("a seller's changes and the sessions around them", () => {
+  it("a paused machine cannot be rented: its lock is not registered", async () => {
+    db.prepare("UPDATE listings SET paused = 1 WHERE id = 't4'").run();
+    expect(await refusal(() => register())).toBe(422);
+    expect(getSession(db, LOCK)).toBeUndefined();
+  });
+
+  it("a session that is running keeps its price when the listing's changes, and is not ended by a pause", async () => {
+    await register();
+    addReceipt(db, LOCK, receipt(1), NOW + 60_000);
+    db.prepare("UPDATE listings SET price_per_minute = 900000, paused = 1 WHERE id = 't4'").run();
+    const session = addReceipt(db, LOCK, receipt(2), NOW + 120_000);
+    expect(session).toMatchObject({ status: "active", pricePerMinute: 200_000, minutes: 2 });
+    expect(latestReceipt(db, LOCK)?.minutes).toBe(2);
+  });
+
+  it("a lock made at the old price is not registered at the new one", async () => {
+    db.prepare("UPDATE listings SET price_per_minute = 900000 WHERE id = 't4'").run();
+    expect(await refusal(() => register())).toBe(422);
+  });
+});
+

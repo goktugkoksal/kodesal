@@ -99,6 +99,8 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
         // Signed as it is stored: trimmed, and empty for "the graphics card's name".
         name: name.trim(),
         at: Date.now(),
+        // Pausing is done under "My machines"; saving here keeps it as it is.
+        paused: listing.paused,
       };
       const signature = await signSellerTerms(wallet, address, terms);
       setBusy("saving");

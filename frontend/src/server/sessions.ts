@@ -99,6 +99,7 @@ export async function registerSession(
   }
   const { datum, lovelace } = escrow;
   const refuse = (why: string) => new ApiError(422, `This escrow ${why}`);
+  if (listing.paused) throw refuse("was locked for a machine its seller has paused");
   if (datum.listingId !== listing.id) throw refuse("was locked for another listing");
   if (datum.seller !== listing.seller) throw refuse("does not pay the listing's seller");
   if (datum.claimKey !== listing.claimKey) throw refuse("cannot be claimed by the listing's agent");

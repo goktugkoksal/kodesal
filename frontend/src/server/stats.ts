@@ -1,5 +1,5 @@
 import type { Db } from "./db";
-import { SETTLED_BY } from "./sessions";
+import { records } from "./reputation";
 
 /** What the marketplace has settled on-chain so far. */
 export type Totals = {
@@ -14,23 +14,9 @@ export type Totals = {
  * only when the transaction seen spending its escrow is the claim its agent
  * reported: one that is merely over, or whose ADA went back to the buyer in a
  * refund, billed nothing. The minutes are those of the receipt a claim uses,
- * the latest.
+ * the latest. A seller's rental of their own machine is left out.
  */
 export function totals(db: Db): Totals {
-  return db
-    .prepare(
-      `SELECT COUNT(*) AS sessions, COALESCE(SUM(minutes), 0) AS minutes FROM (
-         SELECT (SELECT COALESCE(MAX(minutes), 0) FROM receipts
-                  WHERE receipts.lock_tx_hash = sessions.lock_tx_hash) AS minutes
-         FROM sessions
-         WHERE EXISTS (
-           SELECT 1 FROM session_events spent
-           JOIN session_events claim
-             ON claim.lock_tx_hash = spent.lock_tx_hash
-            AND claim.kind = 'claimed' AND claim.detail = spent.detail
-           WHERE spent.lock_tx_hash = sessions.lock_tx_hash AND spent.kind = '${SETTLED_BY}'
-         )
-       )`,
-    )
-    .get() as Totals;
+  const claimed = records(db).filter((record) => record.claimed && record.settledBy !== null);
+  return { sessions: claimed.length, minutes: claimed.reduce((sum, record) => sum + record.minutes, 0) };
 }

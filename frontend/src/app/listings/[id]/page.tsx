@@ -5,8 +5,10 @@ import { Price } from "@/components/Price";
 import { RentPanel } from "@/components/RentPanel";
 import { OnChain, PresenceBadge, StateCard } from "@/components/ui";
 import { getListing } from "@/server/listings";
+import { sellerSummaries } from "@/server/reputation";
 import { store } from "@/server/store";
 import { cpuLabel } from "@/shared/hardware";
+import { ratingLine, sellerLine } from "@/shared/reputation";
 import { duration, shorten, timeOfDay } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +28,7 @@ export default async function ListingPage({ params }: Props) {
   if (listing === undefined || listing.seller === null) notFound();
   const { seller } = listing;
   const { deployment, upstream, network } = config;
+  const who = listing.sellerKey === null ? undefined : sellerSummaries(db, [listing]).get(listing.sellerKey);
 
   return (
     <div className="split">
@@ -47,6 +50,13 @@ export default async function ListingPage({ params }: Props) {
           )}
         </p>
         {listing.description && <p className="lede">{listing.description}</p>}
+        {who && (
+          <p className="seller-line" style={{ marginTop: 14 }}>
+            <Link href={`/sellers/${who.id}`} title={ratingLine(who)}>
+              {sellerLine(who)} · seller&apos;s record →
+            </Link>
+          </p>
+        )}
         {listing.lowBalance && (
           <p className="mark" style={{ marginTop: 16 }}>
             Low balance: this machine may be slow to settle a session.

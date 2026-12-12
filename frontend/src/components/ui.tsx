@@ -45,14 +45,15 @@ const BADGE_CLASS: Record<string, string> = {
   Offline: "offline",
   "In use": "in-use",
   "Closed now": "closed",
+  Paused: "closed",
 };
 
 /** The class a machine's state is drawn with: online, offline, in-use or closed. */
-export const stateClass = (listing: { online: boolean; open: boolean; inUse: boolean }) =>
+export const stateClass = (listing: { online: boolean; open: boolean; inUse: boolean; paused?: boolean }) =>
   BADGE_CLASS[presence(listing)];
 
 /** Online, Offline, In use or Closed now, with its dot. */
-export function PresenceBadge({ listing }: { listing: { online: boolean; open: boolean; inUse: boolean } }) {
+export function PresenceBadge({ listing }: { listing: { online: boolean; open: boolean; inUse: boolean; paused?: boolean } }) {
   return (
     <span className={`badge ${stateClass(listing)}`}>
       <span className="dot" aria-hidden="true" />

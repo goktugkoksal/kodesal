@@ -16,6 +16,7 @@ import { settlement } from "@/shared/money";
 import { measureHz, screenOf } from "@/shared/screen";
 import { ada, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
 
+import { RateSession } from "./RateSession";
 import { OnChain, StateCard, Tick } from "./ui";
 import { chooseWallet } from "./WalletButton";
 
@@ -59,6 +60,8 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
   const [session, setSession] = useState<Session | undefined>(initial?.session);
   const [events, setEvents] = useState<AgentEvent[]>(initial?.events ?? []);
   const [pinSubmittedAt, setPinSubmittedAt] = useState(initial?.pinSubmittedAt ?? null);
+  const [rating, setRating] = useState(initial?.rating ?? null);
+  const [rateable, setRateable] = useState(initial?.rateable ?? false);
   const [refused, setRefused] = useState<string>();
   const [receiptProblem, setReceiptProblem] = useState<string>();
   const [ending, setEnding] = useState(false);
@@ -78,6 +81,9 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
     setSession(answer.session);
     setEvents(answer.events);
     setPinSubmittedAt(answer.pinSubmittedAt);
+    // A rating, once given, stands: an answer fetched before it does not take it back.
+    setRating((given) => answer.rating ?? given);
+    setRateable(answer.rateable ?? false);
   }, []);
 
   /** News this page fetched itself: shown, and passed on to the receipt worker. */
@@ -472,6 +478,18 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
             )}
           </dl>
         </div>
+
+        {(rating !== null || rateable) && (
+          <RateSession
+            lockTxHash={lockTxHash}
+            secretKey={secretKey}
+            given={rating}
+            onRated={(given) => {
+              setRating(given);
+              setRateable(false);
+            }}
+          />
+        )}
 
         <div className="actions">
           {listing && (

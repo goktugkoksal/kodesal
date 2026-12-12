@@ -56,6 +56,26 @@ describe("the checks before a session", () => {
     expect(check(escrow({}, { seller: "addr_test1other" }), moved)).toMatch(/does not belong/);
   });
 
+  it("refuse a lock whose buyer is the agent's own seller, under any address of that wallet", () => {
+    // Real addresses: who a wallet is comes from the payment key inside them.
+    const seller =
+      "addr_test1qqvac68wn9x4ejqj605hq5ldcaera5y95x8p7l584cy6j4l534lvluaqh5xljx3akufsgmfctjn4c6elsxpekhfln42q8ykfpn";
+    const sellerBare = "addr_test1vqvac68wn9x4ejqj605hq5ldcaera5y95x8p7l584cy6j4cv88j7v";
+    const buyer =
+      "addr_test1qrx74r972hha4usn5xzlez2e6n6z8wk9uhkl4ytl48equufzfsnqyaa8ahx3yt49xt6vcd5fxcquaph833jwf32n3ffqrjertm";
+    const own = { claimKey: CLAIM_KEY, seller, at: NOW };
+    const terms = { ...listing, seller };
+    expect(checkEscrow(escrow({}, { seller, buyer }), terms, own)).toBeUndefined();
+    expect(checkEscrow(escrow({}, { seller, buyer: seller }), terms, own)).toMatch(/self-rental/);
+    expect(checkEscrow(escrow({}, { seller, buyer: sellerBare }), terms, own)).toMatch(/self-rental/);
+    expect(checkEscrow(escrow({}, { seller, buyer: sellerBare }), terms, own)).toMatch(/refunded after its deadline/);
+  });
+
+  it("refuse a lock while the seller has paused the machine, and pass it again afterwards", () => {
+    expect(check(escrow(), { ...listing, paused: true })).toMatch(/paused/);
+    expect(check(escrow(), { ...listing, paused: false })).toBeUndefined();
+  });
+
   it("pass the longest rental the listing allows, locked exactly", () => {
     expect(
       check(escrow({ lovelace: 36_000_000n }, { maxMinutes: 180, deadline: NOW + 190 * 60_000 })),

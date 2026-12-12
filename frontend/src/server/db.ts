@@ -101,6 +101,23 @@ const SCHEMA = `
     pin              TEXT NOT NULL,
     made_at          INTEGER NOT NULL
   );
+  -- What the buyer said about a settled session: one to five stars and tags
+  -- (a JSON list), signed with the session key or the buyer's wallet. One
+  -- per session, and never changed.
+  CREATE TABLE IF NOT EXISTS ratings (
+    lock_tx_hash     TEXT PRIMARY KEY REFERENCES sessions (lock_tx_hash),
+    stars            INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
+    tags             TEXT NOT NULL,
+    signature        TEXT NOT NULL,
+    rated_at         INTEGER NOT NULL
+  );
+  -- The five-minute spans in which a machine's agent was heard from: "slot"
+  -- is the time divided by five minutes. What uptime is worked out from.
+  CREATE TABLE IF NOT EXISTS uptime (
+    listing_id       TEXT NOT NULL REFERENCES listings (id),
+    slot             INTEGER NOT NULL,
+    PRIMARY KEY (listing_id, slot)
+  ) WITHOUT ROWID;
 `;
 
 /** Open (and create, if needed) a database; ":memory:" gives a throwaway one. */
@@ -130,6 +147,7 @@ const LISTING_COLUMNS: [name: string, type: string][] = [
   ["open_to", "INTEGER NOT NULL DEFAULT 0"],
   ["name", "TEXT NOT NULL DEFAULT ''"],
   ["steam_only", "INTEGER NOT NULL DEFAULT 0"],
+  ["paused", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 /**

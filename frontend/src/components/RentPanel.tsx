@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -7,6 +8,7 @@ import { forgetSessionKey, saveSessionKey } from "@/client/session-key";
 import { loadLibrary, useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
+import { ownsListing } from "@/shared/identity";
 import { exampleMinutes } from "@/shared/money";
 import { ada, duration, durationChoices } from "@/shared/units";
 
@@ -34,7 +36,7 @@ export function RentPanel(props: {
   settingsPolicyId: string;
 }) {
   const { listing, network, settingsPolicyId } = props;
-  const { wallet } = useWallet();
+  const { wallet, keyHash } = useWallet();
   const router = useRouter();
   const presets = durationChoices(listing.maxMinutes);
   const [minutes, setMinutes] = useState(presets.includes(60) ? 60 : presets[0] ?? listing.maxMinutes);
@@ -159,7 +161,30 @@ export function RentPanel(props: {
     );
   }
 
-  const blocked = !listing.online || !listing.open || listing.inUse;
+  // Nobody rents their own machine: the seller's wallet is shown the way to
+  // manage it. Its agent would refuse the lock anyway.
+  if (ownsListing(keyHash, listing)) {
+    return (
+      <div className="state" role="status">
+        <p className="label">Your machine</p>
+        <h2>This wallet is its seller</h2>
+        <p>
+          You can&apos;t rent your own machine: its agent refuses a lock from the wallet it pays. Change its
+          price, pause it and see what it earned under My machines.
+        </p>
+        <div className="actions">
+          <Link className="btn pink" href="/machines/mine">
+            Manage
+          </Link>
+          <Link className="btn" href={`/sell/${encodeURIComponent(listing.id)}`}>
+            Hours &amp; agent funds
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const blocked = !listing.online || !listing.open || listing.inUse || listing.paused;
 
   return (
     <>
@@ -245,7 +270,9 @@ export function RentPanel(props: {
             ? "Offline right now"
             : listing.inUse
               ? "In use right now"
-              : !listing.open
+              : listing.paused
+                ? "Paused by the seller"
+                : !listing.open
                 ? "Closed right now"
                 : wallet === undefined
                   ? "Connect wallet"
