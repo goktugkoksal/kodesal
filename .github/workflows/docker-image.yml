@@ -118,10 +118,14 @@ jobs:
           docker logs app 2>&1 | tee server.log
           if grep -q -i "Installing TypeScript\|EACCES\|Failed to load next.config" server.log; then exit 1; fi
 
-      - name: docker-compose.yml and Caddyfile are valid
+      # As on the server: the settings file is root's, and compose runs with sudo.
+      - name: docker-compose.yml is valid
         run: |
           set -eu
           sudo install -m 600 /dev/null /etc/playmeter.env
-          docker compose config --quiet
+          sudo docker compose config --quiet
+
+      - name: Caddyfile is valid
+        run: |
           docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
