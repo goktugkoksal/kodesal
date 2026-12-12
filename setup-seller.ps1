@@ -932,7 +932,16 @@ function Step-Prerequisites {
     Invoke-Step -Name 'ViGEmBus, the virtual gamepad driver' -Done { Test-ViGEmBus } `
         -Plan 'download ViGEmBus from its GitHub release, check its SHA-256 and install it silently' -Do {
         $file = Save-VerifiedDownload -Url $Downloads.ViGEmBus.Url -Sha256 $Downloads.ViGEmBus.Sha256
-        Install-Downloaded -What 'ViGEmBus' -FilePath $file -Arguments $Downloads.ViGEmBus.Args
+        # Gamepads are optional: a failed driver install must not stop the seller.
+        # The MSI log tells us why (exit code 1603 is a generic MSI failure).
+        $msiLog = Join-Path $DownloadDir 'vigembus-msi.log'
+        try {
+            Install-Downloaded -What 'ViGEmBus' -FilePath $file -Arguments ($Downloads.ViGEmBus.Args + @('/L*V', "`"$msiLog`""))
+        }
+        catch {
+            Add-Warning "ViGEmBus (gamepads) could not be installed: $($_.Exception.Message) Keyboard and mouse work; for gamepads, restart Windows and run the setup again. MSI log: $msiLog"
+            return
+        }
         if (-not (Test-ViGEmBus)) { Add-Warning 'ViGEmBus was installed but its driver is not there yet; buyers'' gamepads may not work until Windows is restarted.' }
     }
 }
