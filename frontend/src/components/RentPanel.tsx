@@ -10,7 +10,8 @@ import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
 import { ownsListing } from "@/shared/identity";
 import { exampleMinutes } from "@/shared/money";
-import { ada, duration, durationChoices } from "@/shared/units";
+import { adaNumber, formatAda } from "@/shared/format";
+import { duration, durationChoices } from "@/shared/units";
 
 import { Spinner } from "./ui";
 import { chooseWallet } from "./WalletButton";
@@ -20,7 +21,7 @@ type Step = "idle" | "building" | "signing" | "submitting";
 /** After this long without an answer from the chain, say so and offer to start over. */
 const SLOW_AFTER_MS = 15_000;
 /** What a lock transaction costs in network fees, roughly. */
-const LOCK_FEE = "0.2";
+const LOCK_FEE_LOVELACE = 200_000;
 
 /** Steam's own picture of a game, as its store shows it. */
 const headerImage = (appId: number) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/header.jpg`;
@@ -150,7 +151,7 @@ export function RentPanel(props: {
         {step === "signing" && (
           <>
             <p>
-              Your wallet opened a window to lock <span className="mono">{ada(total)}</span> ADA. Nothing is
+              Your wallet opened a window to lock <span className="mono">{adaNumber(total)}</span> ADA. Nothing is
               spent until you play.
             </p>
             <p className="note">Don&apos;t see it? Click the wallet icon in your browser bar.</p>
@@ -250,16 +251,16 @@ export function RentPanel(props: {
       <dl className="rows box">
         <div>
           <dt>Locked now</dt>
-          <dd>{ada(total)} ADA</dd>
+          <dd>{formatAda(total)}</dd>
         </div>
         <div>
           <dt>Network fee</dt>
-          <dd>≈ {LOCK_FEE} ADA</dd>
+          <dd>≈ {formatAda(LOCK_FEE_LOVELACE)}</dd>
         </div>
         {example !== undefined && (
           <div className="good">
             <dt>Play {duration(example)}, get back</dt>
-            <dd>{ada(total - example * listing.pricePerMinute)} ADA</dd>
+            <dd>{formatAda(total - example * listing.pricePerMinute)}</dd>
           </div>
         )}
       </dl>

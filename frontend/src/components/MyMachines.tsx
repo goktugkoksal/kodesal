@@ -10,7 +10,8 @@ import type { Listing } from "@/server/listings";
 import type { SellerSummary } from "@/server/reputation";
 import { cpuLabel, machineName, MAX_MACHINE_NAME } from "@/shared/hardware";
 import { ago } from "@/shared/money";
-import { ada, adaPerHour, duration, explorerTx, perMinute, presence, shorten, timeOfDay } from "@/shared/units";
+import { formatAda, perHourNumber } from "@/shared/format";
+import { duration, explorerTx, perMinute, presence, shorten, timeOfDay } from "@/shared/units";
 
 import { FundAgent } from "./FundAgent";
 import { Machine } from "./Machine";
@@ -109,7 +110,7 @@ export function MyMachines({ network, canFund }: { network: Network; canFund: bo
         </div>
       ) : (
         current.machines.map((machine) => (
-          <Manager
+          <MachineManager
             key={machine.listing.id}
             machine={machine}
             seller={current.seller ?? undefined}
@@ -126,7 +127,7 @@ export function MyMachines({ network, canFund }: { network: Network; canFund: bo
 
 type Busy = "idle" | "signing" | "saving";
 
-function Manager({
+export function MachineManager({
   machine,
   seller,
   now,
@@ -147,7 +148,7 @@ function Manager({
   const listing = saved !== undefined && saved.id === machine.listing.id ? { ...machine.listing, ...termsOf(saved) } : machine.listing;
 
   const [name, setName] = useState(listing.name);
-  const [price, setPrice] = useState(adaPerHour(listing.pricePerMinute));
+  const [price, setPrice] = useState(perHourNumber(listing.pricePerMinute));
   const [maxMinutes, setMaxMinutes] = useState(listing.maxMinutes);
   const [paused, setPaused] = useState(listing.paused);
   const [busy, setBusy] = useState<Busy>("idle");
@@ -239,7 +240,7 @@ function Manager({
         </section>
         <section className="tile" aria-label="Earnings">
           <p className="label">Earned</p>
-          <p className="tile-value mono">{ada(machine.earned)} ADA</p>
+          <p className="tile-value mono">{formatAda(machine.earned)}</p>
           <p className="note">
             {machine.claims.length} {machine.claims.length === 1 ? "session" : "sessions"} paid out
           </p>
@@ -390,7 +391,7 @@ function Manager({
                   <tr key={claim.lockTxHash}>
                     <td>{day(claim.at)}</td>
                     <td className="mono">{claim.minutes}</td>
-                    <td className="mono">{ada(claim.lovelace)} ADA</td>
+                    <td className="mono">{formatAda(claim.lovelace)}</td>
                     <td>
                       <a href={explorerTx(network, claim.claimTx)} target="_blank" rel="noreferrer" className="mono">
                         {shorten(claim.claimTx, 8, 6)} ↗

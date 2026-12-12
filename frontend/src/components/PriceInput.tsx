@@ -1,4 +1,5 @@
-import { ada, hourlyBilling } from "@/shared/units";
+import { formatAdaPerMin } from "@/shared/format";
+import { hourlyBilling } from "@/shared/units";
 
 /**
  * The price, typed per hour. Under it: the exact price per minute it is
@@ -24,8 +25,8 @@ export function PriceInput({ value, onChange, note }: { value: string; onChange(
       </span>
       {billing && (
         <span className="note mono">
-          {ada(billing.perMinute)} ADA/min
-          {billing.effectiveHour !== undefined && <> · ≈ {billing.effectiveHour} ADA/h billed</>}
+          {formatAdaPerMin(billing.perMinute)}
+          {billing.effectiveHour !== undefined && <> · billed as {billing.effectiveHour} ADA/h</>}
         </span>
       )}
       {note && <span className="note">{note}</span>}

@@ -8,7 +8,8 @@ import { sellerSummaries } from "@/server/reputation";
 import { store } from "@/server/store";
 import { filtersFrom, onlineOnly } from "@/shared/filters";
 import { cheapestPerMinute } from "@/shared/money";
-import { adaPerHour, presence } from "@/shared/units";
+import { perHourNumber } from "@/shared/format";
+import { presence } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Marketplace" };
@@ -57,7 +58,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
           {cheapest !== undefined && (
             <div>
               <dt>From ADA/h</dt>
-              <dd>{adaPerHour(cheapest)}</dd>
+              <dd>{perHourNumber(cheapest)}</dd>
             </div>
           )}
         </dl>

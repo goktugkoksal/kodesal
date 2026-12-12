@@ -6,11 +6,9 @@ import { createPortal } from "react-dom";
 
 import { useWallet } from "@/client/wallet";
 import { networkName } from "@/shared/identity";
+import { formatAda } from "@/shared/format";
 import { explorerAddress, shorten } from "@/shared/units";
 
-/** A balance in ADA to two decimals, with thousands separated. */
-const balance = (lovelace: number) =>
-  (lovelace / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function WalletButton({ network }: { network: string }) {
   const { installed, address, profile, refresh, connecting, error, connect, disconnect } = useWallet();
@@ -112,7 +110,7 @@ export function WalletButton({ network }: { network: string }) {
               </p>
               {lovelace !== undefined && (
                 <p className="wallet-balance mono">
-                  {balance(lovelace)} ADA · {networkName(network)}
+                  {formatAda(lovelace)} · {networkName(network)}
                 </p>
               )}
               <p className="wallet-badges">

@@ -14,7 +14,8 @@ import type { Network } from "@/server/config";
 import type { Session } from "@/server/sessions";
 import { settlement } from "@/shared/money";
 import { measureHz, screenOf } from "@/shared/screen";
-import { ada, adaCents, adaPerHour, adaPerMinute, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
+import { adaNumber, exactAda, exactLovelace, formatAda, formatAdaPerMin, perHourNumber, perMinuteNumber } from "@/shared/format";
+import { clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
 
 import { RateSession } from "./RateSession";
 import { OnChain, StateCard, Tick } from "./ui";
@@ -366,6 +367,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
   );
   const whereText = listing ? `${listing.title} · ${listing.city}. ` : "";
 
+  const exact = settlement(session, feeBps ?? 0);
   const chain = (
     <OnChain>
       <dl className="rows">
@@ -403,6 +405,20 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
             </dd>
           </div>
         )}
+        <ExactAmount label="Locked" lovelace={session.lockedLovelace} />
+        <ExactAmount label="Price per minute" lovelace={session.pricePerMinute} />
+        {session.minutes > 0 && (
+          <>
+            <ExactAmount label={`Played · ${session.minutes} min`} lovelace={exact.played} />
+            {feeBps !== undefined && (
+              <>
+                <ExactAmount label="To the seller" lovelace={exact.seller} />
+                <ExactAmount label="Platform fee" lovelace={exact.fee} />
+              </>
+            )}
+            <ExactAmount label="Back to you" lovelace={exact.back} />
+          </>
+        )}
         <div>
           <dt>Session key</dt>
           <dd title={session.sessionVk}>{shorten(session.sessionVk, 10, 8)}</dd>
@@ -433,7 +449,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         <p className="eyebrow green">{returned ? "Returned on Cardano" : "Settled on Cardano"}</p>
         <h1>
           {returned
-            ? `All ${adaCents(session.lockedLovelace)} ADA is back with you.`
+            ? `All ${formatAda(session.lockedLovelace)} is back with you.`
             : `GG. You played ${minutesPlayed(session.minutes)}.`}
         </h1>
         <p className="lede">
@@ -457,32 +473,32 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
           <dl className="rows">
             <div>
               <dt>Locked</dt>
-              <dd>{adaCents(session.lockedLovelace)} ADA</dd>
+              <dd>{formatAda(session.lockedLovelace)}</dd>
             </div>
             {!returned && (
               <div>
                 <dt>
-                  Played · {session.minutes} min × {adaPerMinute(session.pricePerMinute)}
+                  Played · {session.minutes} min × {formatAdaPerMin(session.pricePerMinute)}
                 </dt>
-                <dd>−{adaCents(paid.played)} ADA</dd>
+                <dd>−{formatAda(paid.played)}</dd>
               </div>
             )}
             {claimed && feeBps !== undefined && (
               <>
                 <div className="sub">
                   <dt>to the seller</dt>
-                  <dd>{adaCents(paid.seller)}</dd>
+                  <dd>{adaNumber(paid.seller)}</dd>
                 </div>
                 <div className="sub">
                   <dt>platform fee {feeBps / 100}%</dt>
-                  <dd>{adaCents(paid.fee)}</dd>
+                  <dd>{adaNumber(paid.fee)}</dd>
                 </div>
               </>
             )}
             {(returned || claimed) && (
               <div className="total">
                 <dt>Back in your wallet</dt>
-                <dd>{adaCents(returned ? session.lockedLovelace : paid.back)} ADA</dd>
+                <dd>{formatAda(returned ? session.lockedLovelace : paid.back)}</dd>
               </div>
             )}
           </dl>
@@ -581,7 +597,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         {nothing ? (
           <StateCard label="Refund" title="Nothing was played">
             <p>
-              All <span className="mono">{adaCents(session.lockedLovelace)}</span> ADA is yours.{" "}
+              All <span className="mono">{adaNumber(session.lockedLovelace)}</span> ADA is yours.{" "}
               {open
                 ? "The contract has released it; one click brings it home."
                 : `The contract releases it at ${hour(session.deadline)}; after that one click brings it home.`}
@@ -592,7 +608,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         ) : open ? (
           <StateCard label="Not settled in time" title="The seller did not collect" tone="slow">
             <p>
-              The safe-until time has passed, so all <span className="mono">{adaCents(session.lockedLovelace)}</span>{" "}
+              The safe-until time has passed, so all <span className="mono">{adaNumber(session.lockedLovelace)}</span>{" "}
               ADA is yours to take back.
             </p>
             {takeBack}
@@ -602,8 +618,8 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
           <StateCard label="Settling" title="Paying out on Cardano" busy bar>
             <p>
               You played {minutesPlayed(session.minutes)}. The seller&apos;s machine is closing the session:{" "}
-              <span className="mono">{adaCents(spent)}</span> ADA is paid for them and{" "}
-              <span className="mono good">{adaCents(back)}</span> ADA returns to your wallet in the same
+              <span className="mono">{adaNumber(spent)}</span> ADA is paid for them and{" "}
+              <span className="mono good">{adaNumber(back)}</span> ADA returns to your wallet in the same
               transaction. Usually under a minute.
             </p>
             <SettleSteps what="Claim" tx={claim?.detail} confirmed={false} network={network} />
@@ -636,8 +652,8 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
           <h1>{where ?? "Your session"}</h1>
         </div>
         <p className="terms">
-          Up to {duration(session.maxMinutes)} · <span className="mono">{adaPerHour(session.pricePerMinute)}</span> ADA/h ·{" "}
-          <span className="mono">{adaPerMinute(session.pricePerMinute)}</span> ADA/min
+          Up to {duration(session.maxMinutes)} · <span className="mono">{perHourNumber(session.pricePerMinute)}</span> ADA/h ·{" "}
+          <span className="mono">{perMinuteNumber(session.pricePerMinute)}</span> ADA/min
         </p>
       </div>
 
@@ -681,7 +697,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
             <div>
               <dt>Spent</dt>
               <dd>
-                {ada(spent)} <small>ADA</small>
+                {adaNumber(spent)} <small>ADA</small>
               </dd>
             </div>
             <div>
@@ -693,7 +709,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
             <div className="good">
               <dt>Comes back to you</dt>
               <dd>
-                {ada(back)} <small>ADA</small>
+                {adaNumber(back)} <small>ADA</small>
               </dd>
             </div>
           </dl>
@@ -770,7 +786,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
           <dl className="rows">
             <div>
               <dt>Locked</dt>
-              <dd>{ada(session.lockedLovelace)} ADA</dd>
+              <dd>{formatAda(session.lockedLovelace)}</dd>
             </div>
             <div>
               <dt>Safe until</dt>
@@ -795,6 +811,20 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         </section>
       </div>
     </section>
+  );
+}
+
+/** An amount as the contract counts it, to the lovelace. */
+function ExactAmount({ label, lovelace }: { label: string; lovelace: number }) {
+  return (
+    <div>
+      <dt>
+        {label} <small>exact</small>
+      </dt>
+      <dd className="mono" title={exactLovelace(lovelace)}>
+        {exactAda(lovelace)} ADA
+      </dd>
+    </div>
   );
 }
 

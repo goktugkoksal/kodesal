@@ -7,6 +7,7 @@ import { OnChain, PresenceBadge, StateCard } from "@/components/ui";
 import { getListing } from "@/server/listings";
 import { sellerSummaries } from "@/server/reputation";
 import { store } from "@/server/store";
+import { exactAda, exactLovelace } from "@/shared/format";
 import { cpuLabel } from "@/shared/hardware";
 import { ratingLine, sellerLine } from "@/shared/reputation";
 import { duration, shorten, timeOfDay } from "@/shared/units";
@@ -148,6 +149,14 @@ export default async function ListingPage({ params }: Props) {
                   <dd title={deployment.escrow.address}>{shorten(deployment.escrow.address, 16, 8)}</dd>
                 </div>
               )}
+              <div>
+                <dt>
+                  Price per minute <small>exact</small>
+                </dt>
+                <dd className="mono" title={exactLovelace(listing.pricePerMinute)}>
+                  {exactAda(listing.pricePerMinute)} ADA
+                </dd>
+              </div>
               <div>
                 <dt>Longest rental</dt>
                 <dd>{duration(listing.maxMinutes)}</dd>

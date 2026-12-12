@@ -27,6 +27,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/three": "0.187.0",
+    "happy-dom": "19.0.2",
     "typescript": "^5.0.0",
     "vitest": "^2.0.0"
   }

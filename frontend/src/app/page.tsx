@@ -7,7 +7,8 @@ import { OldAnchors } from "@/components/OldAnchors";
 import { listListings } from "@/server/listings";
 import { store } from "@/server/store";
 import { cheapestPerMinute, settlement } from "@/shared/money";
-import { ADA, ada, adaPerHour, adaPerMinute, explorerAddress, presence } from "@/shared/units";
+import { adaNumber, formatAda, perHourNumber, perMinuteNumber } from "@/shared/format";
+import { ADA, explorerAddress, presence } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
@@ -138,7 +139,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
                 </span>
                 {cheapest !== undefined && (
                   <span>
-                    from <b>{adaPerHour(cheapest)}</b> ADA/h
+                    from <b>{perHourNumber(cheapest)}</b> ADA/h
                   </span>
                 )}
               </>
@@ -234,17 +235,17 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
         <div className="ledger" role="img" aria-label="An example session: three signed minutes, settled in one transaction">
           <div className="ledger-top mono">
             <span>Example session</span>
-            <span>{adaPerHour(EXAMPLE.pricePerMinute)} ADA/h · {adaPerMinute(EXAMPLE.pricePerMinute)} ADA/min</span>
+            <span>{perHourNumber(EXAMPLE.pricePerMinute)} ADA/h · {perMinuteNumber(EXAMPLE.pricePerMinute)} ADA/min</span>
           </div>
           <div className="entry">
             <b>Lock</b>
-            <span>{ada(EXAMPLE.lockedLovelace)} ADA into escrow</span>
+            <span>{formatAda(EXAMPLE.lockedLovelace)} into escrow</span>
             <i>tx</i>
           </div>
           {minutes.map((minute) => (
             <div className="entry minute" key={minute}>
               <b>Min {minute}</b>
-              <span>{ada(minute * EXAMPLE.pricePerMinute)} ADA</span>
+              <span>{formatAda(minute * EXAMPLE.pricePerMinute)}</span>
               <i className="good">✓ signed</i>
             </div>
           ))}
@@ -252,7 +253,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
           <div className="entry claim">
             <b>Claim</b>
             <span>
-              Seller {ada(paid.seller)} · fee {ada(paid.fee)} · <strong>{ada(paid.back)} back to you</strong>
+              Seller {adaNumber(paid.seller)} · fee {adaNumber(paid.fee)} · <strong>{adaNumber(paid.back)} back to you</strong>
             </span>
             <i>1 tx</i>
           </div>

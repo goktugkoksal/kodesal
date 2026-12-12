@@ -5,7 +5,8 @@ import { Machine } from "@/components/Machine";
 import { sellerProfile } from "@/server/reputation";
 import { store } from "@/server/store";
 import { monthOf, ratingLine, TAG_LABELS, waitText } from "@/shared/reputation";
-import { ada, explorerAddress, explorerTx, shorten } from "@/shared/units";
+import { formatAda } from "@/shared/format";
+import { explorerAddress, explorerTx, shorten } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
@@ -147,7 +148,7 @@ export default async function SellerPage({ params }: Props) {
                   <tr key={claim.lockTxHash}>
                     <td>{day(claim.at)}</td>
                     <td className="mono">{claim.minutes}</td>
-                    <td className="mono">{ada(claim.lovelace)} ADA</td>
+                    <td className="mono">{formatAda(claim.lovelace)}</td>
                     <td>{tx(claim.lockTxHash)}</td>
                     <td>{tx(claim.claimTx)}</td>
                   </tr>

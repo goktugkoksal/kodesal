@@ -8,7 +8,8 @@ import type { SellerSummary } from "@/server/reputation";
 import { cpuLabel, cpuShort, gpuShort } from "@/shared/hardware";
 import { ago } from "@/shared/money";
 import { sellerLine } from "@/shared/reputation";
-import { adaPerHour, duration, presence, timeOfDay } from "@/shared/units";
+import { perHourNumber } from "@/shared/format";
+import { duration, presence, timeOfDay } from "@/shared/units";
 
 /**
  * A machine on the marketplace: what it is, what it costs, who rents it out,
@@ -165,7 +166,7 @@ export function LiveMachine({ listing }: { listing: Listing }) {
         )}
         <div className="machine-foot">
           <p className="price-short">
-            {adaPerHour(listing.pricePerMinute)} <small>ADA/h</small>
+            {perHourNumber(listing.pricePerMinute)} <small>ADA/h</small>
           </p>
           <RentAction listing={{ id: listing.id, sellerKey: listing.sellerKey }} state="Online" />
         </div>

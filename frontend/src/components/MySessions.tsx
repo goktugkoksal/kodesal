@@ -9,7 +9,8 @@ import { storedSessions } from "@/client/session-key";
 import { useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import { mergeSessions, sessionState, type BrowserSession, type SessionRow, type SessionState } from "@/shared/sessions";
-import { ada, explorerTx, shorten } from "@/shared/units";
+import { formatAda } from "@/shared/format";
+import { explorerTx, shorten } from "@/shared/units";
 
 import { StateCard } from "./ui";
 import { chooseWallet } from "./WalletButton";
@@ -255,8 +256,8 @@ function Row({
       </span>
       <span className="figure mono">
         {session
-          ? `${session.minutes} of ${session.maxMinutes} min · ${ada(session.minutes * session.pricePerMinute)} ADA`
-          : locked !== undefined && `${ada(locked)} ADA locked`}
+          ? `${session.minutes} of ${session.maxMinutes} min · ${formatAda(session.minutes * session.pricePerMinute)}`
+          : locked !== undefined && `${formatAda(locked)} locked`}
       </span>
       <span className={`badge ${status.kind}`}>
         <span className="dot" aria-hidden="true" />
@@ -295,7 +296,7 @@ function Row({
             <p>
               {refundTx
                 ? "Your ADA is on its way back."
-                : `The deadline has passed and the contract still holds ${locked !== undefined ? `${ada(locked)} ADA` : "your ADA"}. One signature brings all of it back to the wallet that locked it.`}
+                : `The deadline has passed and the contract still holds ${locked !== undefined ? `${formatAda(locked)}` : "your ADA"}. One signature brings all of it back to the wallet that locked it.`}
             </p>
             {refundTx ? (
               <a href={explorerTx(network, refundTx)} target="_blank" rel="noreferrer" className="mono">

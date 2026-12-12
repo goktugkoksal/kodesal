@@ -8,17 +8,8 @@ import { loadLibrary, useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
 import { cpuLabel, MAX_MACHINE_NAME } from "@/shared/hardware";
-import {
-  adaPerHour,
-  adaPerMinute,
-  duration,
-  minuteOf,
-  perMinute,
-  shorten,
-  timeOfDay,
-  toLocalMinute,
-  toUtcMinute,
-} from "@/shared/units";
+import { perHourNumber, perMinuteNumber } from "@/shared/format";
+import { duration, minuteOf, perMinute, shorten, timeOfDay, toLocalMinute, toUtcMinute } from "@/shared/units";
 
 import { FundAgent } from "./FundAgent";
 import { PriceInput } from "./PriceInput";
@@ -45,7 +36,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
   const [token, setToken] = useState<string>();
   const offset = new Date().getTimezoneOffset();
 
-  const [price, setPrice] = useState(initial.seller === null ? "12" : adaPerHour(initial.pricePerMinute));
+  const [price, setPrice] = useState(initial.seller === null ? "12" : perHourNumber(initial.pricePerMinute));
   const [maxMinutes, setMaxMinutes] = useState(initial.seller === null ? 180 : initial.maxMinutes);
   const [always, setAlways] = useState(initial.openFrom === initial.openTo);
   const [from, setFrom] = useState("18:00");
@@ -170,7 +161,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                   : "Your PC is listed. Fund the agent so it can settle sessions."}
             </strong>
             <span>
-              <span className="mono">{adaPerHour(listing.pricePerMinute)}</span> ADA/h (<span className="mono">{adaPerMinute(listing.pricePerMinute)}</span> ADA/min), up to{" "}
+              <span className="mono">{perHourNumber(listing.pricePerMinute)}</span> ADA/h (<span className="mono">{perMinuteNumber(listing.pricePerMinute)}</span> ADA/min), up to{" "}
               {duration(listing.maxMinutes)} at a time.
             </span>
           </p>

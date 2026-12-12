@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { adaCents, adaPerMinute } from "@/shared/units";
+import { adaNumber, perMinuteNumber } from "@/shared/format";
 
 import { billingAt } from "./clock";
 
@@ -44,10 +44,10 @@ export function BillingPill({ example, startedAt }: { example: Example; startedA
         <b className="mono time">{billing ? billing.time : "--:--"}</b> played
       </span>
       <span>
-        <b className="mono">{billing ? adaCents(billing.billedLovelace) : "-.--"}</b> ADA billed
+        <b className="mono">{billing ? adaNumber(billing.billedLovelace) : "-.--"}</b> ADA billed
       </span>
       <span className="per-minute">
-        <b className="mono">+{adaPerMinute(example.pricePerMinute)}</b> ADA/min
+        <b className="mono">+{perMinuteNumber(example.pricePerMinute)}</b> ADA/min
       </span>
       <span className="example">Example</span>
     </p>

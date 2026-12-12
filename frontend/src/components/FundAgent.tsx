@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { loadLibrary, useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import { AGENT_MIN_LOVELACE, AGENT_SUGGESTED_ADA } from "@/shared/money";
-import { ADA, ada, explorerTx, shorten } from "@/shared/units";
+import { formatAda } from "@/shared/format";
+import { ADA, explorerTx, shorten } from "@/shared/units";
 
 import { chooseWallet } from "./WalletButton";
 
@@ -110,7 +111,7 @@ export function FundAgent({
       <dl className="rows">
         <div className={low ? undefined : balance === undefined ? undefined : "good"}>
           <dt>Agent balance</dt>
-          <dd className="mono">{balance === undefined ? "Not known yet" : `${ada(balance)} ADA`}</dd>
+          <dd className="mono">{balance === undefined ? "Not known yet" : formatAda(balance)}</dd>
         </div>
         {!compact && agentAddress !== null && (
           <div>
@@ -135,7 +136,7 @@ export function FundAgent({
       </dl>
       {low && (
         <p className="mark">
-          Under {ada(AGENT_MIN_LOVELACE)} ADA: a claim needs 5 ADA of collateral plus its fee, so the agent may not be
+          Under {formatAda(AGENT_MIN_LOVELACE)}: a claim needs 5 ADA of collateral plus its fee, so the agent may not be
           able to settle a session.
         </p>
       )}
