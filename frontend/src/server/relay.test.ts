@@ -4,6 +4,7 @@ import {
   signInviteRequest,
   signPin,
   signReceipt,
+  signGame,
   signScreen,
   type AgentReport,
   type AgentSignature,
@@ -16,7 +17,7 @@ import { openDb, type Db } from "./db";
 import { ApiError } from "./errors";
 import { seedListings } from "./fixtures";
 import { getListing, listListings } from "./listings";
-import { addAgentReport, agentView, readInvite, sessionAnswer, submitPin, submitScreen } from "./relay";
+import { addAgentReport, agentView, readInvite, sessionAnswer, submitGame, submitPin, submitScreen } from "./relay";
 import { addReceipt, endSession, getSession, refreshSettlement, registerSession } from "./sessions";
 
 const LOCK = "5b".repeat(32);
@@ -139,6 +140,38 @@ describe("the pairing PIN", () => {
     const answer = sessionAnswer(db, LOCK, NOW + 6_000);
     expect(answer?.pinSubmittedAt).toBe(NOW + 5_000);
     expect(JSON.stringify(answer)).not.toContain("4821");
+  });
+});
+
+describe("the game the buyer picked", () => {
+  const game = (appId = 730, secretKey = key.secretKey) => ({ appId, signature: signGame(secretKey, LOCK, appId) });
+
+  it("is held for the agent with the buyer's signature", () => {
+    expect(agentView(db, LOCK, NOW).game).toBeNull();
+    submitGame(db, LOCK, game(), NOW + 5_000);
+    expect(agentView(db, LOCK, NOW + 6_000).game).toEqual(game());
+  });
+
+  it("is replaced by a later pick", () => {
+    submitGame(db, LOCK, game(), NOW + 5_000);
+    submitGame(db, LOCK, game(1245620), NOW + 9_000);
+    expect(agentView(db, LOCK, NOW + 10_000).game).toEqual(game(1245620));
+  });
+
+  it("is refused unless the session key signed exactly that game", async () => {
+    const stranger = generateSessionKey();
+    expect(await refusal(() => submitGame(db, LOCK, game(730, stranger.secretKey), NOW))).toBe(422);
+    expect(await refusal(() => submitGame(db, LOCK, { ...game(), appId: 570 }, NOW))).toBe(422);
+    for (const bad of [{ appId: "730", signature: game().signature }, { appId: 0, signature: "" }, {}, null]) {
+      expect(await refusal(() => submitGame(db, LOCK, bad as never, NOW))).toBe(422);
+    }
+    expect(agentView(db, LOCK, NOW).game).toBeNull();
+  });
+
+  it("is refused once the session is over, and for a lock with no session", async () => {
+    expect(await refusal(() => submitGame(db, "6c".repeat(32), game(), NOW))).toBe(404);
+    endSession(db, LOCK, { signature: signEnd(key.secretKey, LOCK) }, NOW + 1_000);
+    expect(await refusal(() => submitGame(db, LOCK, game(), NOW + 2_000))).toBe(409);
   });
 });
 

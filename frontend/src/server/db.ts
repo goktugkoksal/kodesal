@@ -73,6 +73,15 @@ const SCHEMA = `
     -- The device pixel ratio in percent; width and height are CSS pixels.
     scale            INTEGER NOT NULL DEFAULT 100
   );
+  -- The game the buyer picked before renting, by its Steam app id, signed
+  -- with the session key; the agent starts it once they are signed in to
+  -- Steam, if it is one of the machine's installed games.
+  CREATE TABLE IF NOT EXISTS picks (
+    lock_tx_hash     TEXT PRIMARY KEY REFERENCES sessions (lock_tx_hash),
+    app_id           INTEGER NOT NULL,
+    signature        TEXT NOT NULL,
+    submitted_at     INTEGER NOT NULL
+  );
   -- What happened to a session besides receipts: the agent's signed reports
   -- (kind as the agent names it, "at" by the agent's clock) and the buyer's
   -- signed end signal (kind "end-signal", detail: the signature).
@@ -120,6 +129,7 @@ const LISTING_COLUMNS: [name: string, type: string][] = [
   ["open_from", "INTEGER NOT NULL DEFAULT 0"],
   ["open_to", "INTEGER NOT NULL DEFAULT 0"],
   ["name", "TEXT NOT NULL DEFAULT ''"],
+  ["steam_only", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 /**

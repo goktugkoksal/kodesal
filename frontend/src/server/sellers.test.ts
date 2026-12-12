@@ -105,6 +105,16 @@ describe("an agent's description of its machine", () => {
     });
   });
 
+  it("offers its desktop unless the agent says Steam is all it offers", async () => {
+    await described();
+    expect(getListing(db, ID, NOW)?.steamOnly).toBe(false);
+    await describeListing(db, note("describe", { ...machine, steamOnly: true }, NOW + 5), NOW + 5, checks);
+    expect(getListing(db, ID, NOW)?.steamOnly).toBe(true);
+    await describeListing(db, note("describe", { ...machine, steamOnly: false }, NOW + 9), NOW + 9, checks);
+    expect(getListing(db, ID, NOW)?.steamOnly).toBe(false);
+    await expect(describeListing(db, note("describe", { ...machine, steamOnly: "yes" }, NOW + 12), NOW + 12, checks)).rejects.toThrow();
+  });
+
   it("is not on offer before a seller is bound", async () => {
     await described();
     expect(listListings(db, {}, NOW)).toEqual([]);

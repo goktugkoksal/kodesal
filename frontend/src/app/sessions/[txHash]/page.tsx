@@ -26,7 +26,7 @@ export default async function SessionPage({ params, searchParams }: Props) {
   return (
     <SessionMeter
       lockTxHash={txHash}
-      listing={listing && { id: listing.id, title: listing.title, city: listing.city }}
+      listing={listing && { id: listing.id, title: listing.title, city: listing.city, steamOnly: listing.steamOnly }}
       network={config.network}
       feeBps={config.deployment?.feeBps}
       settingsPolicyId={config.deployment?.settings.policyId}

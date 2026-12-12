@@ -85,7 +85,9 @@ export default async function ListingPage({ params }: Props) {
             Games on this machine
           </h2>
           {listing.games.length === 0 ? (
-            <p className="muted">None listed. Sign in to Steam and install your own.</p>
+            <p className="muted">
+              {listing.steamOnly ? "None installed yet." : "None listed. Sign in to Steam and install your own."}
+            </p>
           ) : (
             <ul className="chips">
               {listing.games.map((game) => (
@@ -97,6 +99,12 @@ export default async function ListingPage({ params }: Props) {
             You sign in to Steam with your own account. Use the Steam app&apos;s QR code so your
             password never touches this PC.
           </p>
+          {listing.steamOnly && (
+            <p className="note" style={{ marginTop: 8, maxWidth: "62ch" }}>
+              Only games installed on this PC can be played. New downloads are removed when your session
+              ends.
+            </p>
+          )}
         </section>
 
         <div className="section">

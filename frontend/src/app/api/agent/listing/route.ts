@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
  *   { at, detail, signature: { key, signature } }
  *
  * An agent describes its machine; detail is JSON { agentAddress, gpu, vramGb,
- * cpu, ramGb, os, city, country, games: [{ appId, name }], onboardHash? }.
+ * cpu, ramGb, os, city, country, games: [{ appId, name }], steamOnly?, onboardHash? }.
  * Signed (CIP-8) with the agent's claim key, which is what names the listing.
  * Answers { id, seller, token }.
  */

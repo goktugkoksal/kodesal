@@ -16,6 +16,8 @@ export type Machine = {
   city: string;
   country: string;
   games: SteamGame[];
+  /** Steam is all the machine offers: buyers pick among `games` and can add none. */
+  steamOnly?: boolean;
 };
 
 const GIB = 1024 ** 3;

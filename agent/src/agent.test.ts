@@ -1,6 +1,7 @@
 import {
   generateSessionKey,
   signEnd,
+  signGame,
   signPin,
   signReceipt,
   signScreen,
@@ -841,6 +842,125 @@ describe("playing in the browser", () => {
   it("does not wait for a screen when nothing on the machine follows it", async () => {
     await agent.tick();
     expect(access.screens).toEqual([undefined]);
+  });
+
+  describe("on a Steam-only machine, with a game the buyer picked", () => {
+    /** What the game launcher was told, in order. */
+    let steps: string[];
+    const pick = (appId: number, secretKey = key.secretKey, signedFor = appId) => {
+      world.views.get(LOCK)!.game = { appId, signature: signGame(secretKey, LOCK, signedFor) };
+    };
+    beforeEach(() => {
+      steps = [];
+      agent = new Agent({
+        ...world.deps(),
+        games: { step: async (session, appId) => void steps.push(`${session.slice(0, 8)} ${appId}`) },
+      });
+    });
+
+    it("tells the launcher on every look once the buyer's stream runs, not before", async () => {
+      world.open();
+      pick(730);
+      await agent.tick();
+      await agent.tick();
+      expect(world.kinds()).toEqual(["accepted", "invite"]);
+      expect(steps).toEqual([]);
+      access.buyerJoined = true;
+      await agent.tick();
+      expect(world.kinds()).toEqual(["accepted", "invite", "paired"]);
+      await agent.tick();
+      await agent.tick();
+      expect(steps).toEqual(["5b5b5b5b 730", "5b5b5b5b 730"]);
+    });
+
+    it("takes a game that is picked after the buyer is in", async () => {
+      await playing(1);
+      expect(steps).toEqual([]);
+      pick(1245620);
+      await agent.tick();
+      expect(steps).toEqual(["5b5b5b5b 1245620"]);
+    });
+
+    it("takes no game the session key did not sign, nor one changed after it was signed", async () => {
+      await playing(1);
+      pick(730, generateSessionKey().secretKey);
+      await agent.tick();
+      pick(570, key.secretKey, 730);
+      await agent.tick();
+      world.views.get(LOCK)!.game = { appId: 730, signature: "" };
+      await agent.tick();
+      expect(steps).toEqual([]);
+    });
+
+    it("gives up without a word when the session ends", async () => {
+      await playing(2);
+      pick(730);
+      await agent.tick();
+      expect(steps).toHaveLength(1);
+      world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+      await agent.tick();
+      await agent.tick();
+      expect(steps).toHaveLength(1);
+      expect(world.kinds()).toContain("ended");
+    });
+
+    it("starts nothing where no launcher is set up", async () => {
+      agent = new Agent(world.deps());
+      await playing(1);
+      pick(730);
+      await agent.tick();
+      expect(steps).toEqual([]);
+      expect(world.kinds()).toEqual(["accepted", "invite", "paired"]);
+    });
+  });
+
+  describe("with nobody on the machine", () => {
+    let idle: number;
+    beforeEach(() => {
+      idle = 0;
+      agent = new Agent({ ...world.deps(), idle: async () => void idle++ });
+    });
+
+    it("says so at the end of every look", async () => {
+      world.escrows = [];
+      await agent.tick();
+      await agent.tick();
+      expect(idle).toBe(2);
+    });
+
+    it("does not say so while a session holds the machine, and does again once it is closed", async () => {
+      await playing(2);
+      expect(idle).toBe(0);
+      world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+      await agent.tick();
+      world.escrows = [];
+      await agent.tick();
+      expect(idle).toBeGreaterThan(0);
+    });
+
+    it("does not say so while the last buyer is not shut out", async () => {
+      await playing(2);
+      access.closeFails = true;
+      world.views.get(LOCK)!.endSignal = signEnd(key.secretKey, LOCK);
+      await agent.tick();
+      world.escrows = [];
+      await agent.tick();
+      expect(idle).toBe(0);
+      access.closeFails = false;
+      await agent.tick();
+      expect(idle).toBe(1);
+    });
+
+    it("does not say so before the closing at the agent's start is done", async () => {
+      agent = new Agent({ ...world.deps(), idle: async () => void idle++, cleanStart: true });
+      world.escrows = [];
+      access.closeFails = true;
+      await agent.tick();
+      expect(idle).toBe(0);
+      access.closeFails = false;
+      await agent.tick();
+      expect(idle).toBe(1);
+    });
   });
 
   describe("at the agent's start", () => {

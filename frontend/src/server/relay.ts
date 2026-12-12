@@ -1,7 +1,9 @@
 import {
   AGENT_REPORT_KINDS,
+  isAppId,
   isScreen,
   verifyAgentReport,
+  verifyGame,
   verifyInviteRequest,
   verifyPin,
   verifyScreen,
@@ -26,7 +28,7 @@ import {
 
 // What the buyer's page and the seller's agent tell each other besides
 // receipts. The backend carries it and vouches for none of it: the buyer's
-// PIN and screen are signed with the session key, the agent's reports with its claim key,
+// PIN, screen and picked game are signed with the session key, the agent's reports with its claim key,
 // and each side checks the other's signature again on arrival.
 //
 // One thing it carries is a secret: the invite that lets the buyer play in
@@ -42,6 +44,8 @@ export type SignedPin = { pin: string; signature: string };
 /** The buyer's screen (CSS pixels, refresh rate, pixel ratio in percent) with the session key's signature over it. */
 export type SignedScreen = { width: number; height: number; hz: number; scale: number; signature: string };
 
+/** The game the buyer picked, by its Steam app id, with the session key's signature over it. */
+export type SignedGame = { appId: number; signature: string };
 /** The buyer's way into the stream from a browser. */
 export type Invite = { url: string; pin: string };
 
@@ -62,6 +66,8 @@ export type AgentView = {
   pin: (SignedPin & { submittedAt: number }) | null;
   /** The size of the buyer's screen, once their page sent it. */
   screen: SignedScreen | null;
+  /** The game the buyer picked, if they picked one. */
+  game: SignedGame | null;
   /** The buyer's signature over the end of the session, once they ended it. */
   endSignal: string | null;
   events: AgentEvent[];
@@ -119,6 +125,10 @@ export function agentView(db: Db, lockTxHash: string, now: number): AgentView {
       (db.prepare("SELECT width, height, hz, scale, signature FROM screens WHERE lock_tx_hash = ?").get(lockTxHash) as
         | SignedScreen
         | undefined) ?? null,
+    game:
+      (db.prepare("SELECT app_id AS appId, signature FROM picks WHERE lock_tx_hash = ?").get(lockTxHash) as
+        | SignedGame
+        | undefined) ?? null,
     endSignal: end?.detail ?? null,
     events: agentEvents(db, lockTxHash),
     now,
@@ -174,6 +184,27 @@ export function submitScreen(db: Db, lockTxHash: string, request: SignedScreen, 
        width = excluded.width, height = excluded.height, hz = excluded.hz, scale = excluded.scale,
        signature = excluded.signature, submitted_at = excluded.submitted_at`,
   ).run(lockTxHash, width, height, hz, scale, signature, now);
+}
+
+/**
+ * Hold the game the buyer picked until the agent collects it. Only the holder
+ * of the session key can have a game started on the machine, and which games
+ * can be is for the agent to say: it ignores one that is not installed there.
+ */
+export function submitGame(db: Db, lockTxHash: string, request: SignedGame, now: number): void {
+  const session = requireSession(db, lockTxHash);
+  const { appId, signature } = request ?? {};
+  if (!isAppId(appId) || typeof signature !== "string" || !verifyGame(session.sessionVk, lockTxHash, appId, signature)) {
+    throw new ApiError(422, "A game is { appId }, a Steam app id, signed with the session key of this session");
+  }
+  if (session.status !== "active") {
+    throw new ApiError(409, "This session is over; nothing is started on its machine any more");
+  }
+  db.prepare(
+    `INSERT INTO picks (lock_tx_hash, app_id, signature, submitted_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (lock_tx_hash) DO UPDATE SET
+       app_id = excluded.app_id, signature = excluded.signature, submitted_at = excluded.submitted_at`,
+  ).run(lockTxHash, appId, signature, now);
 }
 
 /** The invite in an agent's report, if it is a web link and a PIN of digits. */

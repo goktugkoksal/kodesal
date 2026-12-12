@@ -22,7 +22,7 @@ import { chooseWallet } from "./WalletButton";
 type Props = {
   lockTxHash: string;
   /** The listing the lock was made for, as far as the server or the URL knows. */
-  listing: { id: string; title: string; city: string } | undefined;
+  listing: { id: string; title: string; city: string; steamOnly?: boolean } | undefined;
   network: Network;
   /** The platform's share of what is played, in basis points; undefined when not known. */
   feeBps: number | undefined;
@@ -126,6 +126,31 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
       clearTimeout(timer);
     };
   }, [secretKey, registered, lockTxHash]);
+
+  // Tell the machine which game was picked before renting, once: the
+  // seller's agent starts it after the Steam sign-in, if it is installed there.
+  const pickedApp = typeof key === "object" ? key.game?.appId : undefined;
+  useEffect(() => {
+    if (secretKey === undefined || pickedApp === undefined || !registered) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    const send = async () => {
+      try {
+        const { signGame } = await loadLibrary();
+        if (stopped) return;
+        await api.postGame(lockTxHash, pickedApp, signGame(secretKey, lockTxHash, pickedApp));
+      } catch {
+        // Without it the session opens on Steam, where the game can be started by hand.
+        if (!stopped && ++attempts < 4) timer = setTimeout(send, 3_000);
+      }
+    };
+    void send();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [secretKey, pickedApp, registered, lockTxHash]);
 
   // The receipt worker: signs and sends a receipt for every minute, follows
   // what the seller's agent reports, and ends the session at the last minute.
@@ -650,6 +675,17 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
       {refusal && (
         <p className="problem">
           The seller&apos;s machine refused this lock: {refusal.detail}. It will not be served or paid.
+        </p>
+      )}
+
+      {listing?.steamOnly && !trouble && (
+        <p className="note" style={{ marginTop: 20 }}>
+          {typeof key === "object" && key.game && (
+            <>
+              <strong>{key.game.name}</strong> starts by itself once you have signed in to Steam.{" "}
+            </>
+          )}
+          Only games installed on this PC can be played. New downloads are removed when your session ends.
         </p>
       )}
 

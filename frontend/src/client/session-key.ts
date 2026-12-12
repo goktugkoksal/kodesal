@@ -3,7 +3,13 @@
 // reload does not end the session. No request carries the secret half: only
 // the signatures made with it leave the page.
 
-export type StoredSessionKey = { publicKey: string; secretKey: string; listingId: string };
+export type StoredSessionKey = {
+  publicKey: string;
+  secretKey: string;
+  listingId: string;
+  /** The Steam game picked before renting, if one was: the machine starts it after the Steam sign-in. */
+  game?: { appId: number; name: string };
+};
 
 const slot = (lockTxHash: string) => `cafe.session.${lockTxHash}`;
 

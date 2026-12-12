@@ -3,11 +3,13 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, win32 } from "node:path";
 
 import type { BuyerAccess } from "./access.js";
+import { activeUser } from "./games.js";
 
 // On a machine that is rented out as a Steam machine, a buyer signs in to
 // Steam with their own account. When their session ends, that account must
 // not be there for the next buyer: Steam is closed and every login it
-// remembers is removed. Games and their settings stay.
+// remembers is removed. The seller's games and their settings stay; games
+// the buyer added are removed after the sign-out (games.ts).
 //
 // Where Steam for Windows keeps a login:
 //   <Steam>\config\loginusers.vdf            the accounts it offers at sign-in
@@ -15,6 +17,7 @@ import type { BuyerAccess } from "./access.js";
 //   %LOCALAPPDATA%\Steam\local.vdf           "ConnectCache" of current clients
 //   %LOCALAPPDATA%\Steam\htmlcache           the cookies of its store and community pages
 //   HKCU\Software\Valve\Steam                AutoLoginUser, RememberPassword
+//   HKCU\Software\Valve\Steam\ActiveProcess  ActiveUser: the account signed in right now, 0 for none
 //
 // The agent runs as SYSTEM, not as the account that plays, so it is told that
 // account's profile folder and SID and reaches its registry under HKEY_USERS.
@@ -173,9 +176,18 @@ export class SteamSignOut {
     }
   }
 
-  /** Forget every login, closing Steam for it when there is one. Throws, naming what failed, unless nobody is left signed in. */
-  async run(): Promise<void> {
-    if (!(await this.signedIn())) return;
+  /** Whether somebody is signed in to Steam right now, as Steam itself says in the registry. */
+  async activeUser(): Promise<boolean> {
+    return activeUser(await this.system.readRegistry(`${this.key}\\ActiveProcess`, "ActiveUser"));
+  }
+
+  /**
+   * Forget every login, closing Steam for it when there is one. Throws, naming
+   * what failed, unless nobody is left signed in. `then` is run once nobody is
+   * signed in any more, while Steam is still held closed if it had to be.
+   */
+  async run(then?: () => Promise<void>): Promise<void> {
+    if (!(await this.signedIn())) return then?.();
     const { system } = this;
     const { pauseFile } = this.places;
     // Without the pause Steam is still closed below; it only comes back sooner.
@@ -187,6 +199,7 @@ export class SteamSignOut {
         if (!(await this.gone(KILL_WAIT_MS))) throw new Error("Steam sign-out: Steam is still running");
       }
       await this.forget();
+      await then?.();
     } finally {
       // Steam may start again: by now at its sign-in screen.
       await system.remove(pauseFile).catch(() => undefined);
@@ -220,6 +233,8 @@ export class SteamSignOut {
       if (cleared !== text) await system.write(config, cleared);
     });
     await attempt(() => system.remove(win32.join(local, "htmlcache")));
+    // A Steam that was killed leaves the account it had signed in named here.
+    await system.setRegistry(`${key}\\ActiveProcess`, "ActiveUser", 0).catch(() => undefined);
     if (failures.length > 0) throw new Error(`Steam sign-out: ${failures.join("; ")}`);
   }
 }
@@ -229,7 +244,16 @@ export class SteamSignOut {
  * A close is not done until the sign-out is: the agent lets no next buyer in
  * before that, as with a stream it could not stop.
  */
-export function withSteamSignOut(access: BuyerAccess, steam: SteamSignOut): BuyerAccess {
+export function withSteamSignOut(
+  access: BuyerAccess,
+  steam: SteamSignOut,
+  games?: {
+    /** A buyer is about to be let onto the machine. */
+    letIn(session: string): void;
+    /** Remove what buyers added to Steam's libraries; never throws. */
+    clean(): Promise<void>;
+  },
+): BuyerAccess {
   // The session that is on the machine, as far as this process let it in.
   let holder: string | undefined;
   return {
@@ -240,11 +264,12 @@ export function withSteamSignOut(access: BuyerAccess, steam: SteamSignOut): Buye
     pair: (pin, clientName) => access.pair(pin, clientName),
     invite(session) {
       holder = session.session;
+      games?.letIn(session.session);
       return access.invite(session);
     },
     async close(session) {
       // A close that comes late for an earlier session: the Steam that runs
-      // now is a newer buyer's.
+      // now is a newer buyer's, and so is what it downloads.
       const late = holder !== undefined && holder !== session;
       let failure: unknown;
       try {
@@ -254,7 +279,8 @@ export function withSteamSignOut(access: BuyerAccess, steam: SteamSignOut): Buye
       }
       if (!late) {
         try {
-          await steam.run();
+          // After the sign-out: a Steam with somebody signed in goes on downloading.
+          await steam.run(games && (() => games.clean()));
         } catch (error) {
           failure ??= error;
         }

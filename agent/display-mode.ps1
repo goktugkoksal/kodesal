@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     Lists the displays of this Windows session, changes the mode of one, or
-    puts them all back in the mode Windows keeps for them.
+    puts them all back in the mode Windows keeps for them. Also starts a Steam
+    game in this session.
 
 .DESCRIPTION
     Part of the Cafe Agent. The agent runs as SYSTEM, outside every desktop,
@@ -11,13 +12,17 @@
     account buyers play in (setup-seller.ps1 registers it); the answer is
     left in the same folder.
 
-      <Exchange>\request.json   { id, action: list | set | restore, device, width, height, hz }
+      <Exchange>\request.json   { id, action: list | set | restore | launch, device, width, height, hz, appid }
       <Exchange>\result.json    { id, ok, error?, displays: [{ device, card, primary, current: [w, h, hz], modes: [[w, h, hz], ...] }] }
 
     A mode is set for now only (ChangeDisplaySettingsEx without
     CDS_UPDATEREGISTRY): "restore" is Windows' own return to the mode in its
     registry, and so is a restart. Only displays that are part of the desktop
     are listed, with the modes their driver lists at 32 bits per pixel.
+
+    "launch" hands steam://rungameid/<appid> to Steam, which starts the game
+    for whoever is signed in; its answer lists no displays. The agent asks for
+    it once the buyer has signed in to Steam, for the game they picked.
 
 .PARAMETER Exchange
     The folder the request is read from and the answer is written to.
@@ -210,6 +215,13 @@ function ConvertTo-DisplayRecord {
     }
 }
 
+function Get-GameUrl {
+    param([string]$AppId)
+    # What starts a game through Steam, for an app id of digits only; nothing otherwise.
+    if ($AppId -notmatch '^[1-9][0-9]{0,9}$') { return $null }
+    return "steam://rungameid/$AppId"
+}
+
 function Write-Answer {
     param([System.Collections.IDictionary]$Answer)
     # Written whole or not at all: under another name first, then moved.
@@ -227,9 +239,25 @@ try {
     $request = [IO.File]::ReadAllText((Join-Path $Exchange 'request.json')) | ConvertFrom-Json
     $id = "$($request.id)"
     if ($id -notmatch '^[0-9a-f]{16}$') { throw 'the request carries no id' }
-    Add-Type -TypeDefinition $Source
-
     $action = "$($request.action)"
+    if ($action -eq 'launch') {
+        $url = Get-GameUrl -AppId "$($request.appid)"
+        if ($null -eq $url) { throw 'the request names no game' }
+        # Steam itself when this account knows where it is: that also works
+        # where Steam is the account's shell and nothing else opens links.
+        $steam = $null
+        try { $steam = "$((Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction Stop).SteamExe)" } catch { $steam = $null }
+        if (-not [string]::IsNullOrWhiteSpace($steam) -and (Test-Path -LiteralPath $steam)) {
+            Start-Process -FilePath $steam -ArgumentList $url
+        }
+        else {
+            Start-Process -FilePath $url
+        }
+        Write-Answer -Answer @{ id = $id; ok = $true; displays = @() }
+        return
+    }
+
+    Add-Type -TypeDefinition $Source
     if ($action -eq 'set') {
         $device = "$($request.device)"
         if ($device -notmatch '^\\\\\.\\DISPLAY\d{1,3}$') { throw 'the request names no display' }

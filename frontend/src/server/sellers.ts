@@ -49,6 +49,8 @@ export type Description = {
   city: string;
   country: string;
   games: SteamGame[];
+  /** Steam is all the machine offers; an agent that does not say is taken to offer its desktop. */
+  steamOnly: boolean;
   /** SHA-256 of the secret in the agent's onboarding link, in hex. */
   onboardHash?: string;
 };
@@ -135,6 +137,7 @@ function parseDescription(detail: string): Description | undefined {
     city: text(json.city, 80),
     country: text(json.country, 80),
     games,
+    steamOnly: json.steamOnly === undefined ? false : json.steamOnly === true ? true : json.steamOnly === false ? false : undefined,
     onboardHash: json.onboardHash === undefined ? undefined : String(json.onboardHash),
   };
   if (Object.entries(description).some(([key, value]) => key !== "onboardHash" && value === undefined)) {
@@ -154,7 +157,7 @@ export async function describeListing(db: Db, request: Signed, now: number, chec
   if (described === undefined) {
     throw new ApiError(
       400,
-      "A description is { agentAddress, gpu, vramGb, cpu, ramGb, os, city, country, games: [{ appId, name }], onboardHash? }",
+      "A description is { agentAddress, gpu, vramGb, cpu, ramGb, os, city, country, games: [{ appId, name }], steamOnly?, onboardHash? }",
     );
   }
   let owner: string | undefined;
@@ -186,6 +189,7 @@ export async function describeListing(db: Db, request: Signed, now: number, chec
     country: described.country,
     games: JSON.stringify(described.games.map((game) => game.name)),
     steam: JSON.stringify(described.games),
+    steamOnly: described.steamOnly ? 1 : 0,
     claimKey,
     agentAddress: described.agentAddress,
     at: request.at,
@@ -196,10 +200,12 @@ export async function describeListing(db: Db, request: Signed, now: number, chec
     db.prepare(
       `INSERT INTO listings (
          id, title, gpu, vram_gb, cpu, ram_gb, os, city, country, games, steam, price_per_minute,
-         max_minutes, seller, claim_key, description, agent_address, described_at, last_seen_at, onboard_hash
+         max_minutes, seller, claim_key, description, agent_address, described_at, last_seen_at, onboard_hash,
+         steam_only
        ) VALUES (
          @id, @title, @gpu, @vramGb, @cpu, @ramGb, @os, @city, @country, @games, @steam, 0,
-         0, '', @claimKey, '', @agentAddress, @at, @now, @onboardHash
+         0, '', @claimKey, '', @agentAddress, @at, @now, @onboardHash,
+         @steamOnly
        )`,
     ).run(values);
   } else {
@@ -208,7 +214,7 @@ export async function describeListing(db: Db, request: Signed, now: number, chec
     db.prepare(
       `UPDATE listings SET
          title = @title, gpu = @gpu, vram_gb = @vramGb, cpu = @cpu, ram_gb = @ramGb, os = @os,
-         city = @city, country = @country, games = @games, steam = @steam, description = '',
+         city = @city, country = @country, games = @games, steam = @steam, steam_only = @steamOnly, description = '',
          agent_address = @agentAddress, described_at = @at, last_seen_at = @now,
          onboard_hash = CASE WHEN bound_at IS NULL THEN COALESCE(@onboardHash, onboard_hash) ELSE NULL END
        WHERE id = @id`,

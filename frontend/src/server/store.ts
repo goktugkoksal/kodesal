@@ -9,7 +9,7 @@ type Store = { db: Db; config: Config; chain: ChainReader | undefined; version: 
 // not open the database again. VERSION goes up whenever the database layout
 // or what a store holds changes, so that a dev server that reloads this
 // module builds its store anew instead of running on the old one.
-const VERSION = 4;
+const VERSION = 5;
 const holder = globalThis as { __cafeStore?: Partial<Store> & Pick<Store, "db"> };
 
 /** The database, the configuration and the chain reader. */

@@ -8,9 +8,9 @@ import { blake2b } from "@noble/hashes/blake2b";
 // messages, so each one is signed by the party it comes from:
 //
 //   the buyer   signs the Moonlight pairing PIN, the size of their screen,
-//               the request for the invite to play in the browser and the
-//               end of the session with the session key, the same key that
-//               signs receipts;
+//               the game they picked, the request for the invite to play in
+//               the browser and the end of the session with the session key,
+//               the same key that signs receipts;
 //   the agent   signs what it reports about a session with its claim key,
 //               the key the escrow datum names (CIP-8 message signing).
 //
@@ -77,6 +77,16 @@ function screenMessage(lockTxHash: string, screen: Screen): Uint8Array {
   return text(`cafe/screen/${lock(lockTxHash)}/${screen.width}x${screen.height}@${screen.hz}*${screen.scale}`);
 }
 
+/** Whether `appId` can be a Steam app id: a whole number that fits 32 bits. */
+export function isAppId(appId: unknown): appId is number {
+  return typeof appId === "number" && Number.isInteger(appId) && appId >= 1 && appId <= 0xffff_ffff;
+}
+
+function gameMessage(lockTxHash: string, appId: number): Uint8Array {
+  if (!isAppId(appId)) throw new Error("A game is told by its Steam app id, a whole number");
+  return text(`cafe/game/${lock(lockTxHash)}/${appId}`);
+}
+
 const endMessage = (lockTxHash: string) => text(`cafe/end/${lock(lockTxHash)}`);
 
 function inviteMessage(lockTxHash: string, at: number): Uint8Array {
@@ -126,6 +136,20 @@ export function verifyScreen(
   signature: string,
 ): boolean {
   return verify(publicKey, () => screenMessage(lockTxHash, screen), signature);
+}
+
+/**
+ * Sign the game the buyer picked for a session, by its Steam app id: the one
+ * the machine starts for them once they have signed in to Steam. Returns the
+ * 64-byte signature in hex.
+ */
+export function signGame(secretKey: string, lockTxHash: string, appId: number): string {
+  return bytesToHex(ed25519.sign(gameMessage(lockTxHash, appId), hexToBytes(secretKey)));
+}
+
+/** Whether the session key signed this game for this session. */
+export function verifyGame(publicKey: string, lockTxHash: string, appId: number, signature: string): boolean {
+  return verify(publicKey, () => gameMessage(lockTxHash, appId), signature);
 }
 
 /** Sign "this session is over". Returns the 64-byte signature in hex. */
@@ -242,7 +266,8 @@ async function signerOf(message: string, signature: AgentSignature): Promise<str
  * What an agent says about the machine it runs on, signed like its reports:
  *
  *   describe   what the machine is; detail: JSON of its hardware, installed
- *              games, location and the agent's address
+ *              games, location and the agent's address, and whether Steam is
+ *              all it offers
  *   heartbeat  the agent is running; detail: JSON { lovelace }, its balance
  */
 export const LISTING_NOTE_KINDS = ["describe", "heartbeat"] as const;

@@ -1,4 +1,5 @@
 import {
+  verifyGame,
   verifyPin,
   verifyScreen,
   type AgentReport,
@@ -17,7 +18,9 @@ import { sessionEnd, trustedReceipt, type SignedReceipt, type Timing } from "./s
 //   new escrow     check it; accept it (or refuse it, saying why)
 //   accepted       let the buyer in: make their invitation to play in the
 //                  browser and watch for them to join, or hand the PIN their
-//                  Moonlight shows to Sunshine; report the outcome. A machine
+//                  Moonlight shows to Sunshine; report the outcome. On a
+//                  Steam-only machine, start the game they picked once they
+//                  are signed in to Steam. A machine
 //                  that cannot get ready for ninety seconds gives the session
 //                  up and says so, so that the buyer is not left waiting
 //   session over   shut the buyer out, then claim with the latest receipt
@@ -49,6 +52,13 @@ export type AgentDeps = {
   /** This machine's clock, used until the backend's is known for a session. */
   now(): number;
   log(line: string): void;
+  /**
+   * Steam-only machines: starts the game the buyer picked once they have
+   * signed in to Steam. Told on every look at a session that is let in.
+   */
+  games?: { step(session: string, appId: number): Promise<void> };
+  /** Called at the end of a look that found no session on the machine and nothing left to close. */
+  idle?(): Promise<void>;
   /**
    * Shut everybody out once when the agent starts with no session running:
    * whatever an earlier run, or the seller, left on the machine (a live
@@ -139,6 +149,13 @@ export class Agent {
       }
     }
     this.serving = serving;
+    if (serving === undefined && !this.startOwed && this.cleanupOwed.size === 0) {
+      try {
+        await this.deps.idle?.();
+      } catch (error) {
+        log(reason(error));
+      }
+    }
   }
 
   /** Move one escrow a step along. Resolves to whether its session holds the machine. */
@@ -283,7 +300,16 @@ export class Agent {
       this.deps.log(`${id}: invitation to play in the browser made and sent to the buyer`);
       return;
     }
-    if (has(view, "paired") || !(await this.deps.access.joined())) return;
+    if (has(view, "paired")) {
+      // Only a game the session key signed for is started, and which games
+      // can be is the machine's own business.
+      const { game } = view;
+      if (this.deps.games !== undefined && game != null && verifyGame(datum.sessionVk, lockTxHash, game.appId, game.signature)) {
+        await this.deps.games.step(lockTxHash, game.appId);
+      }
+      return;
+    }
+    if (!(await this.deps.access.joined())) return;
     await this.report(lockTxHash, "paired", "", view.now);
     this.deps.log(`${id}: the buyer's stream is running; the clock starts`);
   }

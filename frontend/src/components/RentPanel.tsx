@@ -20,8 +20,11 @@ const SLOW_AFTER_MS = 15_000;
 /** What a lock transaction costs in network fees, roughly. */
 const LOCK_FEE = "0.2";
 
+/** Steam's own picture of a game, as its store shows it. */
+const headerImage = (appId: number) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/header.jpg`;
+
 /**
- * Pick a duration and lock its full price in the escrow. The session key
+ * Pick a duration, on a Steam machine a game too, and lock the full price in the escrow. The session key
  * pair is made here, in the browser: only its public half goes into the
  * transaction, and the secret half is kept in this browser to sign receipts.
  */
@@ -35,6 +38,9 @@ export function RentPanel(props: {
   const router = useRouter();
   const presets = durationChoices(listing.maxMinutes);
   const [minutes, setMinutes] = useState(presets.includes(60) ? 60 : presets[0] ?? listing.maxMinutes);
+  // The game to have started after the Steam sign-in; undefined: just Steam.
+  const [appId, setAppId] = useState<number>();
+  const game = listing.steamOnly ? listing.steam.find((one) => one.appId === appId) : undefined;
   const [step, setStep] = useState<Step>("idle");
   const [problem, setProblem] = useState<string>();
   const [waited, setWaited] = useState(0);
@@ -78,7 +84,7 @@ export function RentPanel(props: {
       // Kept before anything is signed: once the lock is on-chain, this key
       // is the only way to sign receipts for it.
       lockTxHash = built.txHash;
-      saveSessionKey(lockTxHash, { ...key, listingId: listing.id });
+      saveSessionKey(lockTxHash, { ...key, listingId: listing.id, ...(game && { game }) });
 
       setStep("signing");
       await built.sign();
@@ -175,6 +181,47 @@ export function RentPanel(props: {
         </div>
       </fieldset>
 
+      {listing.steamOnly && listing.steam.length > 0 && (
+        <fieldset>
+          <legend>Start with</legend>
+          <div className="games">
+            <label className={game === undefined ? "chosen" : undefined}>
+              <input type="radio" name="game" checked={game === undefined} onChange={() => setAppId(undefined)} />
+              <span className="game-art steam" aria-hidden="true" />
+              <span>Just open Steam</span>
+            </label>
+            {listing.steam.map((one) => (
+              <label key={one.appId} className={one.appId === game?.appId ? "chosen" : undefined}>
+                <input
+                  type="radio"
+                  name="game"
+                  checked={one.appId === game?.appId}
+                  onChange={() => setAppId(one.appId)}
+                />
+                <span className="game-art" aria-hidden="true">
+                  {/* A game Steam has no picture for keeps the empty frame. */}
+                  <img
+                    src={headerImage(one.appId)}
+                    alt=""
+                    width={92}
+                    height={43}
+                    loading="lazy"
+                    onError={(event) => {
+                      event.currentTarget.style.visibility = "hidden";
+                    }}
+                  />
+                </span>
+                <span>{one.name}</span>
+              </label>
+            ))}
+          </div>
+          <p className="note" style={{ marginTop: 10 }}>
+            Installed on this PC. You need to own it on Steam.
+            {game && <> It starts by itself once you have signed in to Steam.</>}
+          </p>
+        </fieldset>
+      )}
+
       <dl className="rows box">
         <div>
           <dt>Locked now</dt>
@@ -207,6 +254,11 @@ export function RentPanel(props: {
       </span>
       {problem && <p className="problem" style={{ marginTop: 0 }}>{problem}</p>}
       <p className="note">One approval in your wallet. End anytime; unused ADA comes straight back.</p>
+      {listing.steamOnly && (
+        <p className="note">
+          Only games installed on this PC can be played. New downloads are removed when your session ends.
+        </p>
+      )}
     </>
   );
 }

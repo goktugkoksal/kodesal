@@ -31,20 +31,35 @@ export type AgentState = {
 
 export type StateStore = { load(): AgentState; save(state: AgentState): void };
 
-/** The state in a JSON file readable by its owner only. A missing or broken file is an empty state. */
+const STATE_KEYS = ["onboardToken", "seller", "listingId"] as const;
+
+/**
+ * The state in a JSON file readable by its owner only. A missing or broken
+ * file is an empty state. The file holds more than the listing's state (the
+ * seller's Steam games, see games.ts): what else is in it stays as it is.
+ */
 export function fileState(path: string): StateStore {
+  const whole = (): Record<string, unknown> => {
+    if (!existsSync(path)) return {};
+    try {
+      const json = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+      return json !== null && typeof json === "object" && !Array.isArray(json) ? json : {};
+    } catch {
+      return {};
+    }
+  };
   return {
     load() {
-      if (!existsSync(path)) return {};
-      try {
-        const json = JSON.parse(readFileSync(path, "utf-8")) as AgentState;
-        return json !== null && typeof json === "object" ? json : {};
-      } catch {
-        return {};
-      }
+      const json = whole();
+      const state: AgentState = {};
+      for (const key of STATE_KEYS) if (typeof json[key] === "string") state[key] = json[key];
+      return state;
     },
     save(state) {
-      writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+      const others = Object.fromEntries(
+        Object.entries(whole()).filter(([key]) => !(STATE_KEYS as readonly string[]).includes(key)),
+      );
+      writeFileSync(path, `${JSON.stringify({ ...state, ...others }, null, 2)}\n`, { mode: 0o600 });
     },
   };
 }

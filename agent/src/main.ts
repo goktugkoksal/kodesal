@@ -27,6 +27,7 @@ import type { Escrow } from "./checks.js";
 import { agentSettings, type AgentSettings } from "./config.js";
 import { detectMachine, realSystem } from "./detect.js";
 import { chooseDisplay, windowsDisplaySystem, withDisplayMatch } from "./display.js";
+import { fileSection, GameLauncher, SellerGames, type SteamState } from "./games.js";
 import { firstSettings, withAgentKey } from "./keyfile.js";
 import { addressLovelace, fileState, ListingPublisher } from "./listing.js";
 import { chooseApp, MoonlightWeb } from "./moonlightweb.js";
@@ -46,7 +47,9 @@ import { SunshineApi } from "./sunshine.js";
 //                      from the environment (what setup-seller.ps1 runs)
 //   npm start onboard  publish the listing and print the link that makes
 //                      whoever opens it the seller, while there is none
-//   npm start apps     the apps MoonlightWeb offers on this machine
+//   npm start apps     take the Steam games installed now as the seller's
+//                      list, and show the apps MoonlightWeb offers on this
+//                      machine
 //
 // Settings come from .env.local (see .env.example) and the shared ../.env.
 // The key is the agent's alone (AGENT_MNEMONIC): it signs claims, reports and
@@ -108,7 +111,12 @@ async function setUp() {
 
   const get = (provider as { get?(path: string): Promise<unknown> }).get?.bind(provider);
   const backend = new HttpBackend(settings.backendUrl);
-  const detect = () => detectMachine(realSystem, settings.listing);
+  // Steam only: buyers are offered the seller's games and nothing a buyer added.
+  const sellerGames = settings.steamOnly === undefined ? undefined : sellerGamesOf(settings.listing.steamDir, settings.stateFile, log);
+  const detect = async () => {
+    const machine = await detectMachine(realSystem, settings.listing);
+    return sellerGames === undefined ? machine : { ...machine, games: sellerGames.offered(machine.games), steamOnly: true };
+  };
   const publisher = new ListingPublisher({
     backend,
     sign: (note) => signListingNote(wallet, address, note),
@@ -121,7 +129,7 @@ async function setUp() {
     log,
   });
 
-  return { settings, name, log, scrub, wallet, contract, address, claimKey, backend, detect, publisher };
+  return { settings, name, log, scrub, wallet, contract, address, claimKey, backend, detect, publisher, sellerGames };
 }
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
@@ -240,27 +248,57 @@ function steamDir(settings: AgentSettings): string {
   return settings.listing.steamDir ?? usual.find((dir) => existsSync(dir)) ?? usual[0]!;
 }
 
-async function serve({ settings, name, log, wallet, contract, address, claimKey, backend, publisher }: Setup) {
+/** The seller's Steam games on this machine, kept under "steam" in the agent's state file. */
+function sellerGamesOf(steamDir: string | undefined, stateFile: string, log: (line: string) => void): SellerGames {
+  return new SellerGames({
+    steamDirs: [...new Set([steamDir, ...usualSteamDirs()].filter((dir): dir is string => dir !== undefined))],
+    store: fileSection<SteamState>(stateFile, "steam"),
+    log,
+  });
+}
+
+async function serve({ settings, name, log, wallet, contract, address, claimKey, backend, publisher, sellerGames }: Setup) {
   const reached: BuyerAccess =
     settings.buyerAccess === "moonlight"
       ? new MoonlightApp(new SunshineApi(settings.sunshine))
       : new MoonlightWeb({ ...settings.moonlightWeb, never: settings.steamOnly && STEAM_APP, log });
   // The display is set for the buyer before their invitation is made, and
   // put back once their stream is stopped; Steam is signed out after that.
+  const helper = settings.display === undefined ? undefined : windowsDisplaySystem(settings.display);
   const matched =
-    settings.display === undefined
+    helper === undefined
       ? reached
-      : withDisplayMatch(reached, windowsDisplaySystem(settings.display), {
+      : withDisplayMatch(reached, helper, {
           log,
           steamOnly: settings.steamOnly !== undefined,
-          maxLines: settings.display.maxLines,
+          maxLines: settings.display!.maxLines,
         });
-  const access =
+  const steam =
     settings.steamOnly === undefined
-      ? matched
-      : withSteamSignOut(matched, new SteamSignOut(windowsSteamSystem, { ...settings.steamOnly, steamDir: steamDir(settings) }));
+      ? undefined
+      : new SteamSignOut(windowsSteamSystem, { ...settings.steamOnly, steamDir: steamDir(settings) });
+  const access = steam === undefined ? matched : withSteamSignOut(matched, steam, sellerGames);
+  // The game a buyer picked is started in the session of the account that
+  // plays, by the helper that also sets the display there.
+  const launcher =
+    steam === undefined || sellerGames === undefined || helper === undefined
+      ? undefined
+      : new GameLauncher({
+          games: () => sellerGames.games(),
+          signedIn: () => steam.activeUser(),
+          launch: (appId) => helper.launch(appId),
+          launched: () => sellerGames.launched(),
+          started: (session) => sellerGames.started(session),
+          log,
+        });
   if (settings.steamOnly) {
-    log("Steam only: buyers get the display on the graphics card, which shows nothing but Steam, and are signed out of Steam when their session ends.");
+    log(
+      "Steam only: buyers get the display on the graphics card, which shows nothing but Steam, are signed out of Steam " +
+        "when their session ends, and leave no game behind that was not installed before.",
+    );
+    // Not while a buyer's downloads may still be there: see SellerGames.refresh.
+    sellerGames?.refresh();
+    if (launcher === undefined) log("A game a buyer picks is not started for them: DISPLAY_TASK is not set.");
   }
   log(
     settings.display === undefined
@@ -330,6 +368,16 @@ async function serve({ settings, name, log, wallet, contract, address, claimKey,
     timing: settings.timing,
     now: Date.now,
     log,
+    games: launcher,
+    // With nobody on the machine: remove what an earlier buyer left in
+    // Steam's libraries, then take what is installed as the seller's.
+    idle:
+      sellerGames === undefined
+        ? undefined
+        : async () => {
+            await sellerGames.clean();
+            sellerGames.refresh();
+          },
     cleanStart: true,
   });
 
@@ -447,11 +495,30 @@ async function onboard({ publisher }: Setup) {
 }
 
 /**
- * The apps MoonlightWeb offers on this machine, one name per line: what
+ * Take the Steam games installed right now as the seller's list: what buyers
+ * can pick from, and what is kept when a session ends. Then the apps
+ * MoonlightWeb offers on this machine, one name per line: what
  * MOONLIGHTWEB_APP can be set to. Needs only MOONLIGHTWEB_URL (and _HOST).
  */
 async function apps() {
   loadDotenv({ path: ".env.local", override: false });
+  const games = sellerGamesOf(
+    process.env.STEAM_DIR?.trim() || undefined,
+    process.env.AGENT_STATE_FILE?.trim() || ".agent-state.json",
+    () => undefined,
+  );
+  const list = games.record();
+  if (list === undefined) {
+    console.log("Steam: no library was found on this machine, so the seller's list of games is left as it is.");
+  } else {
+    const named = games.games();
+    console.log(
+      `Steam: the seller's list is now ${list.apps.length} installed app(s) in ${list.libraries.length} library folder(s). ` +
+        "Whatever else a buyer installs is removed when their session ends.",
+    );
+    console.log(`Buyers can pick among ${named.length} game(s)${named.length > 0 ? `: ${named.map((game) => game.name).join(", ")}` : ""}.`);
+    console.log("Run this only while no buyer is on the machine: what a buyer has installed by now would be kept.");
+  }
   const moonlightWeb = new MoonlightWeb({
     url: process.env.MOONLIGHTWEB_URL?.trim() || "https://localhost",
     host: process.env.MOONLIGHTWEB_HOST?.trim() || undefined,

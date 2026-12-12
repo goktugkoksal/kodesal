@@ -194,6 +194,14 @@ Describe 'the display script''s own rules' {
     BeforeAll {
         . (Join-Path $PSScriptRoot '..\agent\display-mode.ps1') -Exchange $env:TEMP
     }
+    It 'starts only a game named by an app id of digits' {
+        Get-GameUrl -AppId '730' | Should -BeExactly 'steam://rungameid/730'
+        Get-GameUrl -AppId '0' | Should -BeNullOrEmpty
+        Get-GameUrl -AppId '' | Should -BeNullOrEmpty
+        Get-GameUrl -AppId '730 -shutdown' | Should -BeNullOrEmpty
+        Get-GameUrl -AppId '730/../x' | Should -BeNullOrEmpty
+        Get-GameUrl -AppId '12345678901' | Should -BeNullOrEmpty
+    }
     It 'reads a line of the list into a display and its modes' {
         $record = ConvertTo-DisplayRecord -Line "\\.\DISPLAY1`tNVIDIA Tesla T4 `t1`t1920,1080,60`t1920,1080,60;2560,1440,60"
         $record.device | Should -BeExactly '\\.\DISPLAY1'

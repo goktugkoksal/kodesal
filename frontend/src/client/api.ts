@@ -45,6 +45,10 @@ export const postPin = (lockTxHash: string, pin: string, signature: string) =>
 export const postScreen = (lockTxHash: string, screen: { width: number; height: number; hz: number; scale: number }, signature: string) =>
   call<{ ok: true }>(`/api/sessions/${lockTxHash}/screen`, { ...screen, signature });
 
+/** The game picked before renting, for the machine to start after the Steam sign-in; signed with the session key. */
+export const postGame = (lockTxHash: string, appId: number, signature: string) =>
+  call<{ ok: true }>(`/api/sessions/${lockTxHash}/game`, { appId, signature });
+
 export const endSession = (lockTxHash: string, signature: string) =>
   call<SessionAnswer>(`/api/sessions/${lockTxHash}/end`, { signature });
 

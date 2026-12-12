@@ -35,6 +35,9 @@ import type { BuyerAccess } from "./access.js";
 // leaves it a request in a folder and reads its answer there. The change is
 // not written to the registry: "put back" is Windows' own return to the mode
 // it keeps, which also holds after a restart of the agent or of the machine.
+//
+// The same helper starts the game a buyer picked (games.ts): a program is
+// started on a desktop only from inside that desktop's session, too.
 
 export type Mode = { width: number; height: number; hz: number };
 
@@ -304,13 +307,25 @@ const ANSWER_WAIT_MS = 20_000;
  * display-mode.ps1 in `dir`, starts the scheduled task `task` that runs it in
  * the session of the account that plays, and waits for its answer.
  */
-export function windowsDisplaySystem(options: { task: string; dir: string }): DisplaySystem {
+export function windowsDisplaySystem(options: { task: string; dir: string }): DisplaySystem & {
+  /**
+   * Start a Steam game in the session of the account that plays
+   * (steam://rungameid/<appid>). The helper's answer says only that Steam was
+   * asked, and is no more trusted than its other answers.
+   */
+  launch(appId: number): Promise<void>;
+} {
   const request = win32.join(options.dir, "request.json");
   const result = win32.join(options.dir, "result.json");
   // One at a time: there is one request file.
   let queue: Promise<unknown> = Promise.resolve();
 
-  const ask = (what: { action: "list" | "set" | "restore"; device?: string; mode?: Mode }): Promise<Display[]> => {
+  const ask = (what: {
+    action: "list" | "set" | "restore" | "launch";
+    device?: string;
+    mode?: Mode;
+    appId?: number;
+  }): Promise<Display[]> => {
     const turn = queue.then(async () => {
       const id = randomBytes(8).toString("hex");
       await rm(result, { force: true });
@@ -323,6 +338,7 @@ export function windowsDisplaySystem(options: { task: string; dir: string }): Di
           width: what.mode?.width ?? 0,
           height: what.mode?.height ?? 0,
           hz: what.mode?.hz ?? 0,
+          appid: what.appId ?? 0,
         }),
         "utf-8",
       );
@@ -354,6 +370,9 @@ export function windowsDisplaySystem(options: { task: string; dir: string }): Di
     },
     async restore() {
       await ask({ action: "restore" });
+    },
+    async launch(appId) {
+      await ask({ action: "launch", appId });
     },
   };
 }

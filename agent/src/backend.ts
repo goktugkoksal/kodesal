@@ -17,6 +17,8 @@ export type AgentView = {
   pin: { pin: string; signature: string; submittedAt: number } | null;
   /** The buyer's screen as their page measured it, signed with the session key. */
   screen?: { width: number; height: number; hz: number; scale: number; signature: string } | null;
+  /** The game the buyer picked, by its Steam app id, signed with the session key. */
+  game?: { appId: number; signature: string } | null;
   endSignal: string | null;
   events: AgentEvent[];
   /** The backend's clock, which every time in this view is by. */

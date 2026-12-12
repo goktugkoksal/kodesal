@@ -14,11 +14,13 @@ import {
   signEnd,
   signInviteRequest,
   signPin,
+  signGame,
   signScreen,
   verifyAgentReport,
   verifyEnd,
   verifyInviteRequest,
   verifyPin,
+  verifyGame,
   verifyScreen,
 } from "./signals.js";
 
@@ -48,6 +50,27 @@ describe("the buyer's PIN", () => {
 
   it("answers false for a malformed signature", () => {
     expect(verifyPin(key.publicKey, LOCK, "4821", "zz")).toBe(false);
+  });
+});
+
+describe("the game the buyer picked", () => {
+  it("verifies against the session key that signed it", () => {
+    expect(verifyGame(key.publicKey, LOCK, 730, signGame(key.secretKey, LOCK, 730))).toBe(true);
+  });
+
+  it("does not verify for another key, another session or another game", () => {
+    const signature = signGame(key.secretKey, LOCK, 730);
+    expect(verifyGame(stranger.publicKey, LOCK, 730, signature)).toBe(false);
+    expect(verifyGame(key.publicKey, OTHER_LOCK, 730, signature)).toBe(false);
+    expect(verifyGame(key.publicKey, LOCK, 731, signature)).toBe(false);
+    expect(verifyGame(key.publicKey, LOCK, 7300, signature)).toBe(false);
+  });
+
+  it("is refused when it is not a Steam app id", () => {
+    for (const bad of [0, -730, 7.3, 2 ** 32, Number.NaN]) {
+      expect(() => signGame(key.secretKey, LOCK, bad)).toThrow();
+      expect(verifyGame(key.publicKey, LOCK, bad, signGame(key.secretKey, LOCK, 730))).toBe(false);
+    }
   });
 });
 

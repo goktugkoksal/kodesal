@@ -103,10 +103,10 @@ export function usualSteamDirs(platform = process.platform, home = homedir()): s
 }
 
 /**
- * Every game installed in the Steam libraries reachable from `steamDirs`,
- * by name. No Steam, or files it cannot read, means no games.
+ * The Steam library folders reachable from `steamDirs`: each one that has a
+ * steamapps folder, and every folder its libraryfolders.vdf names.
  */
-export function installedGames(steamDirs: string[]): SteamGame[] {
+export function steamLibraries(steamDirs: string[]): string[] {
   const libraries = new Set<string>();
   for (const dir of steamDirs) {
     if (!existsSync(join(dir, "steamapps"))) continue;
@@ -119,12 +119,24 @@ export function installedGames(steamDirs: string[]): SteamGame[] {
       // A Steam that has not written the file yet has only its own folder.
     }
   }
+  return [...libraries];
+}
+
+/** What names an app's manifest in a library's steamapps folder; group 1 is the app id. */
+export const APP_MANIFEST = /^appmanifest_(\d+)\.acf$/i;
+
+/**
+ * Every game installed in the Steam libraries reachable from `steamDirs`,
+ * by name. No Steam, or files it cannot read, means no games.
+ */
+export function installedGames(steamDirs: string[]): SteamGame[] {
+  const libraries = steamLibraries(steamDirs);
   const games = new Map<number, SteamGame>();
   for (const library of libraries) {
     const apps = join(library, "steamapps");
     let files: string[];
     try {
-      files = readdirSync(apps).filter((file) => /^appmanifest_\d+\.acf$/i.test(file));
+      files = readdirSync(apps).filter((file) => APP_MANIFEST.test(file));
     } catch {
       continue;
     }

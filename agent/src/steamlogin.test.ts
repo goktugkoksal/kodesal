@@ -334,4 +334,76 @@ describe("a session's end on a Steam-only machine", () => {
     await access.close(LOCK);
     expect(system.running).toBe(false);
   });
+
+  describe("with games the buyer may have installed", () => {
+    const withGames = (system = new FakeSystem()) => {
+      const inner = new FakeAccess();
+      const done: string[] = [];
+      const games = {
+        letIn: (session: string) => void done.push(`let in ${session.slice(0, 8)}`),
+        // What the machine is like at the moment new games are removed.
+        clean: async () =>
+          void done.push(
+            `clean, Steam ${system.running ? "running" : "closed"}, ` +
+              `${system.files.has(`${STEAM}\\config\\loginusers.vdf`) && system.registry.get(`${KEY}\\AutoLoginUser`) !== "" ? "signed in" : "signed out"}, ` +
+              `${system.files.has(PAUSE) ? "held closed" : "free to start"}`,
+          ),
+      };
+      return { system, inner, done, access: withSteamSignOut(inner, signOut(system), games) };
+    };
+
+    it("removes them after the sign-out, while Steam is still held closed", async () => {
+      const { done, access, system } = withGames();
+      await access.invite({ session: LOCK, minutes: 30 });
+      await access.close(LOCK);
+      expect(done).toEqual(["let in 5b5b5b5b", "clean, Steam closed, signed out, held closed"]);
+      expect(system.files.has(PAUSE)).toBe(false);
+    });
+
+    it("removes them when the buyer signed out by themselves", async () => {
+      const { done, access, system } = withGames(nobodySignedIn());
+      await access.invite({ session: LOCK, minutes: 30 });
+      await access.close(LOCK);
+      expect(done.at(-1)).toMatch(/^clean, /);
+      expect(system.log).toEqual([]);
+    });
+
+    it("removes nothing while the buyer is not signed out", async () => {
+      const { done, access, system } = withGames();
+      await access.invite({ session: LOCK, minutes: 30 });
+      system.obeysPause = false;
+      system.kill = "fails";
+      await expect(access.close(LOCK)).rejects.toThrow(/Steam sign-out/);
+      expect(done).toEqual(["let in 5b5b5b5b"]);
+    });
+
+    it("removes nothing of a newer buyer when an earlier session is closed late", async () => {
+      const { done, access } = withGames();
+      await access.invite({ session: LOCK, minutes: 30 });
+      await access.invite({ session: LOCK_2, minutes: 30 });
+      await access.close(LOCK);
+      expect(done).toEqual(["let in 5b5b5b5b", "let in 6c6c6c6c"]);
+    });
+  });
+});
+
+describe("who is signed in to Steam right now", () => {
+  const ACTIVE = `${KEY}\\ActiveProcess\\ActiveUser`;
+
+  it("is what Steam says in the registry of the account that plays", async () => {
+    const system = new FakeSystem();
+    expect(await signOut(system).activeUser()).toBe(false);
+    system.registry.set(ACTIVE, "0x0");
+    expect(await signOut(system).activeUser()).toBe(false);
+    system.registry.set(ACTIVE, "0x4a3b2c1");
+    expect(await signOut(system).activeUser()).toBe(true);
+  });
+
+  it("is nobody after a sign-out, also when Steam was killed with somebody signed in", async () => {
+    const system = new FakeSystem();
+    system.registry.set(ACTIVE, "0x4a3b2c1");
+    system.obeysPause = false;
+    await signOut(system).run();
+    expect(await signOut(system).activeUser()).toBe(false);
+  });
 });

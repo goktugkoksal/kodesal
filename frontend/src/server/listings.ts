@@ -21,6 +21,11 @@ export type Listing = {
   /** The names of the installed games. */
   games: string[];
   steam: SteamGame[];
+  /**
+   * Steam is all the machine offers: a buyer plays the installed games with
+   * their own Steam account, can pick one to have started, and can add none.
+   */
+  steamOnly: boolean;
   /** Lovelace. */
   pricePerMinute: number;
   /** The longest a single rental may be. */
@@ -93,6 +98,7 @@ export type ListingRow = {
   open_from: number;
   open_to: number;
   name: string;
+  steam_only: number;
   in_use: number;
 };
 
@@ -116,6 +122,7 @@ const fromRow = (row: ListingRow, now: number): Listing => ({
   country: row.country,
   games: JSON.parse(row.games) as string[],
   steam: JSON.parse(row.steam) as SteamGame[],
+  steamOnly: row.steam_only === 1,
   pricePerMinute: row.price_per_minute,
   maxMinutes: row.max_minutes,
   description: row.description,
