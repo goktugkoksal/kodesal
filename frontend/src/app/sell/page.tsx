@@ -6,9 +6,10 @@ export const metadata = { title: "Become a seller" };
 
 const COMMAND =
   "irm https://raw.githubusercontent.com/goktugkoksal/kodesal/main/setup-seller.ps1 -OutFile setup-seller.ps1; " +
-  "powershell -ExecutionPolicy Bypass -File .\\setup-seller.ps1 -BackendUrl <this site's address> -PublicPlayUrl https://<this PC's address>";
+  "powershell -ExecutionPolicy Bypass -File .\\setup-seller.ps1";
 
-const INSTALLER = "https://github.com/goktugkoksal/kodesal/releases/latest";
+/** The installer itself, from the latest release: the browser downloads it, no GitHub page in between. */
+const INSTALLER = "https://github.com/goktugkoksal/kodesal/releases/latest/download/SellerSetup.exe";
 
 export default function BecomeASeller() {
   return (
@@ -39,7 +40,7 @@ export default function BecomeASeller() {
         </li>
       </ol>
       <span className="glow">
-        <a className="btn primary big" href={INSTALLER}>
+        <a className="btn primary big" href={INSTALLER} download>
           Download SellerSetup.exe
         </a>
       </span>
@@ -48,11 +49,12 @@ export default function BecomeASeller() {
         open it: choose &quot;More info&quot;, then &quot;Run anyway&quot;. The setup can be run
         again at any time and skips what is already done.
       </p>
-      <div className="section">
-        <OnChain title="Run the script yourself">
+      <div style={{ marginTop: 12 }}>
+        <OnChain title="Other ways to install">
           <p className="note" style={{ maxWidth: "68ch" }}>
             The setup is a wizard around one script, setup-seller.ps1 in the project&apos;s
-            repository. To run that yourself, in PowerShell as administrator:
+            repository. To run that yourself, in PowerShell as administrator (it asks for any
+            password it needs, hidden):
           </p>
           <pre className="command">
             <code>{COMMAND}</code>
