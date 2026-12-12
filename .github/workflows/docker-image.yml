@@ -1,0 +1,127 @@
+name: Docker image
+
+# Builds the image of the hosted site (Dockerfile) and runs it the way
+# docker-compose.yml does: as its unprivileged user, with every capability
+# dropped and a volume for the database, but without a provider key. Then
+# checks that it becomes healthy, serves its pages and API, has no
+# TypeScript, writes nowhere but the database's folder, and that the compose
+# file and the Caddyfile are valid.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - Caddyfile
+      - .env
+      - blueprint/**
+      - off-chain/**
+      - frontend/**
+      - .github/workflows/docker-image.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - Caddyfile
+      - .env
+      - blueprint/**
+      - off-chain/**
+      - frontend/**
+      - .github/workflows/docker-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --build-arg SITE_URL=https://playmeter.io -t playmeter-app .
+
+      - name: No TypeScript, an unprivileged user, read-only app files
+        run: |
+          set -eu
+          docker run --rm --entrypoint sh playmeter-app -c '
+            set -eu
+            test "$(id -u)" != 0 || { echo "runs as root"; exit 1; }
+            test ! -e /app/frontend/node_modules/typescript || { echo "TypeScript is in the image"; exit 1; }
+            if find /app -name "typescript.js" -path "*node_modules/typescript/*" | grep -q .; then echo "TypeScript is in the image"; exit 1; fi
+            if touch /app/frontend/written 2>/dev/null; then echo "the app files are writable"; exit 1; fi
+            if touch /app/frontend/.next/written 2>/dev/null; then echo "the build is writable"; exit 1; fi
+            touch /var/lib/playmeter/written
+            test -f /app/frontend/node_modules/better-sqlite3/build/Release/better_sqlite3.node
+            test -f /app/off-chain/deployments/preprod.json
+            echo "user $(id -un), app files read-only, database folder writable"
+          '
+
+      - name: Start it as docker-compose.yml does
+        run: |
+          set -eu
+          mkdir data
+          sudo chown 1000:1000 data
+          docker run -d --name app \
+            -e SITE_URL=https://playmeter.io \
+            -v "$PWD/data:/var/lib/playmeter" -p 127.0.0.1:3000:3000 \
+            --init --cap-drop ALL --security-opt no-new-privileges:true \
+            playmeter-app
+          for i in $(seq 1 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' app)
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            [ "$(docker inspect -f '{{.State.Running}}' app)" = true ] || break
+            sleep 2
+          done
+          docker logs app
+          exit 1
+
+      - name: Pages, API and headers
+        run: |
+          set -eu
+          base=http://127.0.0.1:3000
+          expect() { # status path [curl options]
+            want=$1; path=$2; shift 2
+            got=$(curl -s -o /dev/null -w '%{http_code}' "$@" "$base$path")
+            echo "$got $path"
+            [ "$got" = "$want" ] || { echo "expected $want"; exit 1; }
+          }
+          curl -sf "$base/api/health" | tee /dev/stderr | grep -q '"ok":true'
+          echo
+          for page in / /marketplace /sell /sessions /machines/mine /api/listings /opengraph-image.png; do expect 200 "$page"; done
+          # The off-chain library, bundled into the server: an address is read with it ...
+          treasury=$(jq -r .treasury off-chain/deployments/preprod.json)
+          expect 200 "/api/machines?seller=$treasury"
+          # ... and a CIP-8 signature checked with it: a false one is refused, not a crash.
+          at=$(($(date +%s) * 1000))
+          expect 403 /api/agent/listing -X POST -H 'content-type: application/json' \
+            -d "{\"at\":$at,\"detail\":\"{}\",\"signature\":{\"key\":\"a401010327200621582000\",\"signature\":\"845846a2012767\"}}"
+          # No provider key here: the chain proxy says so, after its own checks.
+          expect 503 /api/chain/genesis
+          expect 403 /api/listings -H 'Origin: https://evil.example'
+          # The three.js chunk of the landing page's hero.
+          chunk=$(docker exec app sh -c 'grep -l WebGLRenderer /app/frontend/.next/static/chunks/*.js | head -1')
+          expect 200 "/_next/static/chunks/$(basename "$chunk")"
+          curl -sI "$base/" | grep -i '^content-security-policy:' | grep -q "frame-ancestors 'none'"
+          # The database was made in the volume.
+          test -f data/cafe.sqlite
+
+      - name: The server's log
+        if: always()
+        run: |
+          docker logs app 2>&1 | tee server.log
+          if grep -q -i "Installing TypeScript\|EACCES\|Failed to load next.config" server.log; then exit 1; fi
+
+      - name: docker-compose.yml and Caddyfile are valid
+        run: |
+          set -eu
+          sudo install -m 600 /dev/null /etc/playmeter.env
+          docker compose config --quiet
+          docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
