@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { LiveRefresh } from "@/components/LiveRefresh";
 import { Price } from "@/components/Price";
 import { RentPanel } from "@/components/RentPanel";
 import { OnChain, PresenceBadge, StateCard } from "@/components/ui";
@@ -33,6 +34,7 @@ export default async function ListingPage({ params }: Props) {
 
   return (
     <div className="split">
+      <LiveRefresh />
       <article>
         <Link className="back" href="/marketplace">
           ← All machines

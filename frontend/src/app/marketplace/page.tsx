@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { LiveRefresh } from "@/components/LiveRefresh";
 import { FilterBar } from "@/components/FilterBar";
 import { Machine, SellerCard } from "@/components/Machine";
 import { StateCard } from "@/components/ui";
@@ -43,6 +44,7 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
 
   return (
     <>
+      <LiveRefresh />
       <section className="market-head">
         <div>
           <h1>Machines online now</h1>
@@ -55,12 +57,11 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
             <dt>Online</dt>
             <dd>{online.length}</dd>
           </div>
-          {cheapest !== undefined && (
-            <div>
-              <dt>From ADA/h</dt>
-              <dd>{perHourNumber(cheapest)}</dd>
-            </div>
-          )}
+          {/* Its place is kept while no machine is online, so the counts do not move when one comes on. */}
+          <div className={cheapest === undefined ? "reserved" : undefined} aria-hidden={cheapest === undefined || undefined}>
+            <dt>From ADA/h</dt>
+            <dd>{cheapest === undefined ? "0" : perHourNumber(cheapest)}</dd>
+          </div>
         </dl>
       </section>
 

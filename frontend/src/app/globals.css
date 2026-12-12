@@ -2936,6 +2936,11 @@ fieldset:disabled .choices label {
 /* --- Seller -------------------------------------------------------------- */
 
 /* The seller's steps: only the open one shows its body. */
+/* A figure's place kept while it is not known: nothing shows, nothing moves when it comes. */
+.market-stats .reserved {
+  visibility: hidden;
+}
+
 .split.onboarding {
   margin-top: 32px;
 }
