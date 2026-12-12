@@ -127,11 +127,11 @@ jobs:
 
       - name: Attach to the release
         if: github.ref_type == 'tag'
-        shell: powershell
+        # bash: Windows PowerShell 5.1 turns a native command's stderr into a
+        # terminating error, so "release not found" failed the step.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view $env:GITHUB_REF_NAME 2>$null | Out-Null
-          if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --title $env:GITHUB_REF_NAME --generate-notes }
-          gh release upload $env:GITHUB_REF_NAME installer\output\SellerSetup.exe --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" installer/output/SellerSetup.exe --clobber
