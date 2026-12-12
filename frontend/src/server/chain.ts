@@ -15,11 +15,20 @@ export type ChainReader = {
    */
   findEscrow(lockTxHash: string): Promise<EscrowOnChain | undefined>;
   /**
-   * The transaction that spent an output of a lock transaction; undefined
-   * when the chain says the output is unspent. Throws whenever the chain did
-   * not say either, so that not knowing is never taken for an answer.
+   * The transaction the provider names as the one that spent an output of a
+   * lock transaction; undefined when it names none. Throws whenever the
+   * chain did not say either, so that not knowing is never taken for an
+   * answer. Only a hint: some providers name none for an output that is
+   * spent, and a named one is checked with `spends` before it counts.
    */
   findSpend(lockTxHash: string, outputIndex: number): Promise<string | undefined>;
+  /**
+   * Whether `spendTx` is in a block, is valid (its scripts passed, so its
+   * inputs were spent and not its collateral) and spends exactly output
+   * `outputIndex` of `lockTxHash`. False while it is not in a block. Throws
+   * when the chain does not say.
+   */
+  spends(spendTx: string, lockTxHash: string, outputIndex: number): Promise<boolean>;
   /**
    * Every escrow the contract holds right now whose datum can be read, each
    * with the lock transaction it is an output of. Throws when the chain
@@ -28,7 +37,7 @@ export type ChainReader = {
   escrows(): Promise<(EscrowOnChain & { lockTxHash: string })[]>;
 };
 
-type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>;
+export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>;
 
 const TX_HASH = /^[0-9a-f]{64}$/;
 const SPEND_TIMEOUT_MS = 15_000;
@@ -70,6 +79,53 @@ export function spendReader(
 }
 
 /**
+ * `spends` over a Blockfrost-compatible API: `/txs/<hash>` says whether a
+ * transaction is in a block (404 while it is not) and whether its scripts
+ * passed (`valid_contract`), `/txs/<hash>/utxos` lists the outputs it spent
+ * (`inputs`, each with `tx_hash`, `output_index` and whether it is only
+ * collateral or a reference).
+ */
+export function spendChecker(
+  upstream: { url: string; headers: Record<string, string> },
+  fetcher: Fetcher = fetch,
+): ChainReader["spends"] {
+  const unknown = (why: string) => new Error(`The chain provider did not say whether the transaction spent the escrow: ${why}`);
+  const ask = async (path: string): Promise<{ status: number; answer: unknown }> => {
+    try {
+      const response = await fetcher(`${upstream.url}${path}`, {
+        headers: upstream.headers,
+        signal: AbortSignal.timeout(SPEND_TIMEOUT_MS),
+      });
+      return { status: response.status, answer: response.ok ? await response.json() : undefined };
+    } catch (error) {
+      throw unknown((error as Error).name === "TimeoutError" ? "no answer in time" : "no readable answer");
+    }
+  };
+  return async (spendTx, lockTxHash, outputIndex) => {
+    if (!TX_HASH.test(spendTx)) return false;
+    const tx = await ask(`/txs/${spendTx}`);
+    // Not in a block yet: the provider knows only transactions that are.
+    if (tx.status === 404) return false;
+    if (tx.status !== 200) throw unknown(`it answered ${tx.status}`);
+    const { hash, block, valid_contract: valid } = (tx.answer ?? {}) as { hash?: unknown; block?: unknown; valid_contract?: unknown };
+    if (hash !== spendTx || typeof block !== "string" || block === "") throw unknown("the answer is not this transaction in a block");
+    // A transaction whose scripts failed spent its collateral, not its inputs.
+    if (valid === false) return false;
+    const utxos = await ask(`/txs/${spendTx}/utxos`);
+    if (utxos.status !== 200) throw unknown(`it answered ${utxos.status}`);
+    const { hash: same, inputs } = (utxos.answer ?? {}) as { hash?: unknown; inputs?: unknown };
+    if (same !== spendTx || !Array.isArray(inputs)) throw unknown("the answer is not this transaction's inputs");
+    return (inputs as { tx_hash?: unknown; output_index?: unknown; collateral?: unknown; reference?: unknown }[]).some(
+      (input) =>
+        input?.tx_hash === lockTxHash &&
+        input.output_index === outputIndex &&
+        input.collateral !== true &&
+        input.reference !== true,
+    );
+  };
+}
+
+/**
  * Read escrows of the deployed script. `provider` is a Blockfrost project id,
  * or the URL of a Blockfrost-compatible endpoint.
  */
@@ -83,6 +139,7 @@ export function chainReader(options: {
   const contract = escrowReader(options);
   return {
     findSpend: spendReader(options.upstream),
+    spends: spendChecker(options.upstream),
     async escrows() {
       const found: (EscrowOnChain & { lockTxHash: string })[] = [];
       for (const utxo of await contract.getEscrowUtxos()) {

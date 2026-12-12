@@ -10,6 +10,7 @@ import {
   endSession as endSessionSigned,
   getSession,
   latestReceipt,
+  noteRefund,
   refreshSettlement,
   registerSession,
 } from "./sessions";
@@ -41,12 +42,17 @@ const onChain = (over: Partial<EscrowOnChain> = {}): EscrowOnChain => ({
 const CLAIM_TX = "c1".repeat(32);
 
 /**
- * A chain that holds the given escrows, by lock transaction, and knows the
- * transactions that spent some. "down": it cannot say what was spent.
+ * A chain that holds the given escrows, by lock transaction, names the
+ * transactions that spent some ("down": it cannot say what was spent), and
+ * has in its blocks the transactions in `mined` spending output 0 of a lock
+ * (unless told otherwise, the ones it names).
  */
 const chainWith = (
   escrows: Record<string, EscrowOnChain>,
   spends: Record<string, string> | "down" = {},
+  mined: Record<string, string[]> = spends === "down"
+    ? {}
+    : Object.fromEntries(Object.entries(spends).map(([lock, tx]) => [lock, [tx]])),
 ): ChainReader => ({
   findEscrow: async (lockTxHash) => escrows[lockTxHash],
   escrows: async () => [],
@@ -54,6 +60,7 @@ const chainWith = (
     if (spends === "down") throw new Error("The chain provider did not answer");
     return spends[lockTxHash];
   },
+  spends: async (spendTx, lockTxHash, outputIndex) => outputIndex === 0 && (mined[lockTxHash] ?? []).includes(spendTx),
 });
 
 const receipt = (minutes: number, secretKey = key.secretKey, txHash = LOCK) => ({
@@ -346,6 +353,73 @@ describe("ending a session", () => {
     expect(spent).toMatchObject({ status: "settled", settledBy: CLAIM_TX });
   });
 
+  describe("with a provider that names no spender for a spent output", () => {
+    const REFUND_TX = "e7".repeat(32);
+    const claimed = (txHash: string, at: number) =>
+      db.prepare("INSERT INTO session_events VALUES (?, 'claimed', ?, ?)").run(LOCK, txHash, at);
+
+    it("settles by the claim the agent reported, once that is in a block spending the escrow", async () => {
+      endSession(db, LOCK, NOW + 150_000);
+      claimed(CLAIM_TX, NOW + 160_000);
+      const sent = await refreshSettlement(db, chainWith({}, {}, {}), LOCK, NOW + 165_000);
+      expect(sent).toMatchObject({ status: "ended", settledBy: null });
+      const mined = await refreshSettlement(db, chainWith({}, {}, { [LOCK]: [CLAIM_TX] }), LOCK, NOW + 190_000);
+      expect(mined).toMatchObject({ status: "settled", settledBy: CLAIM_TX });
+    });
+
+    it("tries every claim the agent reported, the newest first", async () => {
+      endSession(db, LOCK, NOW + 150_000);
+      claimed("c2".repeat(32), NOW + 160_000);
+      claimed(CLAIM_TX, NOW + 400_000);
+      const asked: string[] = [];
+      const chain: ChainReader = {
+        ...chainWith({}),
+        spends: async (spendTx) => (asked.push(spendTx), spendTx === "c2".repeat(32)),
+      };
+      expect((await refreshSettlement(db, chain, LOCK))?.settledBy).toBe("c2".repeat(32));
+      expect(asked).toEqual([CLAIM_TX, "c2".repeat(32)]);
+    });
+
+    it("settles by the refund the buyer's page submitted, once that is in a block spending the escrow", async () => {
+      endSession(db, LOCK, NOW + 150_000);
+      noteRefund(db, LOCK, REFUND_TX, NOW + 200_000);
+      expect((await refreshSettlement(db, chainWith({}), LOCK))?.status).toBe("ended");
+      const mined = await refreshSettlement(db, chainWith({}, {}, { [LOCK]: [REFUND_TX] }), LOCK);
+      expect(mined).toMatchObject({ status: "settled", settledBy: REFUND_TX });
+    });
+
+    it("is not settled by a transaction the chain does not show spending the escrow, named or not", async () => {
+      endSession(db, LOCK, NOW + 150_000);
+      claimed(CLAIM_TX, NOW + 160_000);
+      noteRefund(db, LOCK, REFUND_TX, NOW + 200_000);
+      // The provider names a spender that is not in a block spending it.
+      const session = await refreshSettlement(db, chainWith({}, { [LOCK]: "d3".repeat(32) }, {}), LOCK);
+      expect(session).toMatchObject({ status: "ended", settledBy: null });
+    });
+
+    it("is not settled while checking the named transactions fails", async () => {
+      endSession(db, LOCK, NOW + 150_000);
+      claimed(CLAIM_TX, NOW + 160_000);
+      const chain: ChainReader = {
+        ...chainWith({}, "down"),
+        spends: async () => {
+          throw new Error("The chain provider did not answer");
+        },
+      };
+      expect(await refreshSettlement(db, chain, LOCK)).toMatchObject({ status: "ended", settledBy: null });
+    });
+
+    it("notes a refund only as a transaction hash, the same one once, and a few at most", async () => {
+      expect(await refusal(() => noteRefund(db, LOCK, "not a hash", NOW))).toBe(400);
+      expect(await refusal(() => noteRefund(db, "6c".repeat(32), REFUND_TX, NOW))).toBe(404);
+      noteRefund(db, LOCK, REFUND_TX, NOW + 1);
+      noteRefund(db, LOCK, REFUND_TX, NOW + 2);
+      noteRefund(db, LOCK, "e8".repeat(32), NOW + 3);
+      noteRefund(db, LOCK, "e9".repeat(32), NOW + 4);
+      expect(await refusal(() => noteRefund(db, LOCK, "ea".repeat(32), NOW + 5))).toBe(409);
+    });
+  });
+
   it("does not ask the chain again about a settlement it has the transaction of", async () => {
     await refreshSettlement(db, chainWith({}, { [LOCK]: CLAIM_TX }), LOCK);
     const asked: string[] = [];
@@ -353,6 +427,7 @@ describe("ending a session", () => {
       findEscrow: async () => undefined,
       escrows: async () => [],
       findSpend: async (lockTxHash) => (asked.push(lockTxHash), undefined),
+      spends: async (spendTx) => (asked.push(spendTx), false),
     };
     expect((await refreshSettlement(db, chain, LOCK))?.status).toBe("settled");
     expect(asked).toEqual([]);

@@ -54,7 +54,8 @@ export function MySessions({ network, settingsPolicyId }: { network: Network; se
     const fromBrowser = Promise.all(
       storedSessions(localStorage).map(async ({ lockTxHash, listingId }): Promise<BrowserSession> => {
         const [answer, listing] = await Promise.all([
-          api.fetchSession(lockTxHash).catch(() => undefined),
+          // Looking for the settlement too: a session settles only once someone asks.
+          api.fetchSession(lockTxHash, true).catch(() => undefined),
           api.fetchListing(listingId).catch(() => undefined),
         ]);
         return {
@@ -226,7 +227,10 @@ function Row({
     if (refund === undefined) return;
     setProblem(undefined);
     try {
-      setRefundTx(await refund(setStep));
+      const sent = await refund(setStep);
+      setRefundTx(sent);
+      // The backend checks this transaction for the settlement; it counts once it is in a block.
+      void api.noteRefund(row.lockTxHash, sent).catch(() => undefined);
       // The chain needs a moment before it shows the escrow as spent.
       setTimeout(onRefunded, 20_000);
     } catch (cause) {

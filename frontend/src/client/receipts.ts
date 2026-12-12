@@ -47,7 +47,7 @@ export type ReceiptDeps = { scheduler: Scheduler; api: ReceiptApi; sign: SignRec
 
 const TICK_MS = 250;
 const POLL_MS = 3_000;
-const SETTLEMENT_POLL_MS = 10_000;
+const SETTLEMENT_POLL_MS = 5_000;
 const RETRY_MS = 2_000;
 
 export type ReceiptLoop = {
@@ -130,7 +130,8 @@ export function runReceipts(job: ReceiptJob, deps: ReceiptDeps, events: ReceiptE
       return;
     }
     if (session.status === "settled") return;
-    if (session.status === "ended") {
+    // Past its deadline a session that still runs can be refunded: look for that too.
+    if (session.status === "ended" || now + skew >= session.deadline) {
       if (now - lastPoll >= SETTLEMENT_POLL_MS) poll(true);
       return;
     }

@@ -4051,3 +4051,37 @@ button.link:hover {
 .fund-row .btn {
   flex: 1 1 140px;
 }
+
+/* Where a settlement is: sent, waiting for the block, confirmed. */
+.settle-steps {
+  list-style: none;
+  margin: 16px 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 14px;
+  color: var(--text-faint);
+}
+.settle-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.settle-steps li + li::before {
+  content: "→";
+  color: var(--text-faint);
+  margin-right: 12px;
+}
+.settle-steps li.done {
+  color: var(--text);
+}
+.settle-steps li.now {
+  color: var(--primary);
+}
+.settle-steps .check {
+  color: var(--positive);
+}
+.settle-steps a {
+  color: var(--text-muted);
+}

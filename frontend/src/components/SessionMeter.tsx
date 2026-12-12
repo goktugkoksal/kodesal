@@ -14,7 +14,7 @@ import type { Network } from "@/server/config";
 import type { Session } from "@/server/sessions";
 import { settlement } from "@/shared/money";
 import { measureHz, screenOf } from "@/shared/screen";
-import { ada, adaPerHour, adaPerMinute, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
+import { ada, adaCents, adaPerHour, adaPerMinute, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
 
 import { RateSession } from "./RateSession";
 import { OnChain, StateCard, Tick } from "./ui";
@@ -276,6 +276,8 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
       setRefunding("submitting");
       await built.submit();
       setRefundTx(built.txHash);
+      // The backend checks this transaction for the settlement; it counts once it is in a block.
+      void api.noteRefund(lockTxHash, built.txHash).catch(() => undefined);
     } catch (cause) {
       setRefundProblem(
         cause instanceof Error && cause.message
@@ -431,7 +433,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         <p className="eyebrow green">{returned ? "Returned on Cardano" : "Settled on Cardano"}</p>
         <h1>
           {returned
-            ? `All ${ada(session.lockedLovelace)} ADA is back with you.`
+            ? `All ${adaCents(session.lockedLovelace)} ADA is back with you.`
             : `GG. You played ${minutesPlayed(session.minutes)}.`}
         </h1>
         <p className="lede">
@@ -443,37 +445,44 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
               : "The contract has paid out. Check your wallet for what came back."}
         </p>
 
+        <SettleSteps
+          what={returned && refundTx === session.settledBy ? "Refund" : claimed ? "Claim" : "Settlement"}
+          tx={session.settledBy ?? undefined}
+          confirmed
+          network={network}
+        />
+
         <div className="receipt-card">
           <div className="stripe chroma" />
           <dl className="rows">
             <div>
               <dt>Locked</dt>
-              <dd>{ada(session.lockedLovelace)} ADA</dd>
+              <dd>{adaCents(session.lockedLovelace)} ADA</dd>
             </div>
             {!returned && (
               <div>
                 <dt>
                   Played · {session.minutes} min × {adaPerMinute(session.pricePerMinute)}
                 </dt>
-                <dd>−{ada(paid.played)} ADA</dd>
+                <dd>−{adaCents(paid.played)} ADA</dd>
               </div>
             )}
             {claimed && feeBps !== undefined && (
               <>
                 <div className="sub">
                   <dt>to the seller</dt>
-                  <dd>{ada(paid.seller)}</dd>
+                  <dd>{adaCents(paid.seller)}</dd>
                 </div>
                 <div className="sub">
                   <dt>platform fee {feeBps / 100}%</dt>
-                  <dd>{ada(paid.fee)}</dd>
+                  <dd>{adaCents(paid.fee)}</dd>
                 </div>
               </>
             )}
             {(returned || claimed) && (
               <div className="total">
                 <dt>Back in your wallet</dt>
-                <dd>{ada(returned ? session.lockedLovelace : paid.back)} ADA</dd>
+                <dd>{adaCents(returned ? session.lockedLovelace : paid.back)} ADA</dd>
               </div>
             )}
           </dl>
@@ -543,9 +552,12 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
           </Link>
         </div>
         {refundTx !== undefined && (
-          <p className="note" role="status">
-            Sent. Your wallet shows it once the network confirms, usually within a minute.
-          </p>
+          <>
+            <SettleSteps what="Refund" tx={refundTx} confirmed={false} network={network} />
+            <p className="note" role="status">
+              Your wallet shows it once the transaction is in a block, usually within a minute.
+            </p>
+          </>
         )}
         {refundProblem && <p className="problem">{refundProblem}</p>}
       </>
@@ -569,7 +581,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         {nothing ? (
           <StateCard label="Refund" title="Nothing was played">
             <p>
-              All <span className="mono">{ada(session.lockedLovelace)}</span> ADA is yours.{" "}
+              All <span className="mono">{adaCents(session.lockedLovelace)}</span> ADA is yours.{" "}
               {open
                 ? "The contract has released it; one click brings it home."
                 : `The contract releases it at ${hour(session.deadline)}; after that one click brings it home.`}
@@ -580,7 +592,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         ) : open ? (
           <StateCard label="Not settled in time" title="The seller did not collect" tone="slow">
             <p>
-              The safe-until time has passed, so all <span className="mono">{ada(session.lockedLovelace)}</span>{" "}
+              The safe-until time has passed, so all <span className="mono">{adaCents(session.lockedLovelace)}</span>{" "}
               ADA is yours to take back.
             </p>
             {takeBack}
@@ -590,10 +602,11 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
           <StateCard label="Settling" title="Paying out on Cardano" busy bar>
             <p>
               You played {minutesPlayed(session.minutes)}. The seller&apos;s machine is closing the session:{" "}
-              <span className="mono">{ada(spent)}</span> ADA is paid for them and{" "}
-              <span className="mono good">{ada(back)}</span> ADA returns to your wallet in the same
+              <span className="mono">{adaCents(spent)}</span> ADA is paid for them and{" "}
+              <span className="mono good">{adaCents(back)}</span> ADA returns to your wallet in the same
               transaction. Usually under a minute.
             </p>
+            <SettleSteps what="Claim" tx={claim?.detail} confirmed={false} network={network} />
             <p className="note">
               If it has not settled by {hour(session.deadline)}, you can take everything back from this page.
             </p>
@@ -782,5 +795,52 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
         </section>
       </div>
     </section>
+  );
+}
+
+/**
+ * Where a settlement is: the claim or refund sent (with its transaction),
+ * waiting for the block, confirmed. Confirmed only once the backend has seen
+ * that transaction in a block spending the escrow.
+ */
+function SettleSteps({
+  what,
+  tx,
+  confirmed,
+  network,
+}: {
+  what: "Claim" | "Refund" | "Settlement";
+  tx: string | undefined;
+  confirmed: boolean;
+  network: Network;
+}) {
+  const sent = tx !== undefined;
+  return (
+    <ol className="settle-steps" aria-label="Settlement on Cardano">
+      <li className={sent ? "done" : "now"}>
+        {sent ? (
+          <>
+            {what} sent <span className="check" aria-hidden="true">✓</span>{" "}
+            <a href={explorerTx(network, tx)} target="_blank" rel="noreferrer" className="mono">
+              {shorten(tx, 8, 6)} ↗
+            </a>
+          </>
+        ) : (
+          "Waiting for the seller's claim"
+        )}
+      </li>
+      <li className={confirmed ? "done" : sent ? "now" : "todo"}>
+        {confirmed ? (
+          <>
+            In a block <span className="check" aria-hidden="true">✓</span>
+          </>
+        ) : (
+          "Waiting for the block"
+        )}
+      </li>
+      <li className={confirmed ? "done" : "todo"}>
+        Confirmed {confirmed && <span className="check" aria-hidden="true">✓</span>}
+      </li>
+    </ol>
   );
 }

@@ -49,6 +49,7 @@ const chain: ChainReader = {
     lockTxHash === LOCK ? { outputIndex: 0, lovelace: 12_000_000n, datum } : undefined,
   escrows: async () => [],
   findSpend: async () => undefined,
+  spends: async () => false,
 };
 
 async function refusal(run: () => unknown): Promise<number> {
@@ -248,7 +249,7 @@ describe("an agent's reports", () => {
   });
 
   it("do not include the backend's own note of the transaction that settled the session", async () => {
-    const spent: ChainReader = { ...chain, findSpend: async () => "c1".repeat(32) };
+    const spent: ChainReader = { ...chain, findSpend: async () => "c1".repeat(32), spends: async () => true };
     expect((await refreshSettlement(db, spent, LOCK, NOW + 5_000))?.settledBy).toBe("c1".repeat(32));
     expect(sessionAnswer(db, LOCK, NOW + 6_000)?.events).toEqual([]);
     expect(agentView(db, LOCK, NOW + 6_000).events).toEqual([]);

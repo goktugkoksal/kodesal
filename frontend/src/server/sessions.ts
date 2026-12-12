@@ -213,14 +213,63 @@ export function closeSession(db: Db, lockTxHash: string, at: number): Session {
   return requireSession(db, lockTxHash);
 }
 
+/** The kind a refund the buyer's page submitted is filed under; detail: its hash, not checked yet. */
+export const REFUND_SENT = "refund-sent";
+/** At most this many named transactions are checked in one look for a settlement. */
+const MAX_CANDIDATES = 4;
+/** At most this many refunds are noted for one session. */
+const MAX_REFUNDS = 3;
+
+/**
+ * The buyer's page submitted a refund of the session's escrow: its hash is
+ * kept as a transaction to check for the settlement. Anybody may say so;
+ * nothing counts until the chain shows that transaction spending the escrow.
+ */
+export function noteRefund(db: Db, lockTxHash: string, refundTx: unknown, now: number): Session {
+  const session = requireSession(db, lockTxHash);
+  if (typeof refundTx !== "string" || !TX_HASH.test(refundTx)) {
+    throw new ApiError(400, "A refund is { txHash }: the hash of the transaction that was submitted");
+  }
+  const noted = db
+    .prepare(`SELECT detail FROM session_events WHERE lock_tx_hash = ? AND kind = '${REFUND_SENT}'`)
+    .all(lockTxHash) as { detail: string }[];
+  if (noted.some((row) => row.detail === refundTx)) return session;
+  if (noted.length >= MAX_REFUNDS) throw new ApiError(409, "Enough refunds of this session are noted already");
+  db.prepare(
+    `INSERT INTO session_events VALUES (?, '${REFUND_SENT}', ?, ?)
+     ON CONFLICT (lock_tx_hash, kind, at) DO NOTHING`,
+  ).run(lockTxHash, refundTx, now);
+  return session;
+}
+
+/**
+ * The transactions that may have spent a session's escrow: the claims its
+ * agent reported, then the refunds the buyer's page submitted, each newest
+ * first.
+ */
+function namedSpends(db: Db, lockTxHash: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT detail FROM session_events
+       WHERE lock_tx_hash = ? AND kind IN ('claimed', '${REFUND_SENT}')
+       ORDER BY kind = 'claimed' DESC, at DESC, rowid DESC`,
+    )
+    .all(lockTxHash) as { detail: string }[];
+  return rows.map((row) => row.detail).filter((detail) => TX_HASH.test(detail));
+}
+
 /**
  * Look on-chain for the transaction that spent the escrow of a session, and
- * mark the session settled when there is one. Nothing else settles a
- * session: a lookup that fails, is slow or comes back empty says nothing
- * about the escrow, and leaves the session as it is.
+ * mark the session settled when there is one. Only a named transaction
+ * settles a session, and only once the chain shows it in a block spending
+ * exactly the escrow's output: the one the provider names as the spender
+ * (some name none for an output that is spent), a claim the agent reported,
+ * or a refund the buyer's page submitted. A lookup that fails, is slow or
+ * comes back empty says nothing about the escrow and leaves the session as
+ * it is.
  *
  * A session marked settled with no such transaction on record is looked up
- * again, and goes back to ended when the chain says its escrow is unspent.
+ * again, and goes back to ended when the chain still holds its escrow.
  */
 export async function refreshSettlement(
   db: Db,
@@ -230,20 +279,41 @@ export async function refreshSettlement(
 ): Promise<Session | undefined> {
   const session = getSession(db, lockTxHash);
   if (session === undefined || session.settledBy !== null) return session;
-  let spender: string | undefined;
+  let named: string | undefined;
   try {
-    spender = await chain.findSpend(lockTxHash, session.outputIndex);
+    named = await chain.findSpend(lockTxHash, session.outputIndex);
   } catch {
-    return session;
+    named = undefined;
+  }
+  const candidates = [...new Set([...(named !== undefined && TX_HASH.test(named) ? [named] : []), ...namedSpends(db, lockTxHash)])];
+  let spender: string | undefined;
+  for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
+    try {
+      if (await chain.spends(candidate, lockTxHash, session.outputIndex)) {
+        spender = candidate;
+        break;
+      }
+    } catch {
+      // Not known now; another look tries again.
+    }
   }
   if (spender === undefined) {
-    db.prepare(
-      `UPDATE sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?)
-       WHERE lock_tx_hash = ? AND status = 'settled'`,
-    ).run(now, lockTxHash);
+    if (session.status === "settled") {
+      let held = false;
+      try {
+        held = (await chain.findEscrow(lockTxHash)) !== undefined;
+      } catch {
+        held = false;
+      }
+      if (held) {
+        db.prepare(
+          `UPDATE sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?)
+           WHERE lock_tx_hash = ? AND status = 'settled'`,
+        ).run(now, lockTxHash);
+      }
+    }
     return getSession(db, lockTxHash);
   }
-  if (!TX_HASH.test(spender)) return session;
   db.prepare(
     `INSERT INTO session_events VALUES (?, '${SETTLED_BY}', ?, ?)
      ON CONFLICT (lock_tx_hash, kind, at) DO NOTHING`,

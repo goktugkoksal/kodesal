@@ -21,6 +21,7 @@ import { isSelfRental, ratingOf, recordOf } from "./reputation";
 import {
   closeSession,
   END_SIGNAL,
+  REFUND_SENT,
   SETTLED_BY,
   getSession,
   latestReceipt,
@@ -94,7 +95,7 @@ function agentEvents(db: Db, lockTxHash: string): AgentEvent[] {
   return db
     .prepare(
       `SELECT kind, detail, at FROM session_events
-       WHERE lock_tx_hash = ? AND kind NOT IN ('${END_SIGNAL}', '${SETTLED_BY}') ORDER BY at, rowid`,
+       WHERE lock_tx_hash = ? AND kind NOT IN ('${END_SIGNAL}', '${SETTLED_BY}', '${REFUND_SENT}') ORDER BY at, rowid`,
     )
     .all(lockTxHash) as AgentEvent[];
 }

@@ -68,6 +68,8 @@ class Backend implements ReceiptApi {
   receipts: { minutes: number; at: number; signature: string }[] = [];
   ends: { at: number; signature: string }[] = [];
   polls = 0;
+  /** How many of the polls asked the backend to look for the settlement. */
+  settlementChecks = 0;
   failing = 0;
 
   constructor(
@@ -98,8 +100,9 @@ class Backend implements ReceiptApi {
     return { session: { ...this.session }, events: [], pinSubmittedAt: null, rating: null, rateable: false, now: this.sim.time };
   }
 
-  async fetchSession(): Promise<SessionAnswer> {
+  async fetchSession(_lockTxHash?: string, checkSettlement?: boolean): Promise<SessionAnswer> {
     this.polls++;
+    if (checkSettlement) this.settlementChecks++;
     return this.answer();
   }
 
@@ -301,9 +304,20 @@ describe("the receipt loop", () => {
 
     expect(backend.receipts.map((receipt) => receipt.minutes)).toEqual([1]);
     expect(backend.ends).toEqual([]);
-    // Every ten seconds now, not every three.
-    expect(backend.polls - polls).toBeGreaterThanOrEqual(17);
-    expect(backend.polls - polls).toBeLessThanOrEqual(20);
+    // Every five seconds now, not every three.
+    expect(backend.polls - polls).toBeGreaterThanOrEqual(35);
+    expect(backend.polls - polls).toBeLessThanOrEqual(37);
+  });
+
+  it("looks for the settlement of a session that still runs once its deadline has passed: it may be refunded", async () => {
+    const sim = new Sim();
+    const backend = new Backend(sim);
+    start(sim, backend, job({ initial: backend.answer() }));
+    await sim.run(MINUTE);
+    expect(backend.settlementChecks).toBe(0);
+    backend.session.deadline = sim.time;
+    await sim.run(MINUTE);
+    expect(backend.settlementChecks).toBeGreaterThanOrEqual(10);
   });
 
   it("rests once the session is settled", async () => {

@@ -52,6 +52,10 @@ export const postScreen = (lockTxHash: string, screen: { width: number; height: 
 export const postGame = (lockTxHash: string, appId: number, signature: string) =>
   call<{ ok: true }>(`/api/sessions/${lockTxHash}/game`, { appId, signature });
 
+/** A refund this page submitted, for the backend to check for the settlement. */
+export const noteRefund = (lockTxHash: string, txHash: string) =>
+  call<SessionAnswer>(`/api/sessions/${lockTxHash}/refund`, { txHash });
+
 export const endSession = (lockTxHash: string, signature: string) =>
   call<SessionAnswer>(`/api/sessions/${lockTxHash}/end`, { signature });
 

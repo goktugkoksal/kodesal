@@ -384,7 +384,8 @@ just test-frontend
 | `GET /api/sessions?buyer=<address>` | Every session of that wallet: the registered ones, and the unspent escrows on-chain whose datum names its payment key as buyer (`chainSeen` is false when the chain could not be read) |
 | `GET /api/machines?seller=<address>` | The machines that wallet is the seller of, each with its claims and earnings |
 | `POST /api/sessions/<lockTxHash>/rating` `{stars, tags, signature}` | The buyer's rating of a settled, paid session, signed with the session key or the buyer's wallet (CIP-8); once per session, 403 for the machine's own seller |
-| `GET /api/sessions/<lockTxHash>` | The session and the agent's reports about it; `?settlement=check` also looks up the transaction that spent the escrow; only one found on-chain marks the session settled (`settledBy`), a lookup that fails or comes back empty changes nothing |
+| `GET /api/sessions/<lockTxHash>` | The session and the agent's reports about it; `?settlement=check` also looks for the transaction that spent the escrow. Only a named transaction settles a session (`settledBy`), and only once the chain shows it in a block, valid, with exactly the escrow's output among its inputs: the spender the provider names (`consumed_by_tx`, which some providers leave `null` for a spent output), a claim the agent reported, or a refund the buyer's page submitted. A lookup that fails or comes back empty changes nothing |
+| `POST /api/sessions/<lockTxHash>/refund` `{txHash}` | A refund the buyer's page submitted, kept only as a transaction to check for the settlement (three per session at most) |
 | `POST /api/sessions/<lockTxHash>/receipts` `{minutes, signature}` | A signed receipt from the buyer's browser |
 | `GET /api/sessions/<lockTxHash>/receipts/latest` | The receipt a claim should use |
 | `POST /api/sessions/<lockTxHash>/pin` `{pin, signature}` | The Moonlight PIN, signed with the session key, held for the agent |
