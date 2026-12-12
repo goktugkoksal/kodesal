@@ -41,9 +41,10 @@ function hasWebGL2(): boolean {
  * The hero's art: the 3D case, faded in on its first frame, with a small
  * loader in its place until then, and the example's billing pill under it.
  * Where the case is not drawn (a phone, people who asked for less motion, no
- * WebGL 2, any error in the scene, or no frame within three seconds) the
- * picture of a PC stands there instead, so the place is never empty; a case
- * that draws later still fades in over it.
+ * WebGL 2, any error in the scene, or no frame within three seconds) a still
+ * of the same case stands there instead (public/hero-case.webp, drawn by
+ * scripts/render-hero-still.mjs), so the place is never empty; a case that
+ * draws later still fades in over it.
  */
 export function Hero3D({ example }: { example: Example | null }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -139,8 +140,8 @@ export function Hero3D({ example }: { example: Example | null }) {
       >
         {pictured && (
           <picture className="hero-picture">
-            <source media="(max-width: 767px)" srcSet="/hero-phone.webp" width={960} height={746} />
-            <img src="/hero.webp" width={1920} height={1080} alt="" />
+            <source media="(max-width: 767px)" srcSet="/hero-case-phone.webp" width={716} height={556} />
+            <img src="/hero-case.webp" width={1472} height={1384} alt="" />
           </picture>
         )}
         {/* Until the case is drawn: a small meter filling up, where it will stand. */}

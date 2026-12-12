@@ -1146,8 +1146,8 @@ legend {
   opacity: 1;
 }
 
-/* The picture that stands in for the case when it is not drawn: the PC on the right of a dark room, faded out under
-   the case if the case draws after all. */
+/* The picture that stands in for the case when it is not drawn: a still of the same case, transparent around it,
+   faded out under the case if the case draws after all. */
 .hero-picture,
 .hero-picture img {
   position: absolute;
@@ -1158,8 +1158,8 @@ legend {
 }
 
 .hero-picture img {
-  object-fit: cover;
-  object-position: 78% 55%;
+  object-fit: contain;
+  object-position: 50% 50%;
   transition: opacity 0.7s ease;
 }
 
