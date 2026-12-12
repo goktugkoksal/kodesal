@@ -129,23 +129,24 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
               Earn with your GPU
             </a>
           </div>
-          <div className="hero-facts">
-            <dl className="hero-stats">
-              <div className="online">
-                <dt>{online.length === 1 ? "Machine online" : "Machines online"}</dt>
-                <dd>{online.length}</dd>
-              </div>
-              {cheapest !== undefined && (
-                <div>
-                  <dt>Lowest price</dt>
-                  <dd>
-                    <small>from</small> {ada(cheapest)} <small>ADA/min</small>
-                  </dd>
-                </div>
-              )}
-            </dl>
-            <span className="tag quiet">Nothing to install</span>
-          </div>
+          <p className="hero-facts">
+            {online.length > 0 ? (
+              <>
+                <span className="dot" aria-hidden="true" />
+                <span>
+                  <b>{online.length}</b> online now
+                </span>
+                {cheapest !== undefined && (
+                  <span>
+                    from <b>{ada(cheapest)}</b> ADA/min
+                  </span>
+                )}
+              </>
+            ) : (
+              <span>No machines online right now</span>
+            )}
+            <span>Nothing to install</span>
+          </p>
         </div>
         <Hero3D example={example} />
         <a className="hero-next" href="#how-it-works">

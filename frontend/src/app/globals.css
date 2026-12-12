@@ -1244,52 +1244,33 @@ legend {
   margin-top: 28px;
 }
 
+/* What is on offer right now, in one line under the buttons. */
 .hero-facts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px 36px;
-  margin-top: 32px;
-}
-
-.hero-stats {
-  display: flex;
-  gap: 36px;
-  margin: 0;
-}
-
-.hero-stats dd {
-  margin: 0;
-  font: 700 32px/1 var(--digits);
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.hero-stats dd small {
-  font: 500 13px/1 var(--digits);
-  color: var(--text-muted);
-}
-
-.hero-stats dt {
-  margin-top: 8px;
-  font: 600 12px/1.3 var(--display);
-  letter-spacing: 2px;
-  text-transform: uppercase;
+  gap: 4px 0;
+  margin-top: 20px;
+  font: 500 14px/1.5 var(--digits);
   color: var(--text-faint);
 }
 
-.hero-stats > div {
-  display: flex;
-  flex-direction: column-reverse;
+.hero-facts .dot {
+  margin-right: 10px;
+  background: var(--positive);
+  box-shadow: 0 0 8px #2bff8899;
 }
 
-.hero-stats .online dd {
-  color: var(--positive);
+.hero-facts b {
+  font-weight: 500;
+  color: var(--text);
 }
 
-.tag.quiet {
-  border-color: var(--line-strong);
-  color: var(--text-muted);
+/* After, not before: a wrapped line never starts with the dot. */
+.hero-facts span:not(.dot, :last-child)::after {
+  content: "·";
+  margin: 0 10px;
+  color: #3a4150;
 }
 
 /* The marketplace's short opening: what this is, how many, from how much. */
@@ -3205,15 +3186,7 @@ fieldset:disabled .choices label {
   }
 
   .hero-facts {
-    margin-top: 24px;
-  }
-
-  .hero-stats {
-    gap: 28px;
-  }
-
-  .hero-stats dd {
-    font-size: 26px;
+    font-size: 13px;
   }
 
   /* No 3D on a phone: the pill follows the text. */
