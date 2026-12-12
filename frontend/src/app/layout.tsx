@@ -9,6 +9,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { WalletProvider } from "@/client/wallet";
+import { Footer } from "@/components/Footer";
 import { Nav, SiteTags } from "@/components/Nav";
 import { Logo } from "@/components/ui";
 import { WalletButton } from "@/components/WalletButton";
@@ -28,6 +29,9 @@ export const metadata: Metadata = {
   openGraph: { type: "website", siteName: "PlayMeter", title: TITLE, description: DESCRIPTION },
   twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
 };
+
+// The footer reads live figures from the database on every page.
+export const dynamic = "force-dynamic";
 
 export const viewport = { themeColor: "#07080B" };
 
@@ -49,6 +53,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </div>
           </header>
           <main>{children}</main>
+          <Footer />
         </WalletProvider>
       </body>
     </html>

@@ -25,7 +25,7 @@ export function FilterBar({ options, chosen }: { options: Options; chosen: Chose
   return (
     <form
       className="filters"
-      action="/"
+      action="/marketplace"
       method="get"
       aria-label="Filter machines"
       onChange={(event) => event.currentTarget.requestSubmit()}
@@ -56,7 +56,7 @@ export function FilterBar({ options, chosen }: { options: Options; chosen: Chose
         <button className="btn">Apply</button>
       </noscript>
       {filtered && (
-        <Link className="clear" href="/">
+        <Link className="clear" href="/marketplace">
           Clear filters
         </Link>
       )}

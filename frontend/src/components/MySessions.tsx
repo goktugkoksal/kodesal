@@ -64,7 +64,7 @@ export function MySessions() {
           <StateCard label="Nothing yet" title="No sessions in this browser" tone="empty">
             <p>Rent a machine and it shows up here, live while you play and as a receipt afterwards.</p>
             <div className="actions">
-              <Link className="btn primary" href="/">
+              <Link className="btn primary" href="/marketplace">
                 Find a machine
               </Link>
             </div>

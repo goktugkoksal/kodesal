@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
-  { href: "/", label: "Marketplace", under: ["/listings"] },
+  { href: "/marketplace", label: "Marketplace", under: ["/marketplace"] },
   { href: "/sessions", label: "My sessions", under: ["/sessions"] },
   { href: "/sell", label: "Become a seller", under: ["/sell"] },
 ];

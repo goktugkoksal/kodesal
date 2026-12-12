@@ -30,7 +30,7 @@ export default async function ListingPage({ params }: Props) {
   return (
     <div className="split">
       <article>
-        <Link className="back" href="/">
+        <Link className="back" href="/marketplace">
           ← All machines
         </Link>
         <div className="title-row">

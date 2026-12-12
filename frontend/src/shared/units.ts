@@ -101,3 +101,9 @@ export function durationChoices(maxMinutes: number): number[] {
   const steps = DURATION_STEPS.filter((minutes) => minutes < maxMinutes);
   return [...steps, maxMinutes];
 }
+
+/** An address's page on a public explorer. */
+export function explorerAddress(network: string, address: string): string {
+  const host = network === "mainnet" ? "cardanoscan.io" : `${network}.cardanoscan.io`;
+  return `https://${host}/address/${address}`;
+}

@@ -369,7 +369,7 @@ This project builds on the following work by others:
 | [Next.js](https://nextjs.org) 15 and [React](https://react.dev) 19 | The marketplace pages and the backend's API routes |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | The backend's SQLite database |
 | [Rajdhani](https://github.com/itfoundry/rajdhani), [Inter](https://github.com/rsms/inter), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) via [Fontsource](https://fontsource.org) | Typefaces of the pages (SIL Open Font License) |
-| [three.js](https://threejs.org) 0.187 (MIT) | Draws the 3D hero of the marketplace page |
+| [three.js](https://threejs.org) 0.187 (MIT) | Draws the 3D hero of the landing page |
 | [PC Anatomy](https://github.com/Yoosseph/pc-anatomy) by Yoosseph (MIT) | 3D case geometry adapted from PC Anatomy by Yoosseph (MIT), github.com/Yoosseph/pc-anatomy. The adapted files and the licence are in `frontend/src/components/hero3d/vendor/pc-anatomy/` |
 | [Sunshine](https://github.com/LizardByte/Sunshine) and [Moonlight](https://moonlight-stream.org) | The game stream host the agent controls through its configuration API, and the client buyers connect with; neither is bundled |
 | [MoonlightWeb](https://github.com/linckosz/moonlight-web) v0.5.0 (GPL-3.0) | Streams the rented machine to the buyer's browser, and connects the two through its author's rendezvous service (`stream.moonlightweb.top`). Installed separately on the rented machine and used unmodified; the agent calls its HTTP API, and none of its code is in this repository |

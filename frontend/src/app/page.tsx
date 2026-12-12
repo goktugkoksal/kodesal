@@ -1,162 +1,112 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
-import { FilterBar } from "@/components/FilterBar";
 import { Hero3D } from "@/components/hero3d/Hero3D";
-import { Price } from "@/components/Price";
-import { PresenceBadge, StateCard, stateClass } from "@/components/ui";
-import { filterOptions, listListings, type Listing } from "@/server/listings";
+import { LiveMachine } from "@/components/Machine";
+import { OldAnchors } from "@/components/OldAnchors";
+import { listListings } from "@/server/listings";
 import { store } from "@/server/store";
-import { filtersFrom, onlineOnly } from "@/shared/filters";
-import { cpuLabel } from "@/shared/hardware";
-import { ago, cheapestPerMinute } from "@/shared/money";
-import { ada, duration, presence, timeOfDay } from "@/shared/units";
+import { cheapestPerMinute, settlement } from "@/shared/money";
+import { ADA, ada, explorerAddress, presence } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
 type Query = Record<string, string | string[] | undefined>;
 
-const HOW = [
-  ["Pick a machine", "Games, region and price up front."],
-  ["Lock ADA once", "One wallet approval. No sign-up."],
-  ["Play in the browser", "Nothing to install. Billed by the minute."],
-  ["End anytime", "Unused ADA returns automatically."],
+/** The filters the marketplace had while it lived at this address. */
+const FILTERS = ["gpu", "location", "game", "maxPrice", "online"];
+
+/** How many online machines the landing page shows. */
+const LIVE = 3;
+
+/** The example session of the receipts panel: what was locked, the price, the minutes played. */
+const EXAMPLE = { lockedLovelace: 3 * ADA, pricePerMinute: ADA / 5, minutes: 3 };
+/** The fee the example is worked with where the protocol is not deployed. */
+const EXAMPLE_FEE_BPS = 500;
+
+const ICONS = {
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </>
+  ),
+  play: (
+    <>
+      <rect x="3" y="4" width="18" height="14" />
+      <path d="M10 8l5 3-5 3z" />
+    </>
+  ),
+  back: (
+    <>
+      <path d="M3 12a9 9 0 1 0 3-6.7" />
+      <path d="M3 4v5h5" />
+    </>
+  ),
+};
+
+const HOW: [icon: keyof typeof ICONS, title: string, text: string][] = [
+  ["lock", "Lock ADA", "Pick a machine and lock a few ADA in a Cardano escrow. It goes to the contract, not to the seller."],
+  ["play", "Play in your browser", "A real gaming PC streams to your browser, on your own Steam account. Nothing to install."],
+  ["back", "End anytime", "You pay only the minutes played. Everything else comes back to your wallet in the same transaction."],
 ];
 
-function Machine({ listing, now }: { listing: Listing; now: number }) {
-  const state = presence(listing);
-  const rentable = state === "Online";
-  const kind = stateClass(listing);
-  return (
-    <li className={rentable ? "machine" : "machine away"}>
-      <div className={rentable ? "stripe chroma" : `stripe ${kind}`} />
-      <div className="machine-in">
-        <div className="machine-head">
-          <div>
-            <h3>
-              <Link href={`/listings/${listing.id}`}>{listing.title}</Link>
-            </h3>
-            <p className="place">
-              {listing.city}, {listing.country}
-            </p>
-          </div>
-          <PresenceBadge listing={listing} />
-        </div>
+const SAFE = [
+  ["Steam only", "Buyers see Steam, never your desktop."],
+  ["Signed out after", "Every buyer leaves Steam when the session ends."],
+  ["Nothing stays", "Games a buyer downloads are removed."],
+  ["QR sign-in", "Buyers never type passwords on your PC."],
+];
 
-        {state === "Offline" && (
-          <p className="why">Last seen {ago(listing.lastSeenAt, now)}. You can&apos;t rent it until it&apos;s back.</p>
-        )}
-        {state === "In use" && (
-          <p className="why">Someone is playing. One player per machine; it frees up when their session ends.</p>
-        )}
-        {state === "Closed now" && (
-          <p className="why">
-            Open every day from {timeOfDay(listing.openFrom)} to {timeOfDay(listing.openTo)} UTC.
-          </p>
-        )}
+const FAQ = [
+  [
+    "Do I need to install anything?",
+    "No. The PC streams to your browser. You need a Cardano wallet extension (Lace, Eternl) and a browser.",
+  ],
+  [
+    "Which games can I play?",
+    "The ones installed on that PC that your Steam account owns. Each listing shows its games.",
+  ],
+  [
+    "What if the stream fails?",
+    "Nothing is billed until your stream starts. End the session and the rest comes back; if nobody settles it, you take it all back after the safe-until time.",
+  ],
+  [
+    "Is my Steam account safe?",
+    "You sign in with the QR code in the Steam app, so your password is never typed on the PC, and you're signed out when the session ends.",
+  ],
+];
 
-        <dl className="stats three">
-          <div>
-            <dt>GPU</dt>
-            <dd>
-              {listing.gpu}
-              {listing.vramGb > 0 && <>, {listing.vramGb} GB</>}
-            </dd>
-          </div>
-          <div>
-            <dt>CPU · RAM</dt>
-            <dd>
-              {cpuLabel(listing.cpu)} · {listing.ramGb} GB
-            </dd>
-          </div>
-          <div>
-            <dt>Play up to</dt>
-            <dd>{duration(listing.maxMinutes)}</dd>
-          </div>
-        </dl>
-
-        {listing.games.length > 0 && (
-          <ul className="chips" aria-label="Games on this machine">
-            {listing.games.slice(0, 6).map((game) => (
-              <li key={game}>{game}</li>
-            ))}
-            {listing.games.length > 6 && <li>+{listing.games.length - 6} more</li>}
-          </ul>
-        )}
-
-        {listing.lowBalance && (
-          <p className="mark">Low balance: this machine may be slow to settle a session.</p>
-        )}
-
-        <div className="machine-foot">
-          <Price perMinute={listing.pricePerMinute} />
-          {rentable ? (
-            <span className="glow">
-              <Link className="btn primary" href={`/listings/${listing.id}`}>
-                Rent &amp; play
-              </Link>
-            </span>
-          ) : (
-            <button type="button" className="btn" disabled>
-              {state === "Offline" ? "Unavailable" : state}
-            </button>
-          )}
-        </div>
-      </div>
-    </li>
-  );
-}
-
-function SellerCard() {
-  return (
-    <>
-      <p className="eyebrow pink">Your GPU, earning</p>
-      <h2>
-        Gaming PC idle tonight?
-        <br />
-        List it in one command.
-      </h2>
-      <p>
-        The agent detects your hardware and games. You set the price; buyers pay you per minute,
-        on-chain.
-      </p>
-      <Link className="btn pink" href="/sell">
-        Become a seller
-      </Link>
-    </>
-  );
-}
-
-export default async function Marketplace({ searchParams }: { searchParams: Promise<Query> }) {
+export default async function Home({ searchParams }: { searchParams: Promise<Query> }) {
+  // Links to a filtered marketplace made while it was this page still work.
   const query = await searchParams;
-  const one = (name: string) => {
+  const old = new URLSearchParams();
+  for (const name of FILTERS) {
     const value = query[name];
-    return (Array.isArray(value) ? value[0] : value) || undefined;
-  };
-  const chosen = {
-    gpu: one("gpu"),
-    location: one("location"),
-    game: one("game"),
-    maxPrice: one("maxPrice"),
-    online: one("online"),
-  };
-  const params = new URLSearchParams(Object.entries(chosen).filter((entry): entry is [string, string] => !!entry[1]));
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first) old.set(name, first);
+  }
+  if (old.size > 0) redirect(`/marketplace?${old}`);
 
   const { db, config } = store();
-  const now = Date.now();
-  const options = filterOptions(db);
-  const online = listListings(db, {}, now).filter((listing) => presence(listing) === "Online");
+  const { network, deployment } = config;
+  const online = listListings(db, {}, Date.now()).filter((listing) => presence(listing) === "Online");
   const cheapest = cheapestPerMinute(online);
   // The hero's example session is on the machine the "lowest price" is of.
   const cheapestOnline = online.find((listing) => listing.pricePerMinute === cheapest);
   const example = cheapestOnline
     ? { gpu: cheapestOnline.gpu, city: cheapestOnline.city, pricePerMinute: cheapestOnline.pricePerMinute }
     : null;
-  const matching = listListings(db, filtersFrom(params), now);
-  const listings = onlineOnly(params) ? matching.filter((listing) => presence(listing) === "Online") : matching;
-  const filtered = params.size > 0;
+  const shown = online.slice(0, LIVE);
+
+  // The seller's part of a minute, in percent; unknown where nothing is deployed.
+  const share = deployment && 100 - deployment.feeBps / 100;
+  const paid = settlement(EXAMPLE, deployment?.feeBps ?? EXAMPLE_FEE_BPS);
+  const minutes = Array.from({ length: EXAMPLE.minutes }, (_, index) => index + 1);
 
   return (
-    <>
+    <div className="landing">
+      <OldAnchors />
       <section className="hero">
         <div className="hero-text">
           <p className="eyebrow">Pay per minute · on Cardano</p>
@@ -171,13 +121,13 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
           </p>
           <div className="actions hero-actions">
             <span className="glow">
-              <a className="btn primary big" href="#listings">
+              <Link className="btn primary big" href="/marketplace">
                 Find a machine
-              </a>
+              </Link>
             </span>
-            <Link className="btn big" href="/sell">
+            <a className="btn big" href="#sellers">
               Earn with your GPU
-            </Link>
+            </a>
           </div>
           <div className="hero-facts">
             <dl className="hero-stats">
@@ -200,80 +150,222 @@ export default async function Marketplace({ searchParams }: { searchParams: Prom
         <Hero3D example={example} />
       </section>
 
-      {config.deployment === undefined && (
-        <div className="section">
-          <StateCard label="Renting is off" title={`Not set up on ${config.network} yet`} tone="slow">
-            <p>The contract is not deployed on this network, so there is nothing to rent here yet.</p>
-          </StateCard>
-        </div>
-      )}
-      {config.deployment !== undefined && config.upstream === undefined && (
-        <div className="section">
-          <StateCard label="Renting is off" title="This site is not connected to Cardano" tone="slow">
-            <p>
-              Whoever runs it needs to put BLOCKFROST_PROJECT_ID or DEMETER_API_KEY in
-              frontend/.env.local and restart.
-            </p>
-          </StateCard>
-        </div>
-      )}
-
-      <section id="listings" aria-labelledby="machines">
-        <h2 id="machines" className="visually-hidden">
-          Machines
-        </h2>
-        <FilterBar options={options} chosen={chosen} />
-        {listings.length === 0 ? (
-          <div className="section">
-            {filtered ? (
-              <StateCard label="No match" title="No machine matches these filters" tone="empty">
-                <p>Loosen a filter, or see everything that is listed.</p>
-                <div className="actions">
-                  <Link className="btn" href="/">
-                    Show all machines
-                  </Link>
-                </div>
-              </StateCard>
-            ) : (
-              <StateCard label="Empty marketplace" title="No machines online right now" tone="empty">
-                <p>
-                  Sellers come online when their PCs are free, often in the evening. Check back
-                  soon, or list your own.
-                </p>
-                <div className="actions">
-                  <Link className="btn pink" href="/sell">
-                    Become a seller
-                  </Link>
-                </div>
-              </StateCard>
-            )}
-          </div>
-        ) : (
-          <ul className="machines">
-            {listings.map((listing) => (
-              <Machine key={listing.id} listing={listing} now={now} />
-            ))}
-            <li className="cta">
-              <SellerCard />
-            </li>
-          </ul>
-        )}
-      </section>
-
       <section aria-labelledby="how">
         <h2 id="how" className="visually-hidden">
           How it works
         </h2>
         <ol className="how">
-          {HOW.map(([title, text], index) => (
+          {HOW.map(([icon, title, text]) => (
             <li key={title}>
-              <span className="n">0{index + 1}</span>
-              <h3>{title}</h3>
+              <div className="how-head">
+                <span className="how-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    {ICONS[icon]}
+                  </svg>
+                </span>
+                <h3>{title}</h3>
+              </div>
               <p>{text}</p>
             </li>
           ))}
         </ol>
       </section>
-    </>
+
+      <section className="band" aria-labelledby="live">
+        <div className="band-head">
+          <div className="live-title">
+            <h2 id="live">Live now</h2>
+            <span className={online.length > 0 ? "live-count on" : "live-count"}>
+              <span className="dot" aria-hidden="true" />
+              {online.length} online
+            </span>
+          </div>
+          <Link className="more-link" href="/marketplace">
+            See all machines →
+          </Link>
+        </div>
+        <ul className="live-grid">
+          {shown.map((listing) => (
+            <LiveMachine key={listing.id} listing={listing} />
+          ))}
+          {shown.length < LIVE && (
+            <li className="cta live-seller">
+              <h3>Your PC here</h3>
+              <p>Gaming PC idle tonight? List it and earn per minute.</p>
+              <a href="#sellers">Become a seller →</a>
+            </li>
+          )}
+          {shown.length < LIVE - 1 && (
+            <li className="live-hint">
+              <span className="label">
+                {shown.length === 0 ? "No machine online right now" : `Showing up to ${LIVE} online machines`}
+              </span>
+              <p>
+                {shown.length === 0
+                  ? "Sellers come online when their PCs are free, often in the evening. Every listed machine is on the marketplace."
+                  : "Filter by game, region, GPU and price on the marketplace."}
+              </p>
+            </li>
+          )}
+        </ul>
+      </section>
+
+      <section id="billing" className="band duo" aria-labelledby="billing-title">
+        <div>
+          <p className="eyebrow violet">Your money stays on-chain</p>
+          <h2 id="billing-title">Every minute is a signed receipt.</h2>
+          <p className="lede">
+            While you play, your browser signs one receipt per minute. The seller can claim only
+            the minutes you signed, in a single transaction at the end.
+          </p>
+          <ul className="ticks">
+            <li>If a session never settles, everything you locked is yours again after the safe-until time.</li>
+            <li>No account, no card. One wallet approval to start.</li>
+            <li>Escrow in Aiken, protocol settings from contracts-library.</li>
+          </ul>
+          {deployment && (
+            <a
+              className="chain-link mono"
+              href={explorerAddress(network, deployment.escrow.address)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View the escrow contract on Cardanoscan ↗
+            </a>
+          )}
+        </div>
+        <div className="ledger" role="img" aria-label="An example session: three signed minutes, settled in one transaction">
+          <div className="ledger-top mono">
+            <span>Example session</span>
+            <span>{ada(EXAMPLE.pricePerMinute)} ADA / min</span>
+          </div>
+          <div className="entry">
+            <b>Lock</b>
+            <span>{ada(EXAMPLE.lockedLovelace)} ADA into escrow</span>
+            <i>tx</i>
+          </div>
+          {minutes.map((minute) => (
+            <div className="entry minute" key={minute}>
+              <b>Min {minute}</b>
+              <span>{ada(minute * EXAMPLE.pricePerMinute)} ADA</span>
+              <i className="good">✓ signed</i>
+            </div>
+          ))}
+          <div className="ledger-rule chroma" />
+          <div className="entry claim">
+            <b>Claim</b>
+            <span>
+              Seller {ada(paid.seller)} · fee {ada(paid.fee)} · <strong>{ada(paid.back)} back to you</strong>
+            </span>
+            <i>1 tx</i>
+          </div>
+        </div>
+      </section>
+
+      <section id="sellers" className="band" aria-labelledby="sellers-title">
+        <div className="band-title">
+          <p className="eyebrow pink">Your GPU, earning</p>
+          <h2 id="sellers-title">Gaming PC idle tonight? Let it pay you by the minute.</h2>
+        </div>
+        <ol className="steps">
+          <li>
+            <span className="n">01</span>
+            <h3>Run SellerSetup.exe</h3>
+            <p>It installs the agent and the streaming host, and detects your GPU, CPU, memory and Steam games.</p>
+          </li>
+          <li>
+            <span className="n">02</span>
+            <h3>Approve in your wallet</h3>
+            <p>Open the link it shows, set your price and hours, and sign once. Your machine goes online.</p>
+          </li>
+          <li>
+            <span className="n">03</span>
+            <h3>Earn per minute</h3>
+            <p>
+              {share !== undefined
+                ? `${share}% of every minute played goes to your wallet, claimed on-chain when each session ends.`
+                : "Every minute played is paid to your wallet, claimed on-chain when each session ends."}
+            </p>
+          </li>
+        </ol>
+        <dl className="safe">
+          {SAFE.map(([title, text]) => (
+            <div key={title}>
+              <dt>{title}</dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+        <div>
+          <Link className="btn pink big" href="/sell">
+            Become a seller
+          </Link>
+        </div>
+      </section>
+
+      <section className="band" aria-labelledby="compare-title">
+        <h2 id="compare-title">Pay for play, not for a month.</h2>
+        <table className="cmp">
+          <thead>
+            <tr>
+              <td />
+              <th scope="col">Monthly cloud gaming</th>
+              <th scope="col" className="us">
+                PlayMeter
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">You pay</th>
+              <td>A fixed monthly plan</td>
+              <td className="us">Only the minutes you play</td>
+            </tr>
+            <tr>
+              <th scope="row">Whose machine</th>
+              <td>A data center</td>
+              <td className="us">A real gaming PC near you</td>
+            </tr>
+            <tr>
+              <th scope="row">Where the money goes</th>
+              <td>The platform</td>
+              <td className="us">
+                {share !== undefined ? `${share}% to the PC's owner` : "To the PC's owner"}, through an escrow
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Sign-up</th>
+              <td>Account and card</td>
+              <td className="us">A Cardano wallet</td>
+            </tr>
+            <tr>
+              <th scope="row">If it fails</th>
+              <td>Support ticket</td>
+              <td className="us">Your ADA comes back after the safe-until time</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section className="band faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">Questions</h2>
+        <div className="faq-list">
+          {FAQ.map(([question, answer], index) => (
+            <details key={question} open={index === 0}>
+              <summary>{question}</summary>
+              <p>{answer}</p>
+            </details>
+          ))}
+          {network !== "mainnet" && (
+            <details>
+              <summary>Is this real money?</summary>
+              <p>
+                Not yet: PlayMeter runs on Cardano&apos;s {network} testnet, where test ADA has no value.
+              </p>
+            </details>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }

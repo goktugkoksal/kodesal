@@ -314,7 +314,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
       <StateCard label="Not found" title="No session here" tone="empty" center>
         <p>No session is known for this transaction. Start one from a machine&apos;s page.</p>
         <div className="actions">
-          <Link className="btn primary" href="/">
+          <Link className="btn primary" href="/marketplace">
             See all machines
           </Link>
         </div>
@@ -481,7 +481,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
               </Link>
             </span>
           )}
-          <Link className="btn" href="/">
+          <Link className="btn" href="/marketplace">
             Find another machine
           </Link>
         </div>
@@ -520,7 +520,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
                       ? "Connect wallet"
                       : "Get my ADA back"}
           </button>
-          <Link className="btn" href="/">
+          <Link className="btn" href="/marketplace">
             Find another machine
           </Link>
         </div>

@@ -13,7 +13,7 @@ const INSTALLER = "https://github.com/goktugkoksal/kodesal/releases/latest";
 export default function BecomeASeller() {
   return (
     <section style={{ maxWidth: 920 }}>
-      <Link className="back" href="/">
+      <Link className="back" href="/marketplace">
         ← All machines
       </Link>
       <p className="eyebrow pink">Your GPU, earning</p>

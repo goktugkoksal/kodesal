@@ -7,7 +7,7 @@ export default function NotFound() {
     <StateCard label="Not found" title="Nothing at this address" tone="empty" center>
       <p>The machine or session you were looking for is not here.</p>
       <div className="actions">
-        <Link className="btn primary" href="/">
+        <Link className="btn primary" href="/marketplace">
           See all machines
         </Link>
       </div>
