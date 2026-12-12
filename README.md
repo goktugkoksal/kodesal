@@ -84,7 +84,7 @@ The marketplace starts empty. A machine appears when a seller's agent has publis
 1. "Download SellerSetup.exe" downloads [`SellerSetup.exe`](https://github.com/goktugkoksal/kodesal/releases/latest/download/SellerSetup.exe) from the project's latest release.
 2. Double-click it. The file is not signed, so Windows SmartScreen says "Windows protected your PC": choose "More info", then "Run anyway". It then asks for administrator rights.
 3. The wizard asks for two passwords on one page, with what each is for: one for the new maintenance account `playmeter-ops`, from which the PC is looked after, and the password of the account you are logged in to, for the automatic logon. Everything else is fixed: marketplace `https://playmeter.io`, Steam only, automatic logon, public streams, and MoonlightWeb's own page reachable from the PC only. It then installs Node.js 22, Git for Windows, Steam, ViGEmBus and MoonlightWeb itself (no winget needed, so it works on Windows Server), with a progress bar step by step, which takes 10 to 20 minutes.
-4. The last page opens the seller page in your browser, shows its link with a Copy button and, when Windows needs it, offers "Restart now".
+4. The last page opens the seller page in your browser and shows its link with a Copy button and as a QR code, to open on the device where your wallet is. "Restart now" is ticked when Windows needs a restart: Windows restarts once you press Finish.
 
 ```
 https://playmeter.io/sell/pc-<id>#<one-time code>
@@ -443,6 +443,7 @@ This project builds on the following work by others:
 | [Caddy](https://caddyserver.com) 2 and [Docker](https://www.docker.com) | The hosted site: TLS and its certificates in front of the app, both run as containers (`docker-compose.yml`) |
 | [Rajdhani](https://github.com/itfoundry/rajdhani), [Inter](https://github.com/rsms/inter), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) via [Fontsource](https://fontsource.org) | Typefaces of the pages (SIL Open Font License) |
 | [three.js](https://threejs.org) 0.187 (MIT) | Draws the 3D hero of the landing page |
+| [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT) | Encodes the onboarding link as the QR code the setup wizard shows; the agent writes it as a bitmap |
 | [PC Anatomy](https://github.com/Yoosseph/pc-anatomy) by Yoosseph (MIT) | 3D case geometry adapted from PC Anatomy by Yoosseph (MIT), github.com/Yoosseph/pc-anatomy. The adapted files and the licence are in `frontend/src/components/hero3d/vendor/pc-anatomy/` |
 | [Sunshine](https://github.com/LizardByte/Sunshine) and [Moonlight](https://moonlight-stream.org) | The game stream host the agent controls through its configuration API, and the client buyers connect with; neither is bundled |
 | [MoonlightWeb](https://github.com/linckosz/moonlight-web) v0.5.0 (GPL-3.0) | Streams the rented machine to the buyer's browser, and connects the two through its author's rendezvous service (`stream.moonlightweb.top`). Installed separately on the rented machine and used unmodified; the agent calls its HTTP API, and none of its code is in this repository |

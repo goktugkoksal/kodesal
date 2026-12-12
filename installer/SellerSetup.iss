@@ -53,7 +53,7 @@ FinishedLabelNoIcons=One step is left: the seller page has opened in your browse
 FinishedLabel=One step is left: the seller page has opened in your browser. Connect your Cardano wallet there, set your price and sign. If it did not open, copy the link below into the browser that has your wallet. It works once.
 
 [Run]
-Filename: "{sys}\shutdown.exe"; Parameters: "/r /t 5"; Description: "Restart now (needed before the first rental)"; Flags: postinstall nowait skipifsilent unchecked runhidden; Check: RestartIsNeeded
+Filename: "{sys}\shutdown.exe"; Parameters: "/r /t 5"; Description: "Restart now (needed before the first rental)"; Flags: postinstall nowait skipifsilent runhidden; Check: RestartIsNeeded
 Filename: "{sys}\notepad.exe"; Parameters: """{commonappdata}\kodesal\setup.log"""; Description: "Show the setup log"; Flags: postinstall nowait skipifsilent; Check: SetupFailed
 
 [Code]
@@ -62,6 +62,8 @@ var
   LogMemo: TNewMemo;
   LinkEdit: TNewEdit;
   CopyButton: TNewButton;
+  QrImage: TBitmapImage;
+  QrLabel: TNewStaticText;
   FoundLink: String;
   LastLine: String;
   ScriptResult: Integer;
@@ -152,6 +154,28 @@ begin
   LogMemo.ReadOnly := True;
   LogMemo.ScrollBars := ssVertical;
   LogMemo.WordWrap := False;
+
+  { The link as a QR code, on the right of the last page, for a wallet on
+    another device. The text beside it is narrowed to make room. }
+  QrImage := TBitmapImage.Create(WizardForm);
+  QrImage.Parent := WizardForm.FinishedPage;
+  QrImage.Width := ScaleX(150);
+  QrImage.Height := ScaleX(150);
+  QrImage.Stretch := True;
+  QrImage.Left := WizardForm.FinishedLabel.Left + WizardForm.FinishedLabel.Width - QrImage.Width;
+  QrImage.Top := WizardForm.FinishedLabel.Top;
+  QrImage.Visible := False;
+
+  QrLabel := TNewStaticText.Create(WizardForm);
+  QrLabel.Parent := WizardForm.FinishedPage;
+  QrLabel.AutoSize := False;
+  QrLabel.WordWrap := True;
+  QrLabel.Left := QrImage.Left;
+  QrLabel.Width := QrImage.Width;
+  QrLabel.Top := QrImage.Top + QrImage.Height + ScaleY(4);
+  QrLabel.Height := ScaleY(32);
+  QrLabel.Caption := 'Open it on the device where your wallet is.';
+  QrLabel.Visible := False;
 
   { The link of the seller page, at the foot of the last page, with a button that copies it. }
   CopyButton := TNewButton.Create(WizardForm);
@@ -351,6 +375,30 @@ begin
   ShellExecAsOriginalUser('open', FoundLink, '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
+{ The agent drew the link as a QR code into the setup's own folder, which
+  only administrators can read. Shown once, then deleted: it is as secret as
+  the link. The text and the boxes under it move aside to make room. }
+procedure ShowQrCode;
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{commonappdata}\kodesal\onboard-qr.bmp');
+  if not FileExists(Path) then
+    exit;
+  try
+    QrImage.Bitmap.LoadFromFile(Path);
+    QrImage.Visible := True;
+    QrLabel.Visible := True;
+    WizardForm.FinishedLabel.Width := QrImage.Left - WizardForm.FinishedLabel.Left - ScaleX(12);
+    WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel);
+    WizardForm.RunList.Top := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(12);
+    WizardForm.RunList.Width := WizardForm.FinishedLabel.Width;
+  except
+    Log('The QR code of the link could not be shown: ' + GetExceptionMessage);
+  end;
+  DeleteFile(Path);
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID <> wpFinished then
@@ -366,6 +414,7 @@ begin
     LinkEdit.Text := FoundLink;
     LinkEdit.Visible := True;
     CopyButton.Visible := True;
+    ShowQrCode;
     OpenLink;
   end
   else

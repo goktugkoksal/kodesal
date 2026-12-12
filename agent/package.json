@@ -12,6 +12,7 @@
   "dependencies": {
     "dotenv": "^16.4.0",
     "kodesal-off-chain": "file:../off-chain",
+    "qrcode-generator": "^1.4.4",
     "tsx": "^4.0.0"
   },
   "devDependencies": {

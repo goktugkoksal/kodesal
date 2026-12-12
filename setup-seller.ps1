@@ -202,6 +202,10 @@ $SetupLog = Join-Path $DataDir 'setup.log'
 $AgentLog = Join-Path $DataDir 'agent.log'
 $AgentRunner = Join-Path $DataDir 'run-agent.cmd'
 $AgentTask = 'PlayMeter Agent'
+# The onboarding link drawn as a QR code, for the wizard's last page. As
+# secret as the link: it lies in the administrators-only folder until the
+# wizard has shown it and deleted it.
+$OnboardQr = Join-Path $DataDir 'onboard-qr.bmp'
 $AgentDir = Join-Path $InstallDir 'agent'
 $OffChainDir = Join-Path $InstallDir 'off-chain'
 $AgentEnv = Join-Path $AgentDir '.env.local'
@@ -1475,15 +1479,20 @@ function Step-Finish {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     Push-Location $AgentDir
+    Remove-Item $OnboardQr -Force -ErrorAction SilentlyContinue
+    $env:ONBOARD_QR = $OnboardQr
     try {
         & npm.cmd run --silent start onboard 2>&1 | ForEach-Object { Write-Host "      $_" }
         if ($LASTEXITCODE -ne 0) { Add-Warning 'The link of the seller page could not be made; run "npm start onboard" in the agent folder once the marketplace is reachable.' }
     }
     finally {
+        Remove-Item 'Env:\ONBOARD_QR' -ErrorAction SilentlyContinue
         Pop-Location
         $ErrorActionPreference = $previous
     }
     Protect-File (Join-Path $AgentDir '.agent-state.json')
+    # Run by hand, with nobody to show it to, the picture of the link goes again.
+    if (-not $NonInteractive) { Remove-Item $OnboardQr -Force -ErrorAction SilentlyContinue }
 
     if ($null -ne $task) {
         Start-ScheduledTask -TaskName $AgentTask

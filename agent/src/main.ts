@@ -31,6 +31,7 @@ import { fileSection, GameLauncher, SellerGames, type SteamState } from "./games
 import { firstSettings, withAgentKey, withBackendUrl } from "./keyfile.js";
 import { addressLovelace, fileState, ListingPublisher } from "./listing.js";
 import { chooseApp, MoonlightWeb } from "./moonlightweb.js";
+import { qrBitmap } from "./qr.js";
 import { usualSteamDirs } from "./steam.js";
 import { SteamSignOut, windowsSteamSystem, withSteamSignOut } from "./steamlogin.js";
 import { SunshineApi } from "./sunshine.js";
@@ -518,6 +519,11 @@ async function onboard({ publisher }: Setup) {
   if (link !== undefined) {
     console.log("This machine has no seller yet. To become its seller, open this link (it works once, within 24 hours):");
     console.log(`  ${link}`);
+    // The setup wizard shows the link as a QR code too, for a wallet on
+    // another device. It is as secret as the link: the setup puts it where
+    // only administrators can read it, and the wizard deletes it once shown.
+    const qrFile = process.env.ONBOARD_QR;
+    if (qrFile) writeFileSync(qrFile, qrBitmap(link), { mode: 0o600 });
   } else if (publisher.seller() !== undefined) {
     console.log(`This machine's seller is ${publisher.seller()}.`);
     console.log("To hand it to another wallet, stop the agent, move its state file away and run this again.");
