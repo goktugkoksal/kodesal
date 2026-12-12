@@ -10,7 +10,8 @@ import { formatAda } from "@/shared/format";
 import { explorerAddress, shorten } from "@/shared/units";
 
 export function WalletButton({ network }: { network: string }) {
-  const { installed, address, profile, refresh, connecting, error, connect, disconnect } = useWallet();
+  const { installed, address, profile, refresh, connecting, error, wrongNetwork, clearWrongNetwork, connect, disconnect } =
+    useWallet();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const { handle, lovelace, machines } = profile;
@@ -46,7 +47,20 @@ export function WalletButton({ network }: { network: string }) {
     return () => window.removeEventListener("cafe:choose-wallet", show);
   }, []);
 
-  const title = address ? "Your wallet" : missing ? "No Cardano wallet found" : "Connect a wallet";
+  // A wallet on the wrong network is refused wherever it was picked: the dialog opens to say how to switch.
+  useEffect(() => {
+    if (wrongNetwork !== undefined) setOpen(true);
+  }, [wrongNetwork]);
+
+  const title = address
+    ? "Your wallet"
+    : wrongNetwork === "mainnet"
+      ? "Your wallet is on mainnet"
+      : wrongNetwork === "testnet"
+        ? "Your wallet is on another network"
+        : missing
+          ? "No Cardano wallet found"
+          : "Connect a wallet";
 
   return (
     <div className="wallet">
@@ -140,6 +154,20 @@ export function WalletButton({ network }: { network: string }) {
                     </button>
                   </nav>
                 </>
+              ) : wrongNetwork !== undefined ? (
+                <>
+                  <p>
+                    PlayMeter runs on Cardano&apos;s {networkName(network)} test network
+                    {wrongNetwork === "mainnet" ? ", with test ADA only. A mainnet wallet can't sign anything here" : ""}.
+                    Nothing was signed.
+                  </p>
+                  <SwitchSteps network={network} />
+                  <div className="actions modal-foot">
+                    <button type="button" className="btn primary" onClick={clearWrongNetwork}>
+                      Reconnect
+                    </button>
+                  </div>
+                </>
               ) : missing ? (
                 <>
                   <p>
@@ -154,6 +182,7 @@ export function WalletButton({ network }: { network: string }) {
                       Install Eternl ↗
                     </a>
                   </div>
+                  <SwitchSteps network={network} />
                   <div className="actions modal-foot">
                     <button type="button" className="btn" onClick={() => window.location.reload()}>
                       Reload
@@ -189,6 +218,34 @@ export function WalletButton({ network }: { network: string }) {
           document.body,
         )}
       {!open && error && <p className="problem wallet-problem">{error}</p>}
+    </div>
+  );
+}
+
+/** The official faucet that hands out free test ADA. */
+const FAUCET = "https://docs.cardano.org/cardano-testnets/tools/faucet";
+
+/** How to put the two wallets we point to on this site's test network, and where test ADA comes from. */
+function SwitchSteps({ network }: { network: string }) {
+  const name = networkName(network);
+  return (
+    <div className="switch-steps">
+      <p className="eyebrow">Switch to {name}</p>
+      <ol>
+        <li>
+          <strong>Lace:</strong> Settings → Network → {name}, then reconnect.
+        </li>
+        <li>
+          <strong>Eternl:</strong> pick {name} in the network switch at the top of the Eternl app, then reconnect.
+        </li>
+      </ol>
+      <p className="note">
+        Need test ADA? Ask the{" "}
+        <a href={FAUCET} target="_blank" rel="noreferrer">
+          official Cardano testnet faucet ↗
+        </a>{" "}
+        for free {name} ADA. It has no value.
+      </p>
     </div>
   );
 }

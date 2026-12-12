@@ -15,6 +15,7 @@ import type { InstalledWallet } from "kodesal-off-chain";
 import { handleIn, lovelaceIn } from "@/shared/identity";
 
 import { fetchMachines } from "./api";
+import { guardNetwork, networkProblem } from "./network-guard";
 
 // The buyer's CIP-30 wallet, shared by every page. The off-chain library (and
 // the Mesh SDK under it) is loaded on first use, not with the page.
@@ -41,6 +42,14 @@ type WalletContext = {
   refresh(): void;
   connecting: boolean;
   error: string | undefined;
+  /**
+   * The wallet last picked is on another network than this site (on
+   * mainnet, for a testnet site): it was not connected, or it was
+   * disconnected when it switched, and the wallet dialog says how to switch.
+   */
+  wrongNetwork: "mainnet" | "testnet" | undefined;
+  /** Forget it, to pick a wallet again. */
+  clearWrongNetwork(): void;
   /** Resolves true once connected; false when the wallet refused or is unfit (the reason is in `error`). */
   connect(id: string): Promise<boolean>;
   disconnect(): void;
@@ -66,6 +75,17 @@ export function WalletProvider({ network, children }: { network: string; childre
   const [profile, setProfile] = useState<WalletProfile>({});
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string>();
+  const [wrongNetwork, setWrongNetwork] = useState<"mainnet" | "testnet">();
+
+  /** A wallet found on the wrong network is let go at once: it never signs here. */
+  const refuse = useCallback((problem: "mainnet" | "testnet") => {
+    localStorage.removeItem(REMEMBERED);
+    setWallet(undefined);
+    setAddress(undefined);
+    setKeyHash(undefined);
+    setProfile({});
+    setWrongNetwork(problem);
+  }, []);
 
   const connect = useCallback(
     async (id: string) => {
@@ -74,15 +94,18 @@ export function WalletProvider({ network, children }: { network: string; childre
       try {
         const { connectBrowserWallet, paymentKeyOf } = await loadLibrary();
         const connected = await connectBrowserWallet(id);
-        const wanted = network === "mainnet" ? 1 : 0;
-        if ((await connected.getNetworkId()) !== wanted) {
-          throw new Error(`This wallet is on another network. Switch it to ${network} and connect again.`);
+        const problem = networkProblem(await connected.getNetworkId(), network);
+        if (problem !== undefined) {
+          refuse(problem);
+          return false;
         }
         const own = await connected.getChangeAddress();
+        setWrongNetwork(undefined);
         setAddress(own);
         setKeyHash(paymentKeyOf(own));
         setProfile({});
-        setWallet(connected);
+        // Every signature asks the wallet for its network again: it may have been switched since.
+        setWallet(guardNetwork(connected, network, refuse));
         localStorage.setItem(REMEMBERED, id);
         return true;
       } catch (cause) {
@@ -93,8 +116,10 @@ export function WalletProvider({ network, children }: { network: string; childre
         setConnecting(false);
       }
     },
-    [network],
+    [network, refuse],
   );
+
+  const clearWrongNetwork = useCallback(() => setWrongNetwork(undefined), []);
 
   const disconnect = useCallback(() => {
     localStorage.removeItem(REMEMBERED);
@@ -139,8 +164,21 @@ export function WalletProvider({ network, children }: { network: string; childre
   }, [connect]);
 
   const value = useMemo(
-    () => ({ installed, wallet, address, keyHash, profile, refresh, connecting, error, connect, disconnect }),
-    [installed, wallet, address, keyHash, profile, refresh, connecting, error, connect, disconnect],
+    () => ({
+      installed,
+      wallet,
+      address,
+      keyHash,
+      profile,
+      refresh,
+      connecting,
+      error,
+      wrongNetwork,
+      clearWrongNetwork,
+      connect,
+      disconnect,
+    }),
+    [installed, wallet, address, keyHash, profile, refresh, connecting, error, wrongNetwork, clearWrongNetwork, connect, disconnect],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

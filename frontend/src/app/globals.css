@@ -4034,6 +4034,31 @@ body:has(.frame.meter) .running-session {
   padding: 0 28px;
 }
 
+.switch-steps {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.switch-steps ol {
+  margin: 10px 0 14px;
+  padding-left: 20px;
+  color: var(--text-muted);
+}
+
+.switch-steps li + li {
+  margin-top: 6px;
+}
+
+.switch-steps strong {
+  color: var(--text);
+}
+
+.modal .switch-steps .note {
+  margin: 0;
+  font-size: 14px;
+}
+
 .wallet-modal .problem {
   margin: 16px 0 0;
 }
