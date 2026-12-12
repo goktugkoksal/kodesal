@@ -200,26 +200,37 @@ Describe 'a Steam-only account' {
     }
     It 'counts a Steam of this account that started anew after an update as running, and so does not start another' {
         $ShellText | Should -BeLike '*Win32_Process WHERE Name = ''steam.exe''*'
-        $ShellText | Should -BeLike '*If LCase(owner) = me Then SteamAlive = True*'
+        $ShellText | Should -BeLike '*If LCase(owner) = player Then SteamAlive = True*'
         $ShellText.IndexOf('If SteamAlive() Then') | Should -BeLessThan $ShellText.IndexOf('-bigpicture')
         # A WMI that cannot be reached must not stop the shell.
         $ShellText.IndexOf('On Error Resume Next') | Should -BeLessThan $ShellText.IndexOf('GetObject("winmgmts:')
-        $ShellText | Should -BeLike '*If wmi Is Nothing Or me = "" Then Exit Function*'
+        $ShellText | Should -BeLike '*If wmi Is Nothing Or player = "" Then Exit Function*'
     }
     It 'never kills a process itself' {
         $ShellText | Should -Not -Match 'taskkill|Terminate'
     }
     It 'is VBScript that Windows can read' -Skip:($null -eq (Get-Command 'cscript.exe' -ErrorAction SilentlyContinue)) {
-        # Compiled as the body of a procedure that is never called: a mistake
-        # in the script fails here, and nothing of it runs.
+        # Compiled with its statements as the body of a procedure that is never
+        # called, and its functions beside it (VBScript has no function inside
+        # a procedure): a mistake in the script fails here, and nothing runs.
+        $functions = New-Object System.Collections.Generic.List[string]
+        $statements = New-Object System.Collections.Generic.List[string]
+        $inFunction = $false
+        foreach ($line in ($ShellText -split "`r`n")) {
+            if ($line -match '^Function ') { $inFunction = $true }
+            if ($inFunction) { $functions.Add($line) } else { $statements.Add($line) }
+            if ($line -match '^End Function') { $inFunction = $false }
+        }
+        $functions.Count | Should -BeGreaterThan 0
+        $probed = ($functions -join "`r`n") + "`r`nSub Probe()`r`n" + ($statements -join "`r`n") + "`r`nEnd Sub`r`n"
         $shellFile = Join-Path $TestDrive 'steam-shell.vbs'
         $probeFile = Join-Path $TestDrive 'probe.vbs'
-        [IO.File]::WriteAllText($shellFile, $ShellText, (New-Object Text.ASCIIEncoding))
+        [IO.File]::WriteAllText($shellFile, $probed, (New-Object Text.ASCIIEncoding))
         $probe = @(
             'Set files = CreateObject("Scripting.FileSystemObject")',
             'text = files.OpenTextFile(WScript.Arguments(0)).ReadAll',
             'On Error Resume Next',
-            'ExecuteGlobal "Sub Probe()" & vbCrLf & text & vbCrLf & "End Sub"',
+            'ExecuteGlobal text',
             'If Err.Number <> 0 Then',
             '    WScript.Echo Err.Description',
             '    WScript.Quit 1',
