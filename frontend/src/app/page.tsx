@@ -7,7 +7,7 @@ import { OldAnchors } from "@/components/OldAnchors";
 import { listListings } from "@/server/listings";
 import { store } from "@/server/store";
 import { cheapestPerMinute, settlement } from "@/shared/money";
-import { ADA, ada, explorerAddress, presence } from "@/shared/units";
+import { ADA, ada, adaPerHour, adaPerMinute, explorerAddress, presence } from "@/shared/units";
 
 export const dynamic = "force-dynamic";
 
@@ -138,14 +138,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
                 </span>
                 {cheapest !== undefined && (
                   <span>
-                    from <b>{ada(cheapest)}</b> ADA/min
+                    from <b>{adaPerHour(cheapest)}</b> ADA/h
                   </span>
                 )}
               </>
             ) : (
               <span>No machines online right now</span>
             )}
-            <span>Nothing to install</span>
+            <span className="extra">Nothing to install</span>
           </p>
         </div>
         <Hero3D example={example} />
@@ -234,7 +234,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Que
         <div className="ledger" role="img" aria-label="An example session: three signed minutes, settled in one transaction">
           <div className="ledger-top mono">
             <span>Example session</span>
-            <span>{ada(EXAMPLE.pricePerMinute)} ADA / min</span>
+            <span>{adaPerHour(EXAMPLE.pricePerMinute)} ADA/h · {adaPerMinute(EXAMPLE.pricePerMinute)} ADA/min</span>
           </div>
           <div className="entry">
             <b>Lock</b>

@@ -6,5 +6,6 @@ export const metadata = { title: "My machines" };
 
 /** The seller's own page: their machines, found by the wallet they pay. */
 export default function MyMachinesPage() {
-  return <MyMachines network={store().config.network} />;
+  const { config } = store();
+  return <MyMachines network={config.network} canFund={config.upstream !== undefined} />;
 }

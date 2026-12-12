@@ -14,7 +14,7 @@ import type { Network } from "@/server/config";
 import type { Session } from "@/server/sessions";
 import { settlement } from "@/shared/money";
 import { measureHz, screenOf } from "@/shared/screen";
-import { ada, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
+import { ada, adaPerHour, adaPerMinute, clock, duration, explorerTx, shorten, shownTime } from "@/shared/units";
 
 import { RateSession } from "./RateSession";
 import { OnChain, StateCard, Tick } from "./ui";
@@ -453,7 +453,7 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
             {!returned && (
               <div>
                 <dt>
-                  Played · {session.minutes} min × {ada(session.pricePerMinute)}
+                  Played · {session.minutes} min × {adaPerMinute(session.pricePerMinute)}
                 </dt>
                 <dd>−{ada(paid.played)} ADA</dd>
               </div>
@@ -623,8 +623,8 @@ export function SessionMeter({ lockTxHash, listing, network, feeBps, settingsPol
           <h1>{where ?? "Your session"}</h1>
         </div>
         <p className="terms">
-          Up to {duration(session.maxMinutes)} · <span className="mono">{ada(session.pricePerMinute)}</span> ADA per
-          minute
+          Up to {duration(session.maxMinutes)} · <span className="mono">{adaPerHour(session.pricePerMinute)}</span> ADA/h ·{" "}
+          <span className="mono">{adaPerMinute(session.pricePerMinute)}</span> ADA/min
         </p>
       </div>
 

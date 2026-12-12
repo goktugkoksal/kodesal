@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useWallet } from "@/client/wallet";
 import { networkName } from "@/shared/identity";
@@ -17,11 +18,15 @@ export function WalletButton({ network }: { network: string }) {
   const [copied, setCopied] = useState(false);
   const { handle, lovelace, machines } = profile;
   const menu = useRef<HTMLDivElement>(null);
+  const modal = useRef<HTMLDivElement>(null);
+  // No wallet in this browser: what to do about it is a dialog of its own in the middle of the page.
+  const missing = open && !address && installed !== undefined && installed.length === 0;
 
   useEffect(() => {
     if (!open) return;
     const close = (event: MouseEvent | KeyboardEvent) => {
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !menu.current?.contains(event.target as Node)) {
+      const inside = menu.current?.contains(event.target as Node) || modal.current?.contains(event.target as Node);
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !inside) {
         setOpen(false);
       }
     };
@@ -69,7 +74,36 @@ export function WalletButton({ network }: { network: string }) {
           </span>
         )}
       </button>
-      {open && (
+      {missing &&
+        createPortal(
+          <div className="modal-backdrop">
+            <div className="modal cut" ref={modal} role="dialog" aria-modal="true" aria-labelledby="no-wallet-title">
+              <h2 id="no-wallet-title">No Cardano wallet found</h2>
+              <p>
+                PlayMeter needs a Cardano wallet extension in this browser. Install one of these, switch it to{" "}
+                {networkName(network)}, then reload this page.
+              </p>
+              <div className="actions">
+                <a className="btn primary" href="https://www.lace.io" target="_blank" rel="noreferrer">
+                  Install Lace ↗
+                </a>
+                <a className="btn" href="https://eternl.io" target="_blank" rel="noreferrer">
+                  Install Eternl ↗
+                </a>
+              </div>
+              <div className="actions modal-foot">
+                <button type="button" className="btn" onClick={() => window.location.reload()}>
+                  Reload
+                </button>
+                <button type="button" className="btn" onClick={() => setOpen(false)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+      {open && !missing && (
         <div className="wallet-menu" role="dialog" aria-label="Wallet">
           {address ? (
             <>
@@ -125,11 +159,6 @@ export function WalletButton({ network }: { network: string }) {
             </>
           ) : installed === undefined ? (
             <p>Looking for wallets</p>
-          ) : installed.length === 0 ? (
-            <p>
-              No Cardano wallet found in this browser. Install one, such as Lace or Eternl, switch
-              it to {network}, then reload this page.
-            </p>
           ) : (
             <ul className="wallet-list">
               {installed.map((item) => (

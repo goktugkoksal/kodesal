@@ -9,10 +9,9 @@ import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
 import { cpuLabel, MAX_MACHINE_NAME } from "@/shared/hardware";
 import {
-  ADA,
-  ada,
+  adaPerHour,
+  adaPerMinute,
   duration,
-  explorerTx,
   minuteOf,
   perMinute,
   shorten,
@@ -21,13 +20,15 @@ import {
   toUtcMinute,
 } from "@/shared/units";
 
+import { FundAgent } from "./FundAgent";
+import { PriceInput } from "./PriceInput";
 import { OnChain, StateCard, Tick } from "./ui";
 import { chooseWallet } from "./WalletButton";
 
 const RENTALS = [30, 60, 120, 180, 240, 480];
 const REFRESH_MS = 10_000;
 
-type Busy = "idle" | "signing" | "saving" | "building" | "funding" | "submitting";
+type Busy = "idle" | "signing" | "saving";
 
 /**
  * The seller's side of a listing. What the machine is comes from its agent;
@@ -44,17 +45,15 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
   const [token, setToken] = useState<string>();
   const offset = new Date().getTimezoneOffset();
 
-  const [price, setPrice] = useState(initial.seller === null ? "12" : String((initial.pricePerMinute * 60) / ADA));
+  const [price, setPrice] = useState(initial.seller === null ? "12" : adaPerHour(initial.pricePerMinute));
   const [maxMinutes, setMaxMinutes] = useState(initial.seller === null ? 180 : initial.maxMinutes);
   const [always, setAlways] = useState(initial.openFrom === initial.openTo);
   const [from, setFrom] = useState("18:00");
   const [to, setTo] = useState("23:00");
   const [name, setName] = useState(initial.name);
-  const [funding, setFunding] = useState("10");
   const [busy, setBusy] = useState<Busy>("idle");
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState<"listed" | "changed">();
-  const [fundTx, setFundTx] = useState<string>();
 
   useEffect(() => {
     setToken(window.location.hash.slice(1) || undefined);
@@ -119,37 +118,6 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
     }
   }
 
-  async function fund() {
-    if (wallet === undefined) return chooseWallet();
-    if (listing.agentAddress === null) return;
-    setProblem(undefined);
-    setFundTx(undefined);
-    try {
-      setBusy("building");
-      const { fundAgent } = await loadLibrary();
-      const built = await fundAgent({
-        wallet,
-        provider: "/api/chain",
-        network,
-        agent: listing.agentAddress,
-        lovelace: BigInt(Math.round(Number(funding) * ADA)),
-      });
-      setBusy("funding");
-      await built.sign();
-      setBusy("submitting");
-      await built.submit();
-      setFundTx(built.txHash);
-    } catch (cause) {
-      setProblem(
-        cause instanceof Error && cause.message
-          ? `Nothing was sent. ${cause.message}`
-          : "Nothing was sent: the wallet did not sign the transaction.",
-      );
-    } finally {
-      setBusy("idle");
-    }
-  }
-
   const balance = listing.agentLovelace;
   const funded = balance !== null && !listing.lowBalance;
   const live = !unbound && funded;
@@ -202,7 +170,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                   : "Your PC is listed. Fund the agent so it can settle sessions."}
             </strong>
             <span>
-              <span className="mono">{ada(listing.pricePerMinute * 60)}</span> ADA per hour, up to{" "}
+              <span className="mono">{adaPerHour(listing.pricePerMinute)}</span> ADA/h (<span className="mono">{adaPerMinute(listing.pricePerMinute)}</span> ADA/min), up to{" "}
               {duration(listing.maxMinutes)} at a time.
             </span>
           </p>
@@ -339,22 +307,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                         Optional. Left empty, renters see {listing.gpu}.
                       </span>
                     </label>
-                    <label className="field">
-                      <span>Price per hour</span>
-                      <span className="with-unit">
-                        <input
-                          type="number"
-                          min="0.6"
-                          step="any"
-                          inputMode="decimal"
-                          value={price}
-                          onChange={(event) => setPrice(event.target.value)}
-                        />
-                        <span>
-                          {Number.isFinite(hourly) && hourly > 0 ? `ADA · ${ada(perMinute(hourly))} per minute` : "ADA"}
-                        </span>
-                      </span>
-                    </label>
+                    <PriceInput value={price} onChange={setPrice} />
                     <label className="field">
                       <span>Longest rental</span>
                       <select value={maxMinutes} onChange={(event) => setMaxMinutes(Number(event.target.value))}>
@@ -411,69 +364,11 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
 
               <section className="panel" aria-labelledby="fund-title">
                 <h2 id="fund-title">Fund the agent</h2>
-                <dl className="rows">
-                  <div className={listing.lowBalance ? undefined : "good"}>
-                    <dt>Agent balance</dt>
-                    <dd>{balance === null ? "Not reported yet" : `${ada(balance)} ADA`}</dd>
-                  </div>
-                </dl>
-                {listing.lowBalance && (
-                  <p className="mark" style={{ marginTop: 10 }}>
-                    Under 5 ADA: the agent may not be able to settle a session.
-                  </p>
-                )}
                 <p>
-                  Pays the network fee each time a session is settled. 10 ADA lasts for many
-                  sessions; we warn you under 5 ADA.
+                  Its own small wallet pays the network fee each time a session is settled. 10 ADA lasts for many
+                  sessions.
                 </p>
-                <fieldset disabled={busy !== "idle"} className="form">
-                  <label className="field">
-                    <span>Amount</span>
-                    <span className="with-unit">
-                      <input
-                        type="number"
-                        min="2"
-                        step="1"
-                        inputMode="decimal"
-                        value={funding}
-                        onChange={(event) => setFunding(event.target.value)}
-                      />
-                      <span>ADA</span>
-                    </span>
-                  </label>
-                </fieldset>
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="btn pink wide"
-                    onClick={fund}
-                    disabled={busy !== "idle" || !canFund || listing.agentAddress === null || !(Number(funding) >= 2)}
-                  >
-                    {busy === "building"
-                      ? "Getting it ready"
-                      : busy === "funding"
-                        ? "Approve in your wallet"
-                        : busy === "submitting"
-                          ? "Sending"
-                          : wallet === undefined
-                            ? "Connect wallet"
-                            : "Send ADA to agent"}
-                  </button>
-                </div>
-                {!canFund && (
-                  <p className="note" style={{ marginTop: 12 }}>
-                    Funding is switched off: this site is not connected to Cardano.
-                  </p>
-                )}
-                {fundTx && (
-                  <p className="note" role="status" style={{ marginTop: 12 }}>
-                    Sent in{" "}
-                    <a href={explorerTx(network, fundTx)} target="_blank" rel="noreferrer" className="mono">
-                      {shorten(fundTx, 10, 8)}
-                    </a>
-                    . The balance here follows within a minute or two.
-                  </p>
-                )}
+                <FundAgent agentAddress={listing.agentAddress} reported={balance} network={network} canFund={canFund} />
               </section>
               {problem && <p className="problem" style={{ marginTop: 0 }}>{problem}</p>}
             </>

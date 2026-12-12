@@ -1,4 +1,14 @@
 /**
+ * The least an agent should hold to settle a session: a claim spends a 5 ADA
+ * collateral output of its own, next to the ADA that pays its fee and tops up
+ * any payout under the minimum an output must hold (about 2 ADA at most).
+ */
+export const AGENT_MIN_LOVELACE = 7_000_000;
+
+/** What the seller is offered to send their agent at once: enough for a claim and many fees after it. */
+export const AGENT_SUGGESTED_ADA = 10;
+
+/**
  * What closing a session pays, in lovelace, by the contract's own rule: the
  * minutes played at the listed price, of which the platform keeps `feeBps`
  * basis points (rounded down) and the seller the rest; everything not played

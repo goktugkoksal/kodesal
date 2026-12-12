@@ -22,12 +22,28 @@ class Guard extends Component<{ onError(): void; children: ReactNode }, { failed
   }
 }
 
+/** How long the case may take to draw its first frame before the picture stands in. */
+const FIRST_FRAME_MS = 3000;
+
+/** Whether this browser gives a WebGL 2 context at all: with WebGL switched off the class exists and the context does not. */
+function hasWebGL2(): boolean {
+  try {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("webgl2");
+    context?.getExtension("WEBGL_lose_context")?.loseContext();
+    return context !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The hero's art: the 3D case, faded in on its first frame, with a small
  * loader in its place until then, and the example's billing pill under it.
- * There is no picture. Where the case is not drawn (a phone, people who asked
- * for less motion, no WebGL 2, any error in the scene) the hero is its text
- * and the pill.
+ * Where the case is not drawn (a phone, people who asked for less motion, no
+ * WebGL 2, any error in the scene, or no frame within three seconds) the
+ * picture of a PC stands there instead, so the place is never empty; a case
+ * that draws later still fades in over it.
  */
 export function Hero3D({ example }: { example: Example | null }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -39,6 +55,9 @@ export function Hero3D({ example }: { example: Example | null }) {
   const [failed, setFailed] = useState(false);
   const [drawable, setDrawable] = useState(true);
   const [ready, setReady] = useState(false);
+  const [late, setLate] = useState(false);
+  // Undefined until the browser has been looked at: the server draws neither.
+  const [decided, setDecided] = useState(false);
 
   // The example's clock starts on the visitor's side: a random start has no
   // place in the server's HTML.
@@ -48,11 +67,13 @@ export function Hero3D({ example }: { example: Example | null }) {
     const wide = window.matchMedia("(min-width: 768px)");
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
     const hover = window.matchMedia("(hover: hover)");
+    const webgl = hasWebGL2();
     const decide = () => {
-      const webgl = "WebGL2RenderingContext" in window;
-      setDrawable(webgl);
-      setFits(wide.matches && !calm.matches && webgl);
+      const fit = wide.matches && !calm.matches && webgl;
+      setDrawable(fit);
+      setFits(fit);
       setLively(hover.matches);
+      setDecided(true);
     };
     decide();
     const all = [wide, calm, hover];
@@ -98,14 +119,32 @@ export function Hero3D({ example }: { example: Example | null }) {
     if (!show) setReady(false);
   }, [show]);
 
+  // A case that has not drawn by then is not waited for with an empty stage.
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), FIRST_FRAME_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const pictured = decided && (!fits || failed || late);
+
   const onReady = useCallback(() => setReady(true), []);
   const onError = useCallback(() => setFailed(true), []);
 
   return (
     <div className="hero-rig">
-      <div ref={stage} className={live ? "hero-stage live" : "hero-stage"} aria-hidden="true">
+      <div
+        ref={stage}
+        className={["hero-stage", live && "live", pictured && "pictured"].filter(Boolean).join(" ")}
+        aria-hidden="true"
+      >
+        {pictured && (
+          <picture className="hero-picture">
+            <source media="(max-width: 767px)" srcSet="/hero-phone.webp" width={960} height={746} />
+            <img src="/hero.webp" width={1920} height={1080} alt="" />
+          </picture>
+        )}
         {/* Until the case is drawn: a small meter filling up, where it will stand. */}
-        {!failed && drawable && (
+        {!failed && drawable && !pictured && (
           <div className="hero-loader">
             <i />
             <span>Loading</span>

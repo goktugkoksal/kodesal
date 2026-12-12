@@ -222,14 +222,14 @@ describe("a heartbeat", () => {
     expect(getListing(db, ID, NOW + 200_000)?.online).toBe(false);
   });
 
-  it("carries the agent's balance, which shows as low under 5 ADA", async () => {
+  it("carries the agent's balance, which shows as low under what a claim and its collateral need (7 ADA)", async () => {
     await bound();
-    await heartbeat(db, note("heartbeat", { lovelace: 5_000_000 }, NOW + 1), NOW + 1, checks);
-    expect(getListing(db, ID, NOW)).toMatchObject({ agentLovelace: 5_000_000, lowBalance: false });
-    await heartbeat(db, note("heartbeat", { lovelace: 4_999_999 }, NOW + 2), NOW + 2, checks);
-    expect(getListing(db, ID, NOW)).toMatchObject({ agentLovelace: 4_999_999, lowBalance: true });
+    await heartbeat(db, note("heartbeat", { lovelace: 7_000_000 }, NOW + 1), NOW + 1, checks);
+    expect(getListing(db, ID, NOW)).toMatchObject({ agentLovelace: 7_000_000, lowBalance: false });
+    await heartbeat(db, note("heartbeat", { lovelace: 6_999_999 }, NOW + 2), NOW + 2, checks);
+    expect(getListing(db, ID, NOW)).toMatchObject({ agentLovelace: 6_999_999, lowBalance: true });
     await heartbeat(db, note("heartbeat", { lovelace: null }, NOW + 3), NOW + 3, checks);
-    expect(getListing(db, ID, NOW)?.agentLovelace).toBe(4_999_999);
+    expect(getListing(db, ID, NOW)?.agentLovelace).toBe(6_999_999);
   });
 
   it("tells the agent who its seller is, with the secret they were bound with", async () => {

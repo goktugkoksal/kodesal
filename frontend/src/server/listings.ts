@@ -1,4 +1,5 @@
 import { machineName } from "../shared/hardware";
+import { AGENT_MIN_LOVELACE } from "../shared/money";
 
 import type { Db } from "./db";
 import { walletId } from "./keys";
@@ -76,7 +77,7 @@ export type ListingFilters = {
 /** An agent that has not been heard from for this long is offline. */
 export const ONLINE_WINDOW_MS = 90_000;
 /** Below this an agent may not be able to pay for a claim. */
-export const LOW_BALANCE_LOVELACE = 5_000_000;
+export const LOW_BALANCE_LOVELACE = AGENT_MIN_LOVELACE;
 
 export type ListingRow = {
   id: string;

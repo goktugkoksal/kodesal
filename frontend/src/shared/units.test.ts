@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  adaCents,
+  adaPerHour,
+  adaPerMinute,
+  hourlyBilling,
   durationChoices,
   ada,
   clock,
@@ -140,5 +144,30 @@ describe("the durations a station offers", () => {
 
   it("stay as they were for a four-hour listing", () => {
     expect(durationChoices(240)).toEqual([15, 30, 60, 120, 180, 240]);
+  });
+});
+
+describe("how a price reads", () => {
+  it("is per hour to two decimals, and per minute to three", () => {
+    expect(adaPerHour(333_333)).toBe("20");
+    expect(adaPerMinute(333_333)).toBe("0.333");
+    expect(adaPerHour(200_000)).toBe("12");
+    expect(adaPerMinute(200_000)).toBe("0.2");
+    expect(adaPerHour(10_000)).toBe("0.6");
+    expect(adaPerMinute(10_000)).toBe("0.01");
+    expect(adaPerHour(333_000)).toBe("19.98");
+    expect(adaPerMinute(1_234_567)).toBe("1.235");
+    expect(adaPerHour(25_000_000)).toBe("1500");
+  });
+
+  it("shows a running amount with two decimals", () => {
+    expect(adaCents(333_333)).toBe("0.33");
+    expect(adaCents(12_000_000)).toBe("12.00");
+  });
+
+  it("tells the seller the hourly price a typed one is billed at, when it differs", () => {
+    expect(hourlyBilling(20)).toEqual({ perMinute: 333_333, effectiveHour: "19.99998" });
+    expect(hourlyBilling(12)).toEqual({ perMinute: 200_000 });
+    expect(hourlyBilling(0.6)).toEqual({ perMinute: 10_000 });
   });
 });

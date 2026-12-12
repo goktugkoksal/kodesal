@@ -17,6 +17,41 @@ export function ada(lovelace: number): string {
   return fixed;
 }
 
+/** ADA rounded to `places` decimals, with no zeros at the end: "20", "19.98", "0.333". */
+function roundedAda(lovelace: number, places: number): string {
+  const fixed = (lovelace / ADA).toFixed(places);
+  return fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
+}
+
+/**
+ * A price stored per minute in lovelace, as ADA per hour rounded to two
+ * decimals: what a price reads as everywhere ("20" for 333 333 lovelace).
+ */
+export function adaPerHour(perMinuteLovelace: number): string {
+  return roundedAda(perMinuteLovelace * 60, 2);
+}
+
+/** The same price per minute, to three decimals at most ("0.333"). */
+export function adaPerMinute(perMinuteLovelace: number): string {
+  return roundedAda(perMinuteLovelace, 3);
+}
+
+/** ADA to two decimals, always both: "0.33", "12.00". For an amount that ticks, such as a running bill. */
+export function adaCents(lovelace: number): string {
+  return (lovelace / ADA).toFixed(2);
+}
+
+/**
+ * What a price typed per hour is billed as: the lovelace per minute it is
+ * stored as, and the hourly price that comes to when it is not exactly the
+ * one typed (20 ADA/h is 333 333 lovelace a minute, which is 19.99998 ADA/h).
+ */
+export function hourlyBilling(adaPerHourTyped: number): { perMinute: number; effectiveHour?: string } {
+  const lovelace = perMinute(adaPerHourTyped);
+  const exact = lovelace * 60;
+  return Math.abs(exact - adaPerHourTyped * ADA) < 0.5 ? { perMinute: lovelace } : { perMinute: lovelace, effectiveHour: ada(exact) };
+}
+
 /** h:mm:ss, or mm:ss under an hour. */
 /**
  * The time a session's clock shows: running from the pairing while it is
