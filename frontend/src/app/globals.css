@@ -2935,57 +2935,172 @@ fieldset:disabled .choices label {
 
 /* --- Seller -------------------------------------------------------------- */
 
-.progress {
+/* The seller's steps: only the open one shows its body. */
+.split.onboarding {
+  margin-top: 32px;
+}
+
+/* Grid items of the 400px column: the one-line summaries cut short instead of widening it. */
+.wizard,
+.wizard-step,
+.wizard-done {
+  min-width: 0;
+}
+
+.wizard {
   list-style: none;
-  margin: 32px 0;
+  margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--line);
+  gap: 12px;
+}
+
+.wizard-step {
+  background: var(--surface);
   border: 1px solid var(--line);
 }
 
-.progress li {
+.wizard-step.open {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary), 0 0 28px rgb(0 229 255 / 0.12);
+}
+
+.wizard-step.locked {
+  background: var(--bg-raised);
+}
+
+.wizard-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  background: var(--bg-raised);
-  font: 700 15px/1.2 var(--display);
-  letter-spacing: 2px;
-  text-transform: uppercase;
+  gap: 14px;
+  min-height: 72px;
+  padding: 16px 20px;
+}
+
+.wizard-head .n {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border: 1px solid var(--line-strong);
+  font: 700 14px/1 var(--digits);
   color: var(--text-faint);
 }
 
-.progress .n {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border: 1px solid var(--line-strong);
-  font: 700 13px/1 var(--digits);
-  letter-spacing: 0;
-}
-
-.progress .done {
-  color: var(--positive);
-}
-
-.progress .done .n {
-  border-color: var(--positive);
-}
-
-.progress .now {
-  color: var(--text);
-  background: var(--surface);
-}
-
-.progress .now .n {
+.wizard-step.current .n,
+.wizard-step.open .n {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--on-primary);
+}
+
+.wizard-step.done:not(.open) .n {
+  border-color: var(--positive);
+  color: var(--positive);
+}
+
+.wizard-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.wizard-title h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.wizard-step.locked h2 {
+  color: var(--text-faint);
+}
+
+.wizard-line {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wizard-step.locked .wizard-line {
+  color: var(--text-faint);
+}
+
+.wizard-head .btn {
+  flex: none;
+  min-height: 38px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.wizard-body {
+  padding: 4px 20px 22px 64px;
+}
+
+.wizard-body > p:first-child {
+  margin-top: 0;
+}
+
+.wizard-body .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.wizard-body .problem {
+  margin: 14px 0 0;
+}
+
+.wizard-done {
+  display: flex;
+  gap: 16px;
+  padding: 22px 20px;
+  background: #0b1410;
+  border: 1px solid var(--positive);
+}
+
+.wizard-done h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.wizard-done p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.wizard-done .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.wizard-done .tick {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 36px;
+  flex: none;
+  background: var(--positive);
+  clip-path: var(--hex-shape);
+}
+
+.wizard-done .tick svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 560px) {
+  .wizard-head {
+    padding: 14px 16px;
+  }
+
+  .wizard-body {
+    padding: 4px 16px 20px;
+  }
 }
 
 .address {
@@ -3097,6 +3212,11 @@ fieldset:disabled .choices label {
 
   .split > aside {
     position: static;
+  }
+
+  /* One column: the seller's steps come before what the agent detected. */
+  .split.onboarding > aside {
+    order: -1;
   }
 
   .filters {

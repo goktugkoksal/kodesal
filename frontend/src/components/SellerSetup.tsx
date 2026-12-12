@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { BackendError, fetchListing, postTerms } from "@/client/api";
 import { loadLibrary, useWallet } from "@/client/wallet";
 import type { Network } from "@/server/config";
 import type { Listing } from "@/server/listings";
 import { cpuLabel, MAX_MACHINE_NAME } from "@/shared/hardware";
-import { perHourNumber, perMinuteNumber } from "@/shared/format";
+import { ONBOARDING_STEPS, onboardingSteps, openStep, stepStates, type StepState } from "@/shared/onboarding";
+import { formatAda, perHourNumber, perMinuteNumber } from "@/shared/format";
 import { duration, minuteOf, perMinute, shorten, timeOfDay, toLocalMinute, toUtcMinute } from "@/shared/units";
 
 import { FundAgent } from "./FundAgent";
@@ -45,6 +46,8 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
   const [busy, setBusy] = useState<Busy>("idle");
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState<"listed" | "changed">();
+  // A finished step the seller opened again; the current step is open otherwise.
+  const [reopened, setReopened] = useState<number>();
 
   useEffect(() => {
     setToken(window.location.hash.slice(1) || undefined);
@@ -96,6 +99,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
       setBusy("saving");
       setListing(await postTerms(listing.id, { ...terms, signature, token: unbound ? token : undefined }));
       setSaved(unbound ? "listed" : "changed");
+      setReopened(undefined);
     } catch (cause) {
       setProblem(
         cause instanceof BackendError
@@ -111,12 +115,11 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
 
   const balance = listing.agentLovelace;
   const funded = balance !== null && !listing.lowBalance;
-  const live = !unbound && funded;
-  // Where the seller is in getting listed: the agent is in, then price and signature, then the agent's funds.
-  const stage = unbound ? 2 : funded ? 4 : 3;
-  const STEPS = ["Agent installed", "Price & sign", "Fund the agent"];
   const payout = listing.seller ?? address;
-  const locked = (unbound && token === undefined) || (!unbound && address !== undefined && !mine);
+  // Where the seller is, from what is stored and the wallet connected now: a reload lands on the same step.
+  const where = onboardingSteps({ seller: listing.seller, address, funded });
+  const states = stepStates(where.done, where.current);
+  const open = openStep(where.current, reopened, states);
 
   return (
     <>
@@ -131,47 +134,7 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
           : "What buyers see of this machine comes from its agent and is brought up to date every ten minutes."}
       </p>
 
-      <ol className="progress" aria-label="Steps to get listed">
-        {STEPS.map((name, index) => {
-          const n = index + 1;
-          const done = n < stage;
-          return (
-            <li key={name} className={done ? "done" : n === stage ? "now" : undefined} aria-current={n === stage ? "step" : undefined}>
-              <span className="n" aria-hidden="true">
-                {done ? "✓" : n}
-              </span>
-              {name}
-              {done && <span className="visually-hidden"> (done)</span>}
-            </li>
-          );
-        })}
-      </ol>
-
-      {(saved !== undefined || live) && listing.seller !== null && (
-        <div className="banner" role="status">
-          <span className="tick">
-            <Tick />
-          </span>
-          <p className="say">
-            <strong>
-              {saved === "changed"
-                ? "Saved. Buyers see the new terms from now on."
-                : funded
-                  ? "Your PC is live on the marketplace."
-                  : "Your PC is listed. Fund the agent so it can settle sessions."}
-            </strong>
-            <span>
-              <span className="mono">{perHourNumber(listing.pricePerMinute)}</span> ADA/h (<span className="mono">{perMinuteNumber(listing.pricePerMinute)}</span> ADA/min), up to{" "}
-              {duration(listing.maxMinutes)} at a time.
-            </span>
-          </p>
-          <Link className="btn green" href={`/listings/${listing.id}`}>
-            View my listing
-          </Link>
-        </div>
-      )}
-
-      <div className="split">
+      <div className="split onboarding">
         <article>
           <section className="panel" aria-labelledby="machine-title">
             <div className="machine-head">
@@ -262,27 +225,84 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
         </article>
 
         <aside>
-          {locked ? (
-            unbound ? (
-              <StateCard label="No seller yet" title="Open the link from your PC" tone="empty">
-                <p>
-                  The setup on the PC ends with a link that makes you this machine&apos;s seller. Open that
-                  link, or run <code>just agent onboard</code> on the PC to see it again.
-                </p>
-              </StateCard>
-            ) : (
-              <StateCard label="Another wallet" title="This machine pays a different wallet" tone="slow">
-                <p>
-                  Connect the wallet it pays, <span className="mono">{shorten(listing.seller ?? "", 10, 6)}</span>,
-                  to change its price or hours.
-                </p>
-              </StateCard>
-            )
+          {unbound && token === undefined ? (
+            <StateCard label="No seller yet" title="Open the link from your PC" tone="empty">
+              <p>
+                The setup on the PC ends with a link that makes you this machine&apos;s seller. Open that link, or
+                run <code>just agent onboard</code> on the PC to see it again.
+              </p>
+            </StateCard>
           ) : (
             <>
-              <div className="frame chroma">
-                <section className="frame-in" aria-labelledby="terms-title">
-                  <h2 id="terms-title">Price &amp; hours</h2>
+              <ol className="wizard" aria-label="Steps to get listed">
+                <WizardStep
+                  n={1}
+                  state={states[0]}
+                  open={open === 1}
+                  onOpen={() => setReopened(1)}
+                  summary={
+                    listing.seller !== null
+                      ? `Paid to ${shorten(listing.seller, 12, 6)}`
+                      : address !== undefined
+                        ? `Connected ${shorten(address, 12, 6)}`
+                        : ""
+                  }
+                >
+                  {where.otherWallet ? (
+                    <>
+                      <p>
+                        This machine pays a different wallet,{" "}
+                        <span className="mono">{shorten(listing.seller ?? "", 10, 6)}</span>. Connect that one to
+                        change its price or hours.
+                      </p>
+                      <div className="actions">
+                        <button type="button" className="btn primary" onClick={chooseWallet}>
+                          Switch wallet
+                        </button>
+                      </div>
+                    </>
+                  ) : address !== undefined ? (
+                    <>
+                      <p>
+                        Connected: <span className="mono">{shorten(address, 12, 6)}</span>. Your earnings go to this
+                        wallet in the same transaction that ends each session.
+                      </p>
+                      <div className="actions">
+                        <button type="button" className="btn primary" onClick={() => setReopened(undefined)}>
+                          Continue
+                        </button>
+                        <button type="button" className="btn" onClick={chooseWallet}>
+                          Use another wallet
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        {listing.seller !== null
+                          ? "Connect the wallet this machine pays to change its terms or fund its agent."
+                          : "Connect the wallet you want to be paid to. Earnings go to it in the same transaction that ends each session."}
+                      </p>
+                      <div className="actions">
+                        <span className="glow" style={{ flex: 1 }}>
+                          <button type="button" className="btn primary big wide" onClick={chooseWallet}>
+                            Connect wallet
+                          </button>
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </WizardStep>
+
+                <WizardStep
+                  n={2}
+                  state={states[1]}
+                  open={open === 2}
+                  onOpen={() => setReopened(2)}
+                  summary={`${perHourNumber(listing.pricePerMinute)} ADA/h · up to ${duration(listing.maxMinutes)} · ${
+                    listing.openFrom === listing.openTo ? "around the clock" : "set hours"
+                  }${saved === "changed" ? " · saved" : ""}`}
+                >
                   <fieldset disabled={busy !== "idle"} className="form">
                     <label className="field">
                       <span>Machine name</span>
@@ -350,22 +370,103 @@ export function SellerSetup({ initial, network, canFund }: { initial: Listing; n
                   <p className="note" style={{ marginTop: 14 }}>
                     A signature, not a payment. Only your wallet can change these later.
                   </p>
-                </section>
-              </div>
+                  {problem && <p className="problem">{problem}</p>}
+                </WizardStep>
 
-              <section className="panel" aria-labelledby="fund-title">
-                <h2 id="fund-title">Fund the agent</h2>
-                <p>
-                  Its own small wallet pays the network fee each time a session is settled. 10 ADA lasts for many
-                  sessions.
-                </p>
-                <FundAgent agentAddress={listing.agentAddress} reported={balance} network={network} canFund={canFund} />
-              </section>
-              {problem && <p className="problem" style={{ marginTop: 0 }}>{problem}</p>}
+                <WizardStep
+                  n={3}
+                  state={states[2]}
+                  open={open === 3}
+                  onOpen={() => setReopened(3)}
+                  summary={balance === null ? "" : `The agent holds ${formatAda(balance)}`}
+                >
+                  <p>
+                    Its own small wallet pays the network fee each time a session is settled. 10 ADA lasts for many
+                    sessions.
+                  </p>
+                  <FundAgent agentAddress={listing.agentAddress} reported={balance} network={network} canFund={canFund} />
+                </WizardStep>
+              </ol>
+
+              {where.current === 4 && (
+                <section className="wizard-done" role="status" aria-labelledby="done-title">
+                  <span className="tick">
+                    <Tick />
+                  </span>
+                  <div>
+                    <h2 id="done-title">{saved === "changed" ? "Saved. Your PC is live." : "Your PC is live on the marketplace."}</h2>
+                    <p>
+                      Buyers can rent it at <span className="mono">{perHourNumber(listing.pricePerMinute)}</span> ADA/h
+                      (<span className="mono">{perMinuteNumber(listing.pricePerMinute)}</span> ADA/min), up to{" "}
+                      {duration(listing.maxMinutes)} at a time. Pause it, change it or see what it earned under My
+                      machines.
+                    </p>
+                    <div className="actions">
+                      <Link className="btn green" href="/machines/mine">
+                        Go to My machines
+                      </Link>
+                      <Link className="btn" href={`/listings/${listing.id}`}>
+                        View my listing
+                      </Link>
+                    </div>
+                  </div>
+                </section>
+              )}
             </>
           )}
         </aside>
       </div>
     </>
+  );
+}
+
+/**
+ * One step of getting listed: only the open one shows its body; a finished
+ * one is a single line with a tick that can be opened again, and a later one
+ * says which step it waits for.
+ */
+function WizardStep({
+  n,
+  state,
+  open,
+  summary,
+  onOpen,
+  children,
+}: {
+  n: 1 | 2 | 3;
+  state: StepState;
+  open: boolean;
+  summary: string;
+  onOpen(): void;
+  children: ReactNode;
+}) {
+  const title = ONBOARDING_STEPS[n - 1];
+  return (
+    <li className={`wizard-step ${state}${open ? " open" : ""}`} aria-current={state === "current" ? "step" : undefined}>
+      <div className="wizard-head">
+        <span className="n" aria-hidden="true">
+          {state === "done" ? "✓" : n}
+        </span>
+        <div className="wizard-title">
+          <h2 id={`step-${n}`}>
+            {title}
+            {state === "done" && <span className="visually-hidden"> (done)</span>}
+          </h2>
+          {!open && (
+            <p className="wizard-line">{state === "locked" ? `After step ${n - 1}` : summary}</p>
+          )}
+        </div>
+        {state === "done" && !open && (
+          <button type="button" className="btn small" onClick={onOpen} aria-describedby={`step-${n}`}>
+            Change
+          </button>
+        )}
+      </div>
+      {open && (
+        <section className="wizard-body" aria-labelledby={`step-${n}`}>
+          {children}
+        </section>
+      )}
+    </li>
   );
 }
